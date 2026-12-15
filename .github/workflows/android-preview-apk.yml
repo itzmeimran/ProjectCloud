@@ -1,0 +1,89 @@
+name: Project Cloud Android preview
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: project-cloud-android-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      NODE_OPTIONS: --max-old-space-size=3072
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npm run type-check
+      - run: npm test
+      - name: Generate native project
+        run: npx expo prebuild --platform android --no-install
+      - name: Build a single-architecture preview with embedded JavaScript
+        working-directory: android
+        env:
+          NODE_ENV: production
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=2 \
+            -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx4g \
+            -PreactNativeArchitectures=arm64-v8a \
+            -Pandroid.enableMinifyInReleaseBuilds=true \
+            -Pandroid.enableShrinkResourcesInReleaseBuilds=true
+          cp app/build/outputs/apk/release/app-release.apk ../project-cloud-arm64.apk
+      - name: Verify package and record size
+        run: |
+          unzip -tq project-cloud-arm64.apk
+          unzip -Z1 project-cloud-arm64.apk > "$RUNNER_TEMP/files.txt"
+          grep -qx 'assets/index.android.bundle' "$RUNNER_TEMP/files.txt"
+          test "$(awk -F/ '/^lib\// {print $2}' "$RUNNER_TEMP/files.txt" | sort -u)" = arm64-v8a
+          sha256sum project-cloud-arm64.apk > project-cloud-arm64.apk.sha256
+          du -h project-cloud-arm64.apk >> "$GITHUB_STEP_SUMMARY"
+          cat project-cloud-arm64.apk.sha256 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: project-cloud-arm64
+          path: project-cloud-arm64.apk*
+          retention-days: 14
+      - name: Publish versioned preview to Cloudflare R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          APK_PUBLIC_BASE_URL: ${{ vars.APK_PUBLIC_BASE_URL }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+        run: |
+          for name in R2_ACCOUNT_ID AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY R2_BUCKET_NAME APK_PUBLIC_BASE_URL; do
+            if [[ -z "${!name}" ]]; then
+              echo "::warning::Missing $name. APK retained in GitHub Actions. R2 upload skipped."
+              echo "R2 upload skipped. Configure $name and rerun." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          key="project-cloud/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/project-cloud-arm64.apk"
+          aws s3 cp project-cloud-arm64.apk "s3://$R2_BUCKET_NAME/$key" \
+            --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" \
+            --content-type application/vnd.android.package-archive --only-show-errors
+          url="${APK_PUBLIC_BASE_URL%/}/$key"
+          curl --fail --retry 4 --silent --show-error "$url" -o "$RUNNER_TEMP/download.apk"
+          cmp project-cloud-arm64.apk "$RUNNER_TEMP/download.apk"
+          echo "[Download the verified APK]($url)" >> "$GITHUB_STEP_SUMMARY"
