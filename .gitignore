@@ -4,3 +4,5 @@ dist/
 android/
 ios/
 *.log
+supabase/.temp/
+.vercel/

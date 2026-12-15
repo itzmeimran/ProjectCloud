@@ -1,0 +1,5 @@
+{
+  "buildCommand": "npx expo export --platform web --max-workers 2",
+  "outputDirectory": "dist",
+  "framework": null
+}
