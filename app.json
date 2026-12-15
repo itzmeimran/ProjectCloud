@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "Project Cloud",
+    "slug": "project-cloud",
+    "version": "0.1.0",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "app.projectcloud.mobile",
+      "edgeToEdgeEnabled": true
+    }
+  }
+}

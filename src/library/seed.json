@@ -1,0 +1,149 @@
+[
+  {
+    "id": "travel",
+    "name": "Field trips",
+    "kind": "folder",
+    "parent": null,
+    "size": 0
+  },
+  {
+    "id": "studio",
+    "name": "Studio projects",
+    "kind": "folder",
+    "parent": null,
+    "size": 0
+  },
+  {
+    "id": "archive",
+    "name": "Archives",
+    "kind": "folder",
+    "parent": "studio",
+    "size": 0
+  },
+  {
+    "id": "coast",
+    "name": "Coastal walk.jpg",
+    "kind": "image",
+    "parent": "travel",
+    "size": 4800000
+  },
+  {
+    "id": "alpine",
+    "name": "Alpine stills.jpg",
+    "kind": "image",
+    "parent": "travel",
+    "size": 3200000
+  },
+  {
+    "id": "brief",
+    "name": "Brand guidelines.pdf",
+    "kind": "document",
+    "parent": "studio",
+    "size": 2400000
+  },
+  {
+    "id": "dunes",
+    "name": "Desert study.jpg",
+    "kind": "image",
+    "parent": "travel",
+    "size": 5100000
+  },
+  {
+    "id": "sky",
+    "name": "Cloud study.jpg",
+    "kind": "image",
+    "parent": null,
+    "size": 2600000
+  },
+  {
+    "id": "square",
+    "name": "Dune detail.jpg",
+    "kind": "image",
+    "parent": "travel",
+    "size": 1200000
+  },
+  {
+    "id": "panorama",
+    "name": "Alpine panorama.jpg",
+    "kind": "image",
+    "parent": "travel",
+    "size": 1400000
+  },
+  {
+    "id": "motion",
+    "name": "Cloud drift.mp4",
+    "kind": "video",
+    "parent": "studio",
+    "size": 4000000
+  },
+  {
+    "id": "voice",
+    "name": "Studio tone.wav",
+    "kind": "audio",
+    "parent": "studio",
+    "size": 400000
+  },
+  {
+    "id": "budget",
+    "name": "Trip budget.csv",
+    "kind": "document",
+    "parent": "travel",
+    "size": 90000
+  },
+  {
+    "id": "deck",
+    "name": "Creative direction.pptx",
+    "kind": "document",
+    "parent": "studio",
+    "size": 8000000
+  },
+  {
+    "id": "notes",
+    "name": "Location notes.txt",
+    "kind": "document",
+    "parent": "travel",
+    "size": 10000
+  },
+  {
+    "id": "zip",
+    "name": "Production archive.zip",
+    "kind": "other",
+    "parent": "archive",
+    "size": 850000000
+  },
+  {
+    "id": "back1",
+    "name": "Photo library backup.zip",
+    "kind": "other",
+    "parent": "archive",
+    "size": 34000000000
+  },
+  {
+    "id": "back2",
+    "name": "Video projects.zip",
+    "kind": "other",
+    "parent": "archive",
+    "size": 32500000000
+  },
+  {
+    "id": "rough",
+    "name": "Previous exports.zip",
+    "kind": "other",
+    "parent": "archive",
+    "size": 2020000000
+  },
+  {
+    "id": "dup",
+    "name": "Brand guidelines.pdf",
+    "kind": "document",
+    "parent": "archive",
+    "size": 2400000
+  },
+  {
+    "id": "trash1",
+    "name": "Unused concepts.zip",
+    "kind": "other",
+    "parent": null,
+    "size": 12000000
+  }
+]
