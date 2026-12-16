@@ -40,5 +40,3 @@ alter table cloud_private.media_cleanup enable row level security;
 revoke all on cloud_private.media_derivatives,cloud_private.media_cleanup from public,anon,authenticated,service_role;
 revoke all on function cloud_private.enqueue_media_cleanup() from public,anon,authenticated,service_role;
 commit;
-
-

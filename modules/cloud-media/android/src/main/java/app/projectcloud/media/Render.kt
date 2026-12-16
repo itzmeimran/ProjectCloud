@@ -54,4 +54,3 @@ internal fun render(context: Context, uri: Uri, kind: String, edge: Int): Bitmap
     return requireNotNull(media.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, w, h))
   } finally { media.release() }
 }
-

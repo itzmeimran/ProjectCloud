@@ -1,3 +1,4 @@
+import { useWorkspace } from "../services/workspace";
 import { nativeMedia } from "./native";
 import { playbackPosition, rememberPosition } from "./playbackPosition";
 import React, { useState, useEffect } from "react";
@@ -9,13 +10,17 @@ import { playback } from "../library/media";
 import { Action, Label, layout, report } from "../ui";
 
 export function LocalPlayer({ file }: { file: Entry }) {
+  const account = useWorkspace((s) => s.mediaAccount);
+  const wifiOnly = useWorkspace((s) => s.prefs["Wi-Fi only"]);
   const source = playback(file);
   const [attempt, retry] = useState(0);
-  if (!source && nativeMedia?.hasStreaming())
+  if (!source && account && file.owner && nativeMedia)
     return (
       <Action
         title="Stream original"
-        onPress={() => nativeMedia?.openStream(file.id).catch(report)}
+        onPress={() =>
+          nativeMedia?.openStream(account, file.id, !!wifiOnly).catch(report)
+        }
       />
     );
   if (!source) return <Label>Download the original to play this file.</Label>;
@@ -37,7 +42,8 @@ function Playback({
   source: NonNullable<ReturnType<typeof playback>>;
   retry: () => void;
 }) {
-  const identity = JSON.stringify([file.id, file.modified]);
+  const account = useWorkspace((s) => s.mediaAccount);
+  const identity = JSON.stringify([account, file.id, file.modified]);
   const player = useVideoPlayer(source, (p) => {
     p.timeUpdateEventInterval = 1;
     p.staysActiveInBackground = file.kind === "audio";

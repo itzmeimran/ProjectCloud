@@ -1,0 +1,139 @@
+import postgres from "npm:postgres@3.4.7";
+import { createClient } from "npm:@supabase/supabase-js@2.99.1";
+import { layout, encode, generate, open, seal } from "./format.mjs";
+import * as b2 from "./b2.ts";
+
+const db = postgres(Deno.env.get("CLOUD_STORAGE_DATABASE_URL")!, { prepare:false,max:2,
+  ssl:"verify-full", onnotice:()=>{} });
+const roots = JSON.parse(Deno.env.get("CLOUD_STORAGE_ROOTS")!);
+const activeKey = Deno.env.get("CLOUD_STORAGE_ACTIVE_KEY")!;
+const response = (status:number, data:unknown) => Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
+async function actor(token:string) {
+  const auth = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!,
+    {global:{headers:{Authorization:"Bearer "+token}},auth:{persistSession:false,autoRefreshToken:false}});
+  const user = await auth.auth.getUser(token);
+  if (!user.data.user || user.error) throw Error("Denied");
+  const account = await auth.rpc("cloud_account").single();
+  if (account.error || !account.data) throw Error("Denied");
+  return user.data.user.id;
+}
+async function keyFor(f:ReturnType<typeof layout>, row:postgres.Row) {
+  const raw = new Uint8Array(await crypto.subtle.exportKey("raw",await open(roots[row.key_id],row.key_id,f,row.wrapped)));
+  try { return encode(raw); } finally { raw.fill(0); }
+}
+const layoutOf = (r:postgres.Row) => layout(r.user_id,r.version_id,Number(r.total_bytes),r.part_size,r.segment);
+const spec = (f:ReturnType<typeof layout>) => ({owner:f.owner,version:f.version,total:String(f.total),partSize:f.partSize,segment:f.segment,count:f.count});
+
+Deno.serve(async req => {
+  if (req.method !== "POST") return response(405,{});
+  try {
+    const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
+    if (!token) return response(401,{});
+    const subject = await actor(token);
+    const data = await req.json();
+    const id = data.version;
+    if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) return response(400,{});
+    const action = data.action;
+    const result = await db.begin(async tx => {
+      await tx`set local role service_role`;
+      await tx`select pg_advisory_xact_lock(hashtextextended(${id},341))`;
+      if (action === "reserve") {
+        const f = layout(subject,id,data.total,data.partSize,data.segment);
+        if (!/^[0-9a-f]{64}$/.test(data.sha256) || typeof data.sha256 !== "string") throw Error("Invalid digest");
+        await tx`select cloud_private.reserve(${subject},${id},${data.parent ?? null},${data.name},
+          ${data.kind},${f.total},${f.storedBytes})`;
+        const rows = await tx`select * from cloud_private.file_envelopes where version_id=${id}`;
+        if (rows.length) {
+          if (rows[0].part_size!==f.partSize || rows[0].segment!==f.segment ||
+              rows[0].source_sha256!==data.sha256) throw Error("Conflicting retry");
+        } else {
+          const wrapped = await seal(roots[activeKey],activeKey,f,await generate());
+          await tx`insert into cloud_private.file_envelopes(version_id,part_size,segment,key_id,wrapped,source_sha256)
+            values(${id},${f.partSize},${f.segment},${activeKey},${wrapped},${data.sha256})`;
+        }
+        return spec(f);
+      }
+      const [r] = await tx`select e.*,t.user_id,t.total_bytes,t.status,u.object_key,u.parent_id,u.expires_at,u.multipart_id,
+        u.verified_version from cloud_private.file_envelopes e join cloud_private.uploads u on u.transfer_id=e.version_id
+        join public.cloud_transfers t on t.id=e.version_id where e.version_id=${id}`;
+      if (action==="status" && (!r || r.user_id!==subject)) return {status:"missing"};
+      if (!r) throw Error("Denied");
+      const f = layoutOf(r);
+      if (action === "read") {
+        const [access] = await tx`with recursive path as (
+          select i.id,i.owner_id,i.parent_id,i.trashed_at from public.cloud_items i where id=${id}
+          union all select p.id,p.owner_id,p.parent_id,p.trashed_at from public.cloud_items p
+            join path c on c.parent_id=p.id and c.owner_id=p.owner_id
+        ) select case when ${subject}::uuid=${r.user_id} then 180 else (
+          select max(least(180,extract(epoch from coalesce(s.expires_at,now()+interval '3 minutes')-now())))
+          from public.cloud_shares s join path p on p.id=s.item_id and p.owner_id=s.owner_id
+          where s.recipient_id=${subject} and (s.expires_at is null or s.expires_at>now())
+        ) end as ttl from public.cloud_objects o where o.item_id=${id} and o.deleting_at is null
+        and o.b2_version=${r.verified_version} and not exists(select from path where trashed_at is not null)`;
+        const ttl = Math.floor(Number(access?.ttl));
+        if (!(ttl>=1) || r.status!=="complete") throw Error("Denied");
+        return {...spec(f),sha256:r.source_sha256,dek:await keyFor(f,r),url:await b2.signRead(r.object_key,r.verified_version,ttl)};
+      }
+      if (r.user_id!==subject) throw Error("Denied");
+      if (action==="status") return {status:r.status,verifying:!!r.candidate_version};
+      if (action==="cancel" || action==="pause") {
+        await tx`select cloud_private.progress(${subject},${id},${action==="cancel"?"cancelled":"paused"},
+          (select transferred_bytes from public.cloud_transfers where id=${id}))`;
+        return {};
+      }
+      if (!(action==="resume" || r.status!=="paused") || !["paused","queued","running"].includes(r.status))
+        throw Error("Inactive");
+      const [gate] = await tx`with recursive dest as (
+        select id,parent_id,trashed_at from public.cloud_items where owner_id=${subject} and id=${r.parent_id}
+        union all select p.id,p.parent_id,p.trashed_at from public.cloud_items p join dest d on d.parent_id=p.id
+        where owner_id=${subject}
+      ) select 1 from cloud_private.settings,cloud_private.usage where uploads_enabled and user_id=${subject}
+      and not over_limit and (${r.parent_id}::uuid is null or exists(select from dest))
+      and not exists(select from dest where trashed_at is not null)`;
+      const ttl=Math.min(180,Math.floor((new Date(r.expires_at).getTime()-Date.now())/1000));
+      if (!gate || ttl<1) throw Error("Inactive");
+      if (action==="resume") {
+        await tx`select cloud_private.progress(${subject},${id},'running',(select transferred_bytes from public.cloud_transfers where id=${id}))`;
+        return {};
+      }
+      if (r.candidate_version) throw Error("Awaiting verification");
+      if (action==="stage") {
+        const prior=await b2.existing(r.object_key,id,f.storedBytes);
+        if (prior) {
+          await tx`update cloud_private.file_envelopes set candidate_version=${prior} where version_id=${id}`;
+          return {verifying:true};
+        }
+      }
+      if (!["part","list","stage"].includes(action)) throw Error("Invalid operation");
+      const upload=r.multipart_id ?? await b2.initiate(r.object_key,id);
+      if (!r.multipart_id) await tx`update cloud_private.uploads set multipart_id=${upload} where transfer_id=${id}`;
+      if (action==="part") {
+        const bytes=f.partBytes(data.number);
+        const url=await b2.signPart(r.object_key,upload,data.number,bytes,ttl);
+        await tx`update cloud_private.file_envelopes set last_lease=clock_timestamp()+${ttl}*interval '1 second' where version_id=${id}`;
+        return {...spec(f),dek:await keyFor(f,r),url};
+      }
+      if (action!=="list" && action!=="stage") throw Error("Invalid operation");
+      const parts=await b2.parts(r.object_key,upload);
+      let done=0;
+      for (const p of parts) {
+        if (!p.PartNumber || !p.ETag || p.Size===undefined || p.Size!==f.partBytes(p.PartNumber)) throw Error("Invalid receipt");
+        done+=Math.min(f.partSize,f.total-(p.PartNumber-1)*f.partSize);
+        await tx`insert into cloud_private.parts(transfer_id,part_no,stored_bytes,etag)
+          values(${id},${p.PartNumber},${p.Size},${p.ETag}) on conflict(transfer_id,part_no)
+          do update set stored_bytes=excluded.stored_bytes,etag=excluded.etag`;
+      }
+      await tx`select cloud_private.progress(${subject},${id},'running',${done})`;
+      if (action==="list") return {parts:parts.map(p=>p.PartNumber),done};
+      if (parts.length!==f.count || parts.some((p,i)=>p.PartNumber!==i+1)) throw Error("Incomplete");
+      await b2.complete(r.object_key,upload,parts);
+      const verified=await b2.existing(r.object_key,id,f.storedBytes);
+      if (!verified) throw Error("Pending provider completion");
+      await tx`update cloud_private.file_envelopes set candidate_version=${verified} where version_id=${id}`;
+      return {verifying:true};
+    });
+    return response(200,result);
+  } catch { return response(409,{error:"Storage request unavailable"}); }
+});
+
+

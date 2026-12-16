@@ -83,4 +83,3 @@ class DocumentActivity : Activity() {
   override fun onStop() { super.onStop(); if (!isChangingConfigurations) finish() }
   override fun onDestroy() { generation++; worker.execute { renderer?.close() }; worker.shutdown(); super.onDestroy() }
 }
-

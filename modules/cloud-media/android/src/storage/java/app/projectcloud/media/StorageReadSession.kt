@@ -41,4 +41,3 @@ class StorageReadSession(
   }
   override fun close() {closed=true;key.fill(0)}
 }
-

@@ -16,8 +16,19 @@ interface NativeMedia {
     width: number,
     height: number,
   ): Promise<void>;
-  hasStreaming(): boolean;
-  openStream(item: string): Promise<void>;
+  completedDownload(
+    account: string,
+    job: string,
+    item: string,
+  ): Promise<string>;
+  setPlaybackSession(
+    endpoint: string,
+    account: string,
+    token: string,
+    expiresAt: number,
+  ): void;
+  clearPlaybackSession(): void;
+  openStream(account: string, item: string, wifiOnly: boolean): Promise<void>;
   openExternal(uri: string): Promise<void>;
   openDocument(uri: string): Promise<void>;
 }

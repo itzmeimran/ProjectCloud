@@ -9,12 +9,12 @@ import java.util.concurrent.Executors
 
 /** Installed only by the authenticated transfer service. Reauthorize the subject and item on open. */
 object PrivatePlayback {
-  @Volatile var open: ((String) -> MediaReadSession)? = null
+  @Volatile var epoch=0L
 }
 
 class StreamActivity : Activity(), SurfaceHolder.Callback, MediaController.MediaPlayerControl {
   private var player: MediaPlayer? = null
-  private var source: EncryptedMediaSource? = null
+  private var source: android.media.MediaDataSource? = null
   private val worker = Executors.newSingleThreadExecutor()
   private var epoch = 0
   private var ready = false
@@ -46,7 +46,16 @@ class StreamActivity : Activity(), SurfaceHolder.Callback, MediaController.Media
     status.text = "Loading…"
     val id = intent.getStringExtra("item") ?: return finish()
     worker.execute {
-      val result = runCatching { EncryptedMediaSource(requireNotNull(PrivatePlayback.open).invoke(id)) }
+      val result = runCatching {
+        val account=requireNotNull(intent.getStringExtra("account"))
+        val sessionEpoch=intent.getLongExtra("epoch",-1)
+        val wifiOnly=intent.getBooleanExtra("wifi",true)
+        val network=requireNotNull(getSystemService(android.net.ConnectivityManager::class.java))
+        StorageGrant.open(account,id) {
+          check(PrivatePlayback.epoch==sessionEpoch)
+          if(wifiOnly) check(network.getNetworkCapabilities(network.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true)
+        }
+      }
       runOnUiThread {
         if (ticket != epoch || isFinishing) { result.getOrNull()?.close(); return@runOnUiThread }
         try {

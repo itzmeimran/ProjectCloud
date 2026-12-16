@@ -38,6 +38,7 @@ class CloudMediaModule : Module() {
       file.delete()
     }
     AsyncFunction("clearTemporary") {
+      PrivatePlayback.epoch++
       synchronized(this@CloudMediaModule) { check(root.deleteRecursively()) }
     }
     AsyncFunction("commitThumbnail") { ticket: String, account: String, uri: String, width: Int, height: Int ->
@@ -46,11 +47,23 @@ class CloudMediaModule : Module() {
       require(width in 1..2048 && height in 1..2048)
       requireNotNull(DerivativePublisher.commit).invoke(ticket,image,width,height)
     }
-    Function("hasStreaming") { PrivatePlayback.open != null }
-    AsyncFunction("openStream") { item: String ->
+    AsyncFunction("completedDownload") { account:String, job:String, item:String ->
+      val record = org.json.JSONObject(app.cloudspace.storage.Transfers.status(context,job))
+      require(record.getString("account")==account && record.getString("version")==item)
+      require(record.getString("direction")=="download" && record.getString("state")=="complete")
+      val file = File(context.noBackupFilesDir,"transfers/" + UUID.fromString(job) + "/content")
+      require(file.isFile && file.absolutePath==record.getString("path"))
+      Uri.fromFile(file).toString()
+    }
+    Function("setPlaybackSession") { endpoint:String,owner:String,token:String,expiresAt:Double ->
+      PlaybackSession.install(endpoint,owner,token,expiresAt.toLong())
+    }
+    Function("clearPlaybackSession") { PlaybackSession.clear() }
+    OnDestroy { PlaybackSession.clear() }
+    AsyncFunction("openStream") { account:String,item: String,wifiOnly:Boolean ->
       val activity = requireNotNull(appContext.currentActivity)
-      check(PrivatePlayback.open != null)
-      activity.startActivity(Intent(activity, StreamActivity::class.java).putExtra("item", item))
+      check(app.cloudspace.storage.Transfers.session != null || PlaybackSession.active != null)
+      activity.startActivity(Intent(activity, StreamActivity::class.java).putExtra("item", item).putExtra("account",account).putExtra("wifi",wifiOnly).putExtra("epoch",PrivatePlayback.epoch))
     }
     AsyncFunction("openExternal") { value: String ->
       val uri = local(value)
@@ -66,6 +79,3 @@ class CloudMediaModule : Module() {
     }
   }
 }
-
-
-

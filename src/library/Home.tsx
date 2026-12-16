@@ -1,18 +1,20 @@
+import { StorageRain, gridStep } from "./StorageRain";
+import { ServerStack } from "../Artwork";
 import React from "react";
 import { Image, Pressable, Text, View } from "react-native";
 import {
   ArrowRight,
-  CloudUpload,
+  Upload,
   Folder,
   FileText,
   FolderPlus,
   HardDrive,
-  Images,
+  Image as PhotoIcon,
   ScanLine,
   Search,
 } from "lucide-react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { Label, layout, useColors } from "../ui";
+import { fonts, Label, layout, useColors } from "../ui";
 import { Entry, formatSize, Kind } from "./model";
 import { useWorkspace } from "../services/workspace";
 import { picture } from "./media";
@@ -42,14 +44,13 @@ export function Home({
   uploads,
 }: Props) {
   const c = useColors(),
-    name = useWorkspace((s) => s.name),
-    all = useWorkspace((s) => s.files),
-    plan = useWorkspace((s) => s.plan);
-  const used = all.reduce((s, f) => s + f.size, 0) / 1e9;
+    name = useWorkspace((s) => s.name);
   const h = new Date().getHours();
   function section(title: string, action?: () => void) {
     return (
-      <View style={layout.row}>
+      <View
+        style={[layout.row, { marginTop: action ? 11 : 12, minHeight: 26 }]}
+      >
         <View style={{ flex: 1 }}>
           <Label strong size={18}>
             {title}
@@ -61,7 +62,11 @@ export function Home({
             onPress={action}
             style={{ minHeight: 44, justifyContent: "center" }}
           >
-            <Text style={{ color: c.accent, fontWeight: "700" }}>View all</Text>
+            <Text
+              style={{ color: c.accent, fontFamily: fonts.bold, fontSize: 12 }}
+            >
+              View all
+            </Text>
           </Pressable>
         )}
       </View>
@@ -90,7 +95,7 @@ export function Home({
           <FileText size={21} color={c.accent} />
         )}
         <View style={{ flex: 1 }}>
-          <Label strong lines={1}>
+          <Label strong size={14} lines={1}>
             {f.name}
           </Label>
           <Label size={12} muted>
@@ -104,13 +109,13 @@ export function Home({
     .filter((f) => f.accessed)
     .sort((a, b) => (b.accessed ?? 0) - (a.accessed ?? 0));
   const quick = [
-    { title: "Upload", mode: "add", icon: CloudUpload },
+    { title: "Upload", mode: "add", icon: Upload },
     { title: "New folder", mode: "folder", icon: FolderPlus },
     { title: "Scan", mode: "scan", icon: ScanLine },
-    { title: "Add photos", mode: "gallery", icon: Images },
+    { title: "Add photos", mode: "gallery", icon: PhotoIcon },
   ] as const;
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: 12, paddingTop: 4 }}>
       <Label strong size={28}>
         {h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"},{" "}
         {name.split(" ")[0]}.
@@ -121,7 +126,10 @@ export function Home({
         style={[
           layout.row,
           {
-            padding: 13,
+            minHeight: 45,
+            marginTop: 4,
+            paddingVertical: 11,
+            paddingHorizontal: 14,
             borderRadius: 12,
             borderColor: c.line,
             borderWidth: 1,
@@ -130,62 +138,11 @@ export function Home({
         ]}
       >
         <Search size={19} color={c.muted} />
-        <Label muted>Search files and folders</Label>
+        <Label size={13} muted>
+          Search files and folders
+        </Label>
       </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Manage cloud storage"
-        onPress={storage}
-      >
-        <LinearGradient
-          colors={["#3732a3", "#4844bc", "#535bb8"]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={{ borderRadius: 19, padding: 18, gap: 6 }}
-        >
-          <Text
-            style={{
-              color: "white",
-              fontSize: 11,
-              fontWeight: "800",
-              letterSpacing: 1.5,
-            }}
-          >
-            CLOUD STORAGE
-          </Text>
-          <View style={[layout.row, { justifyContent: "space-between" }]}>
-            <Text style={{ color: "white", fontSize: 38, fontWeight: "800" }}>
-              {used.toFixed(1)} <Text style={{ fontSize: 17 }}>GB</Text>
-            </Text>
-            <HardDrive color="#C9E1FF" size={56} strokeWidth={1.3} />
-          </View>
-          <Text style={{ color: "white" }}>used of {plan} GB</Text>
-          <View
-            style={{
-              height: 6,
-              borderRadius: 4,
-              backgroundColor: "#7473ce",
-              marginVertical: 4,
-            }}
-          >
-            <View
-              style={{
-                height: 6,
-                width: `${Math.min(100, (used / plan) * 100)}%`,
-                backgroundColor: "#8FDAFF",
-                borderRadius: 4,
-              }}
-            />
-          </View>
-          <View style={layout.row}>
-            <Text style={{ color: "white", flex: 1 }}>
-              {(plan - used).toFixed(1)} GB available
-            </Text>
-            <Text style={{ color: "white", fontWeight: "700" }}>Manage</Text>
-            <ArrowRight size={14} color="white" />
-          </View>
-        </LinearGradient>
-      </Pressable>
+      <StorageCard storage={storage} />
       {section("Quick actions")}
       <View style={{ flexDirection: "row", gap: 6 }}>
         {quick.map(({ title, mode, icon: Icon }) => (
@@ -193,20 +150,29 @@ export function Home({
             key={mode}
             accessibilityRole="button"
             onPress={() => add(mode)}
-            style={{ flex: 1, alignItems: "center", gap: 5 }}
+            style={{ flex: 1, alignItems: "center", gap: 7 }}
           >
             <View
               style={{
-                padding: 12,
-                borderRadius: 15,
+                width: 48,
+                height: 46,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: 14,
                 borderWidth: 1,
-                borderColor: c.line,
-                backgroundColor: c.card,
+                borderColor: mode === "add" ? c.tint : c.line,
+                backgroundColor: mode === "add" ? c.tint : c.card,
               }}
             >
-              <Icon size={20} color={c.muted} />
+              <Icon
+                size={20}
+                strokeWidth={1.7}
+                color={mode === "add" ? c.accent : c.muted}
+              />
             </View>
-            <Label size={12}>{title}</Label>
+            <Label strong size={11}>
+              {title}
+            </Label>
           </Pressable>
         ))}
       </View>
@@ -226,19 +192,26 @@ export function Home({
               backgroundColor: c.card,
             }}
           >
-            {f.kind === "image" ? (
-              <Image
-                source={picture(f)}
-                style={{ width: "100%", height: 85 }}
-              />
-            ) : (
-              <View style={{ height: 85, backgroundColor: c.tint }} />
-            )}
+            <View
+              style={{
+                width: "100%",
+                aspectRatio: 1.5,
+                backgroundColor: c.tint,
+              }}
+            >
+              {f.kind === "image" && (!f.owner || f.uri) && (
+                <Image
+                  source={picture(f)}
+                  style={{ width: "100%", height: "100%" }}
+                />
+              )}
+            </View>
             <View style={{ padding: 10 }}>
-              <Label strong lines={1}>
+              <Label strong size={14} lines={1}>
                 {f.name}
               </Label>
               <Label muted size={12}>
+                {f.kind === "image" ? "Photo · " : ""}
                 {formatSize(f.size)}
               </Label>
             </View>
@@ -274,7 +247,7 @@ export function Home({
       {section("Recent uploads", uploads)}
       {files
         .filter((f) => f.kind !== "folder")
-        .sort((a, b) => b.modified - a.modified)
+        .sort((a,b)=>(b.created??b.modified)-(a.created??a.modified))
         .slice(0, 2)
         .map(row)}
       <Pressable
@@ -286,5 +259,156 @@ export function Home({
         <Label muted>Compare storage plans →</Label>
       </Pressable>
     </View>
+  );
+}
+
+export function StorageCard({
+  storage,
+  label = "Manage",
+}: {
+  storage: () => void;
+  label?: string;
+}) {
+  const used = useWorkspace(s => s.consumed) / 1e9;
+  const available = useWorkspace(s => s.available) / 1e9;
+  const plan = useWorkspace(s => s.plan);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Manage cloud storage"
+      style={{ marginTop: 4 }}
+      onPress={storage}
+    >
+      <LinearGradient
+        colors={["#3732a3", "#4844bc", "#535bb8"]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={{
+          borderRadius: 18,
+          paddingHorizontal: 18,
+          paddingTop: 18,
+          minHeight: 194,
+          paddingBottom: 12,
+          overflow: "hidden",
+          borderWidth: 1,
+          borderColor: "#5957ce",
+        }}
+      >
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            right: 0,
+            left: 0,
+          }}
+        >
+          {Array.from({ length: 18 }, (_, index) => (
+            <View
+              key={index}
+              style={{
+                position: "absolute",
+                left: index * gridStep,
+                top: 0,
+                bottom: 0,
+                width: 1,
+                backgroundColor: "#ffffff11",
+              }}
+            />
+          ))}
+          {Array.from({ length: 10 }, (_, index) => (
+            <View
+              key={index}
+              style={{
+                position: "absolute",
+                top: index * gridStep,
+                left: 0,
+                right: 0,
+                height: 1,
+                backgroundColor: "#ffffff11",
+              }}
+            />
+          ))}
+          <LinearGradient
+            colors={["#3732a3", "#3732a300"]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={{ flex: 1 }}
+          />
+          <StorageRain />
+        </View>
+        <View style={[layout.row, { gap: 6 }]}>
+          <HardDrive size={15} color="white" strokeWidth={1.7} />
+          <Text
+            style={{
+              color: "white",
+              fontFamily: fonts.heading,
+              fontSize: 10,
+              letterSpacing: 1.5,
+            }}
+          >
+            CLOUD STORAGE
+          </Text>
+        </View>
+        <View style={{ position: "absolute", top: 9, right: 19 }}>
+          <ServerStack />
+        </View>
+        <Text
+          style={{
+            fontFamily: fonts.heading,
+            color: "white",
+            fontSize: 35,
+            letterSpacing: -1.7,
+            lineHeight: 42,
+            marginTop: 10,
+          }}
+        >
+          {used.toFixed(1)}{" "}
+          <Text style={{ fontSize: 17, letterSpacing: -0.5 }}>GB</Text>
+        </Text>
+        <Text
+          style={{ color: "#f1f4ff", fontFamily: fonts.body, fontSize: 12 }}
+        >
+          used of {plan} GB
+        </Text>
+        <View
+          style={{
+            height: 6,
+            borderRadius: 8,
+            backgroundColor: "#ffffff44",
+            marginTop: 17,
+            marginBottom: 12,
+          }}
+        >
+          <View
+            style={{
+              height: 6,
+              width: `${Math.min(100, plan ? (used / plan) * 100 : 0)}%`,
+              backgroundColor: "#bbd9ff",
+              borderRadius: 8,
+            }}
+          />
+        </View>
+        <View style={[layout.row, { minHeight: 34, gap: 4 }]}>
+          <Text
+            style={{
+              fontFamily: fonts.medium,
+              color: "white",
+              fontSize: 11,
+              flex: 1,
+            }}
+          >
+            {available.toFixed(1)} GB available
+          </Text>
+          <Text
+            style={{ fontFamily: fonts.bold, fontSize: 11, color: "white" }}
+          >
+            {label}
+          </Text>
+          <ArrowRight size={14} color="white" />
+        </View>
+      </LinearGradient>
+    </Pressable>
   );
 }

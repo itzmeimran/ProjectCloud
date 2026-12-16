@@ -1,5 +1,6 @@
-import { clearPositions } from "./src/media/playbackPosition";
+import { bindMediaSession } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
+import { clearPositions } from "./src/media/playbackPosition";
 import React, { useEffect } from "react";
 import { ActivityIndicator, StatusBar, View } from "react-native";
 import { useFonts } from "expo-font";
@@ -12,7 +13,13 @@ import { Preview } from "./src/library/Preview";
 import { Billing } from "./src/profile/Billing";
 import { Utility } from "./src/profile/Utility";
 import { Routes } from "./src/routes";
-import { useWorkspace, workspace } from "./src/services/workspace";
+import {
+  auth,
+  observeSession,
+  tickMs,
+  useWorkspace,
+  workspace,
+} from "./src/services/workspace";
 import { Action, brand, Label, layout, report, useColors } from "./src/ui";
 const Stack = createNativeStackNavigator<Routes>();
 function Shell() {
@@ -22,14 +29,16 @@ function Shell() {
     signed = useWorkspace((s) => s.signedIn),
     running = useWorkspace((s) => s.jobs.some((j) => j.status === "Running"));
   const [fonts, fontError] = useFonts({
-    Jakarta: require("./src/assets/Jakarta.ttf"),
+    Jakarta500: require("./src/assets/Jakarta500.ttf"),
+    Jakarta600: require("./src/assets/Jakarta600.ttf"),
+    Jakarta700: require("./src/assets/Jakarta700.ttf"),
+    Jakarta800: require("./src/assets/Jakarta800.ttf"),
   });
   useEffect(() => {
     nativeMedia?.clearTemporary().catch(report);
-    workspace.load();
+    return observeSession();
   }, []);
   useEffect(() => {
-    if (ready && !signed) { clearPositions(); nativeMedia?.clearTemporary().catch(report); }
     if (!ready || !running || !signed) return;
     let pending = false;
     const timer = setInterval(() => {
@@ -41,9 +50,22 @@ function Shell() {
         .finally(() => {
           pending = false;
         });
-    }, 700);
+    }, tickMs);
     return () => clearInterval(timer);
   }, [ready, running, signed]);
+  const locked = useWorkspace((s) => s.locked);
+  const mediaAccount=useWorkspace(s=>s.mediaAccount);
+  useEffect(()=>()=>{clearPositions();nativeMedia?.clearTemporary().catch(report);},[mediaAccount,locked]);
+  useEffect(()=>bindMediaSession(locked?undefined:mediaAccount),[mediaAccount,locked]);
+  const challenge = useWorkspace((s) => s.challenge);
+  if (locked)
+    return (
+      <SafeAreaView style={layout.body}>
+        <Label strong>CloudSpace is locked</Label>
+        <Action title="Unlock" onPress={() => auth.unlock().catch(report)} />
+        <Action title="Sign out" onPress={() => auth.logout().catch(report)} />
+      </SafeAreaView>
+    );
   if (!ready || (!fonts && !fontError))
     return (
       <SafeAreaView style={[layout.body, { flex: 1, backgroundColor: c.bg }]}>
@@ -55,6 +77,10 @@ function Shell() {
           <>
             <Label>{error}</Label>
             <Action title="Retry" onPress={() => workspace.load()} />
+            <Action
+              title="Sign out"
+              onPress={() => auth.logout().catch(report)}
+            />
           </>
         ) : (
           <View
@@ -94,6 +120,7 @@ function Shell() {
       <Stack.Navigator
         screenOptions={{
           headerTintColor: c.ink,
+          headerTitleStyle: { fontFamily: "Jakarta800", fontSize: 18 },
           contentStyle: { backgroundColor: c.bg },
           animation: "slide_from_right",
         }}
@@ -113,6 +140,7 @@ function Shell() {
                 title:
                   (
                     {
+                      Profile: "Account settings",
                       Transfers: "Upload queue",
                       Settings: "Appearance",
                       Security: "Security and privacy",
@@ -129,15 +157,26 @@ function Shell() {
             <Stack.Screen
               name="Preview"
               component={Preview}
-              options={{ title: "File preview" }}
+              options={({ route }) => ({
+                title: "File preview",
+                headerShown:
+                  useWorkspace
+                    .getState()
+                    .files.find((f) => f.id === route.params.id)?.kind !==
+                  "image",
+              })}
             />
           </>
         ) : (
           <Stack.Screen
             name="Access"
             component={Access}
-            initialParams={{ mode: "Introduction" }}
-            options={{ title: brand }}
+            navigationKey={challenge ? "challenge" : "access"}
+            initialParams={{
+              mode: challenge ? "Verify" : "Introduction",
+              flow: challenge ? "login" : undefined,
+            }}
+            options={{ headerShown: false }}
           />
         )}
       </Stack.Navigator>
@@ -151,5 +190,3 @@ export default function App() {
     </SafeAreaProvider>
   );
 }
-
-

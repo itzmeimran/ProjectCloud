@@ -3,12 +3,10 @@ export type Tab =
   "Home" | "Files" | "Photos" | "Shared" | "Profile" | "Favorites";
 export type Routes = {
   Access: {
+    email?: string;
     flow?: "register" | "recover" | "login";
     mode:
       | "Introduction"
-      | "Email verification"
-      | "Quick unlock"
-      | "Account created"
       | "Welcome"
       | "Sign in"
       | "Register"
@@ -18,6 +16,9 @@ export type Routes = {
   };
   Workspace: {
     tab: Tab;
+    queue?: boolean;
+    account?: boolean;
+    selectedId?: string;
     folder?: string;
     search?: boolean;
     category?: import("./library/model").Kind;

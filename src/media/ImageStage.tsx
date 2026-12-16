@@ -1,13 +1,6 @@
 import { useImagePreview } from "./useImagePreview";
 import React, { useEffect, useRef, useState } from "react";
-import {
-  Image,
-  Modal,
-  PanResponder,
-  Pressable,
-  View,
-  useWindowDimensions,
-} from "react-native";
+import { Image, PanResponder, View, useWindowDimensions } from "react-native";
 import type { ImageSourcePropType, GestureResponderEvent } from "react-native";
 import { Action, Label, layout } from "../ui";
 
@@ -31,8 +24,7 @@ export function ImageStage({
   step: (n: number) => void;
 }) {
   const { width, height } = useWindowDimensions();
-  const [open, setOpen] = useState(false),
-    [error, setError] = useState(false),
+  const [error, setError] = useState(false),
     [attempt, retry] = useState(0);
   const [scale, zoom] = useState(1),
     [angle, rotate] = useState(0),
@@ -47,14 +39,7 @@ export function ImageStage({
   const uri =
     typeof source === "object" && "uri" in source ? source.uri : undefined;
   const small = useImagePreview(owner, file, version, uri, 256, true);
-  const large = useImagePreview(
-    owner,
-    file,
-    version,
-    uri,
-    1024,
-    open && !original,
-  );
+  const large = useImagePreview(owner, file, version, uri, 1024, !original);
   const sourceKey = JSON.stringify(source);
   useEffect(() => {
     reset();
@@ -121,75 +106,46 @@ export function ImageStage({
     </>
   );
   return (
-    <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`View ${name} full screen`}
-        onPress={() => setOpen(true)}
+    <View style={{ flex: 1 }}>
+      <View
+        style={{ flex: 1, overflow: "hidden" }}
+        {...(error ? {} : responder.panHandlers)}
       >
         {error ? (
           failure
         ) : (
           <Image
             key={attempt}
-            source={small ?? source}
+            accessibilityLabel={name}
+            source={original ? source : (large ?? small ?? source)}
             resizeMethod="resize"
             resizeMode="contain"
             onError={() => setError(true)}
-            style={{ width: "100%", height: 300 }}
+            style={{
+              width: "100%",
+              height: "100%",
+              transform: [
+                { translateX: offset.x },
+                { translateY: offset.y },
+                { rotate: `${angle}deg` },
+                { scale },
+              ],
+            }}
           />
         )}
-      </Pressable>
-      <Modal
-        visible={open}
-        onRequestClose={() => setOpen(false)}
-        supportedOrientations={["portrait", "landscape"]}
-      >
-        <View
-          style={{ flex: 1, backgroundColor: "#101724", paddingVertical: 32 }}
-        >
-          <View
-            style={{ flex: 1, overflow: "hidden" }}
-            {...responder.panHandlers}
-          >
-            {error ? (
-              failure
-            ) : (
-              <Image
-                source={original ? source : (large ?? small ?? source)}
-                resizeMethod="resize"
-                resizeMode="contain"
-                onError={() => setError(true)}
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  transform: [
-                    { translateX: offset.x },
-                    { translateY: offset.y },
-                    { rotate: `${angle}deg` },
-                    { scale },
-                  ],
-                }}
-              />
-            )}
-          </View>
-          <View style={[layout.row, { flexWrap: "wrap" }]}>
-            <Action title="Previous" onPress={() => step(-1)} />
-            <Action title="Next" onPress={() => step(1)} />
-            <Action
-              title="Rotate"
-              onPress={() => {
-                rotate((angle + 90) % 360);
-                reset();
-              }}
-            />
-            {!original && (
-              <Action title="View original" onPress={() => setOriginal(true)} />
-            )}
-            <Action title="Close" onPress={() => setOpen(false)} />
-          </View>
-        </View>
-      </Modal>
-    </>
+      </View>
+      <View style={[layout.row, { flexWrap: "wrap" }]}>
+        <Action
+          title="Rotate"
+          onPress={() => {
+            rotate((angle + 90) % 360);
+            reset();
+          }}
+        />
+        {!original && (
+          <Action title="View original" onPress={() => setOriginal(true)} />
+        )}
+      </View>
+    </View>
   );
 }

@@ -1,0 +1,73 @@
+import { test, mock } from "node:test";
+import assert from "node:assert/strict";
+import Module, { createRequire } from "node:module";
+import { makeEntry } from "../src/library/model";
+
+test("secure queue preserves accepted jobs and reports a later network failure", async () => {
+  const loader = Module as unknown as {
+    _load: (name: string, ...args: unknown[]) => unknown;
+  };
+  const previous = loader._load;
+  const requests: Record<string, unknown>[] = [];
+  const native = {
+    enqueue: async (raw: string) => {
+      requests.push(JSON.parse(raw));
+      if (requests.length === 2) throw Error("Network unavailable");
+      return "native-job-id";
+    },
+    status: async () =>
+      JSON.stringify({ state: "running", done: 15, total: 100, speed: 4 }),
+  };
+  mock.method(
+    loader,
+    "_load",
+    function (this: unknown, name: string, ...rest: unknown[]) {
+      if (name === "expo-modules-core")
+        return { requireOptionalNativeModule: () => native };
+      if (name === "./supabase")
+        return {
+          api: { rpc: async () => ({ data: "server-folder-id", error: null }) },
+        };
+      return previous.call(this, name, ...rest);
+    },
+  );
+  try {
+    const { enqueue, readQueue } = createRequire(__filename)(
+      "../src/services/libraryQueue",
+    ) as typeof import("../src/services/libraryQueue");
+    const root = makeEntry("Folder", "folder", null);
+    const one = {
+      ...makeEntry("one.pdf", "document", root.id, 100),
+      uri: "content://synthetic/1",
+    };
+    const two = { ...one, name: "two.pdf", uri: "content://synthetic/2" };
+    const jobs: import("../src/services/workspace").Transfer[] = [];
+    await assert.rejects(
+      enqueue(
+        "isolated-account",
+        true,
+        "Upload",
+        [root, one, two],
+        async (j) => {
+          jobs.push(j);
+        },
+      ),
+      /1 transfer\(s\) queued.*Network unavailable/,
+    );
+    assert.equal(requests[0].parent, "server-folder-id");
+    assert.equal(requests[0].account, "isolated-account");
+    assert.equal(jobs.length, 1);
+    assert.equal((await readQueue(jobs[0])).progress, 15);
+    await enqueue("isolated-account", false, "Download", [one], async (j) => {
+      jobs.push(j);
+    });
+    assert.deepEqual(requests[2], {
+      direction: "download",
+      version: one.id,
+      account: "isolated-account",
+      wifi: false,
+    });
+  } finally {
+    mock.restoreAll();
+  }
+});

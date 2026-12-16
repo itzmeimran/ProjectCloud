@@ -101,4 +101,3 @@ class EncryptedMediaSource(private val session: MediaReadSession) : MediaDataSou
     session.close()
   }
 }
-

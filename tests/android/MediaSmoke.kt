@@ -125,6 +125,3 @@ fun main(args: Array<String>) {
   println("Elapsed ms=" + (android.os.SystemClock.elapsedRealtime()-startTime) + " process PSS KiB=" + android.os.Debug.getPss())
   large.delete()
 }
-
-
-

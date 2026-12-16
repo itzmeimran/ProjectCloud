@@ -1,31 +1,60 @@
-import { GalleryThumbnail, localWorkspace } from "../media/GalleryThumbnail";
+import { useLibraryPage, usePath } from "../services/library";
+import { PageNavigation } from "./PageNavigation";
+import { Avatar } from "../profile/Avatar";
+import { AccountSettings } from "../profile/AccountDialog";
+import { UploadQueue } from "./UploadQueue";
+import { Backdrop } from "../Artwork";
+import {
+  groups,
+  sorts,
+  modes,
+  FilterSheet,
+  Tool,
+  Options,
+  SizeSlider,
+  empty,
+  tomorrow,
+  type Criteria,
+  type Mode,
+} from "./Browse";
+
+import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   BackHandler,
+  StyleSheet,
+  useWindowDimensions,
   FlatList,
+
   Pressable,
   ScrollView,
   Text,
+  TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  ArrowLeft,
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+import {
+  ChevronLeft,
   Bell,
   Check,
   Ellipsis,
   File,
   FileText,
   Folder,
-  Grid2X2,
+  LayoutGrid,
   House,
   Users,
   Image as ImageIcon,
-  List,
+  Clock,
+  Share2,
   Music,
   Plus,
+  Play,
   Search,
-  SlidersHorizontal,
+  ListFilter,
   UserRound,
   Video,
   X,
@@ -33,17 +62,16 @@ import {
 import {
   Action,
   brand,
-  Field,
+  fonts,
   Label,
   layout,
   report,
-  Row,
   Sheet,
   useColors,
 } from "../ui";
-import { activeFiles, Entry, formatSize, Kind } from "./model";
+import { Entry, formatSize } from "./model";
 import { Home, AddMode } from "./Home";
-
+import { imageAspect, picture } from "./media";
 import { BrandMark } from "../BrandMark";
 import { Controls } from "./Controls";
 import { Account } from "../profile/Account";
@@ -64,28 +92,48 @@ const tabs = {
   Shared: Users,
   Profile: UserRound,
 };
-const sorts = ["Name", "Newest", "Largest"] as const;
+
 export function Workspace({ route, navigation }: Props<"Workspace">) {
-  const { tab, folder } = route.params;
+  const { tab, folder, queue, account } = route.params;
   const c = useColors(),
-    files = useWorkspace((s) => s.files),
-    grid = useWorkspace((s) => s.grid);
-  const live = useMemo(() => activeFiles(files), [files]);
+    photo = tab === "Photos",
+    insets = useSafeAreaInsets(),
+    mode = useWorkspace((s) =>
+      photo
+        ? (s.photoMode ?? "Compact list")
+        : (s.fileMode ?? (s.grid ? "Medium grid" : "Detailed list")),
+    );
+  const [group, setGroup] = useState<(typeof groups)[number]>("Month");
+  const [panel, show] = useState<"view" | "sort" | "filters" | "group" | null>(
+    null,
+  );
+  const [criteria, update] = useState<Criteria>({
+    ...empty,
+    kind: route.params.category ?? "All",
+  });
+  const { kind: filter, range, from, to, min, location } = criteria;
+  const count = Object.entries(criteria).filter(
+    ([key, v]) => v !== empty[key as keyof Criteria] && v != null,
+  ).length;
+  const name = useWorkspace((s) => s.name);
+  const avatar = useWorkspace((s) => s.avatar);
+
   const [query, setQuery] = useState(""),
     [search, setSearch] = useState(!!route.params.search),
-    [sort, setSort] = useState<(typeof sorts)[number]>("Name"),
-    [filter, setFilter] = useState<Kind | "All">(
-      route.params.category ?? "All",
+    [sort, setSort] = useState<(typeof sorts)[number]>("Modified"),
+    [ids, setIds] = useState<string[]>(
+      route.params.selectedId ? [route.params.selectedId] : [],
     ),
-    [ids, setIds] = useState<string[]>([]),
-    [sheet, setSheet] = useState<AddMode | "actions" | "filters" | null>(null);
+    [sheet, setSheet] = useState<AddMode | "actions" | "move" | "share" | null>(
+      null,
+    );
   const [collection, setCollection] = useState("All photos"),
     [shareTab, setShareTab] = useState("With me"),
     [album, setAlbum] = useState<string | null>(null),
-    [thumbEdge, setThumbEdge] = useState<128 | 256 | 512>(256),
-    [range, setRange] = useState(0),
     [selecting, setSelecting] = useState(false);
+  const [bulk, setBulk] = useState<Entry[]>([]);
   function clear() {
+    setBulk([]);
     setIds([]);
     setSheet(null);
     setSelecting(false);
@@ -107,62 +155,87 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     });
     return () => listener.remove();
   }, [ids.length, search, navigation, selecting]);
-  const listing = useMemo(() => {
-    const filtered = live
-      .filter((f) =>
-        tab === "Home"
-          ? false
-          : tab === "Photos"
-            ? ["image", "video"].includes(f.kind) &&
+  const [history, setHistory] = useState<string[]>([]);
+  const recent = useLibraryPage(
+    { scope: "recent", ordering: "Accessed" },
+    tab === "Home",
+  );
+  const favorites = useLibraryPage({ scope: "favorites" }, tab === "Home");
+  const albums = useLibraryPage(
+    { scope: "all", category: "folder", ordering: "Name" },
+    photo && collection === "Albums",
+  );
+  const page = useLibraryPage(
+    {
+      scope:
+        photo && collection === "Screenshots"
+          ? "screenshots"
+          : tab === "Shared"
+            ? folder
+              ? "received_folder"
+              : shareTab === "With me"
+                ? "received"
+                : "sent"
+            : photo && collection === "Albums"
+              ? "album"
+              : photo && collection === "Favorites"
+                ? "favorite_photos"
+                : tab === "Favorites"
+                  ? "favorites"
+                  : tab === "Home"
+                    ? "uploads"
+                    : photo
+                      ? "photos"
+                      : location
+                        ? "folder"
+                        : route.params.search
+                          ? "accessible"
+                          : route.params.category
+                            ? "all"
+                            : "folder",
+      parent:
+        photo && collection === "Albums" ? album : location || folder || null,
+      term: query.trim(),
+      ordering: photo || tab === "Home" ? "Created" : sort,
+      category:
+        photo && collection === "Videos"
+          ? "video"
+          : filter === "All"
+            ? undefined
+            : filter,
+      min_bytes: Number(min) * 1e6,
+      since_at:
+        from != null
+          ? new Date(from).toISOString()
+          : range
+            ? new Date(
+                new Date().setHours(0, 0, 0, 0) - range * 86400000,
+              ).toISOString()
+            : undefined,
+      until_at: to != null ? new Date(tomorrow(to)).toISOString() : undefined,
+    },
+    tab !== "Profile",
+  );
+  const path = usePath(folder);
+  const mediaAccount=useWorkspace(s=>s.mediaAccount);
+  const listing =
+    tab === "Home"
+      ? []
+      : photo
+        ? page.entries.filter(
+            (f) =>
               (collection !== "Favorites" || f.favorite) &&
-              (collection !== "All photos" || f.kind === "image") &&
-              (collection !== "Recent" || !!f.accessed) &&
               (collection !== "Videos" || f.kind === "video") &&
               (collection !== "Screenshots" || /screenshot/i.test(f.name)) &&
-              (collection !== "Albums" || f.parent === album)
-            : tab === "Shared"
-              ? f.shared === (shareTab === "With me" ? "with" : "by")
-              : tab === "Favorites"
-                ? f.favorite
-                : route.params.search || route.params.category
-                  ? true
-                  : f.parent === (folder ?? null),
-      )
-      .filter(
-        (f) =>
-          f.name.toLowerCase().includes(query.trim().toLowerCase()) &&
-          (filter === "All" || f.kind === filter) &&
-          (!range || Date.now() - f.modified <= range * 86400000),
-      );
-    filtered.sort((a, b) =>
-      tab === "Photos" && collection === "Recent"
-        ? (b.accessed ?? 0) - (a.accessed ?? 0)
-        : tab === "Home" ||
-            (tab === "Photos" && collection === "Recent") ||
-            sort === "Newest"
-          ? b.modified - a.modified
-          : sort === "Largest"
-            ? b.size - a.size
-            : Number(b.kind === "folder") - Number(a.kind === "folder") ||
-              a.name.localeCompare(b.name),
-    );
-    return tab === "Home" ? filtered.slice(0, 5) : filtered;
-  }, [
-    live,
-    tab,
-    folder,
-    query,
-    sort,
-    filter,
-    route.params.category,
-    route.params.search,
-    range,
-    collection,
-    shareTab,
-    album,
-  ]);
+              (collection !== "Albums" || f.parent === album),
+          )
+        : page.entries;
   const utility = (page: Props<"Utility">["route"]["params"]["page"]) =>
-    navigation.navigate("Utility", { page });
+    page === "Profile"
+      ? navigation.push("Workspace", { tab: "Profile", account: true })
+      : page === "Transfers"
+        ? navigation.push("Workspace", { tab, queue: true })
+        : navigation.navigate("Utility", { page });
   function toggle(id: string) {
     setIds((current) =>
       current.includes(id) ? current.filter((x) => x !== id) : [...current, id],
@@ -171,33 +244,80 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   function open(f: Entry) {
     if (ids.length || selecting) toggle(f.id);
     else if (f.kind === "folder")
-      navigation.push("Workspace", { tab: "Files", folder: f.id });
+      navigation.push("Workspace", {
+        tab: f.shared === "with" ? "Shared" : "Files",
+        folder: f.id,
+      });
     else {
-      workspace.tag(f.id, { accessed: Date.now() }).catch(report);
+      const index=listing.findIndex(item=>item.id===f.id);
+        const jobs=useWorkspace.getState().jobs;
+        const neighbors=listing.slice(Math.max(0,index-48),index+49).filter(item=>item.kind==="image" && (!!picture(item) || jobs.some(j=>j.direction==="Download" && j.status==="Complete" && j.file.id===item.id)));
+        useWorkspace.setState({ preview:f,mediaNeighbors:neighbors });
+      if (f.shared !== "with")
+        workspace.tag(f.id, { accessed: Date.now() }).catch(report);
       navigation.navigate("Preview", { id: f.id });
     }
   }
-  const useGrid = tab !== "Home" && grid;
-  const columns = useGrid
-    ? tab === "Photos"
-      ? thumbEdge === 128
+  const compact = mode === "Compact list",
+    mini = photo && compact,
+    masonry = mode === "Masonry";
+  const { width } = useWindowDimensions();
+  const columns = mini
+    ? Math.max(1, Math.floor((Math.min(width, 800) - 44) / 40))
+    : mode === "Small grid"
+      ? 4
+      : mode === "Medium grid"
         ? 3
-        : thumbEdge === 256
+        : mode === "Large grid" || masonry
           ? 2
-          : 1
-      : 2
-    : 1;
+          : 1;
+  const useGrid = columns > 1 || mode === "Single preview";
+  const rows = useMemo(() => {
+    const result: { label?: string; items: Entry[] }[] = [];
+    let previous = "",
+      row: (typeof result)[number] | undefined;
+    for (const f of listing) {
+      const label = photo
+        ? new Date(f.created ?? f.modified).toLocaleDateString(
+            "en-US",
+            group === "Year"
+              ? { year: "numeric" }
+              : group === "Month"
+                ? { month: "long", year: "numeric" }
+                : { month: "long", day: "numeric", year: "numeric" },
+          )
+        : "";
+      if (
+        !row ||
+        row.items.length === (masonry ? 8 : columns) ||
+        previous !== label
+      ) {
+        row = { label: label !== previous ? label : undefined, items: [] };
+        result.push(row);
+        previous = label;
+      }
+      row.items.push(f);
+    }
+    return result;
+  }, [listing, photo, group, masonry, columns]);
+  const choosing = selecting || (ids.length > 0 && !sheet);
   const title =
     tab === "Home"
       ? "Your workspace"
       : tab === "Files"
-        ? (live.find((f) => f.id === folder)?.name ??
+        ? (path[path.length - 1]?.name ??
           (route.params.search ? "Search" : "All files"))
         : tab;
   const header =
     tab === "Home" ? (
       <Home
-        files={live}
+        files={[
+          ...new Map(
+            [...recent.entries, ...favorites.entries, ...page.entries].map(
+              (f) => [f.id, f],
+            ),
+          ).values(),
+        ]}
         open={open}
         add={setSheet}
         storage={() => utility("Storage")}
@@ -213,38 +333,91 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         }
       />
     ) : (
-      <View style={{ gap: 12, paddingBottom: 12 }}>
+      <View
+        style={{
+          gap: photo ? 8 : choosing ? 16 : 12,
+          paddingBottom: choosing || mini ? 0 : 12,
+        }}
+      >
         <View style={layout.row}>
           <View style={{ flex: 1 }}>
             <Label size={28} strong>
               {title}
             </Label>
+            {folder && (
+              <View style={[layout.row, { flexWrap: "wrap" }]}>
+                <Tool
+                  title="My files"
+                  onPress={() => navigation.push("Workspace", { tab: "Files" })}
+                />
+                {path.slice(0, -1).map((p) => (
+                  <Tool
+                    key={p.id}
+                    title={p.name}
+                    onPress={() =>
+                      navigation.push("Workspace", {
+                        tab: "Files",
+                        folder: p.id,
+                      })
+                    }
+                  />
+                ))}
+              </View>
+            )}
           </View>
-          <Action
-            title="Search files"
-            icon={search ? X : Search}
-            small
-            onPress={() => {
-              setSearch(!search);
-              setQuery("");
-            }}
-          />
+          {tab === "Favorites" && (
+            <Action
+              title="Search files"
+              icon={search ? X : Search}
+              small
+              onPress={() => {
+                setSearch(!search);
+                setQuery("");
+              }}
+            />
+          )}
         </View>
         <>
           {(tab === "Files" || search) && (
-            <Field
-              hint={
-                route.params.search
-                  ? "Search files and folders"
-                  : "Search this folder"
-              }
-              value={query}
-              onChangeText={setQuery}
-            />
+            <View
+              style={[
+                layout.row,
+                {
+                  borderRadius: 12,
+                  marginTop: choosing ? 0 : 4,
+                  marginBottom: choosing ? 0 : -2,
+                  minHeight: 44,
+                  paddingHorizontal: 14,
+                  backgroundColor: c.card,
+                  borderWidth: 1,
+                  borderColor: c.line,
+                },
+              ]}
+            >
+              <Search size={19} color={c.muted} />
+              <TextInput
+                accessibilityLabel="Search files"
+                placeholder={
+                  tab === "Files" && !route.params.search
+                    ? "Search this folder"
+                    : "Search files and folders"
+                }
+                placeholderTextColor={c.muted}
+                value={query}
+                onChangeText={setQuery}
+                style={{
+                  flex: 1,
+                  fontFamily: fonts.body,
+                  fontSize: 13,
+                  minHeight: 42,
+                  color: c.ink,
+                }}
+              />
+            </View>
           )}
           {route.params.search && !query && (
             <View style={layout.row}>
-              {["Alpine", "Brand", "Studio"].map((q) => (
+              {history.map((q) => (
                 <Action key={q} title={q} onPress={() => setQuery(q)} />
               ))}
             </View>
@@ -253,7 +426,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 6 }}
+              style={{ marginTop: 8 }}
+              contentContainerStyle={{ gap: 4 }}
             >
               {[
                 "All photos",
@@ -263,9 +437,10 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 "Videos",
                 "Favorites",
               ].map((t) => (
-                <Action
+                <Tool
                   key={t}
-                  primary={collection === t}
+                  tab
+                  active={collection === t}
                   title={t}
                   onPress={() => setCollection(t)}
                 />
@@ -273,122 +448,258 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             </ScrollView>
           )}
           {tab === "Photos" && collection === "Albums" && (
-            <ScrollView horizontal contentContainerStyle={{ gap: 6 }}>
-              {[
-                null,
-                ...new Set(
-                  live
-                    .filter((f) => f.kind === "image" || f.kind === "video")
-                    .map((f) => f.parent)
-                    .filter((v): v is string => !!v),
-                ),
-              ].map((id) => (
+            <ScrollView horizontal contentContainerStyle={{ gap: 4 }}>
+              {[null, ...albums.entries.map((f) => f.id)].map((id) => (
                 <Action
                   key={id ?? "root"}
                   primary={id === album}
-                  title={live.find((f) => f.id === id)?.name ?? "All files"}
+                  title={
+                    albums.entries.find((f) => f.id === id)?.name ?? "All files"
+                  }
                   onPress={() => setAlbum(id)}
                 />
               ))}
+              <PageNavigation page={albums} />
             </ScrollView>
           )}
           {tab === "Shared" && (
-            <View style={layout.row}>
+            <View
+              style={[
+                layout.row,
+                {
+                  backgroundColor: c.line,
+                  padding: 3,
+                  borderRadius: 11,
+                  gap: 0,
+                  marginTop: 4,
+                },
+              ]}
+            >
               {["With me", "By me"].map((t) => (
-                <Action
+                <Pressable
                   key={t}
-                  title={t}
-                  primary={shareTab === t}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: t === shareTab }}
+                  style={{
+                    flex: 1,
+                    minHeight: 44,
+                    justifyContent: "center",
+                    borderRadius: 9,
+                    backgroundColor: t === shareTab ? c.card : "transparent",
+                  }}
                   onPress={() => setShareTab(t)}
-                />
+                >
+                  <Label center strong={t === shareTab} size={12}>
+                    {t}
+                  </Label>
+                </Pressable>
               ))}
             </View>
           )}
-          <View style={[layout.row, { flexWrap: "wrap" }]}>
-            <Action
-              title={selecting ? "Done" : "Select"}
-              onPress={() => {
-                setSelecting(!selecting);
-                setIds([]);
-              }}
-            />
-            <Action
-              title={sort + (filter === "All" ? "" : " · " + filter)}
-              icon={SlidersHorizontal}
-              onPress={() => setSheet("filters")}
-            />
-            <Action
-              small
-              title={grid ? "List view" : "Grid view"}
-              icon={grid ? List : Grid2X2}
-              onPress={() =>
-                workspace.preferences({ grid: !grid }).catch(report)
-              }
-            />
-          </View>
+          {!choosing ? (
+            <View
+              style={[
+                layout.row,
+                {
+                  gap: 4,
+                  flexWrap: "wrap",
+                  borderBottomWidth: 1,
+                  borderColor: c.line,
+                  paddingBottom: 4,
+                },
+              ]}
+            >
+              <Tool
+                title="View"
+                icon={LayoutGrid}
+                onPress={() => show("view")}
+              />
+              {photo ? (
+                <Tool
+                  title={group}
+                  icon={Clock}
+                  onPress={() => show("group")}
+                />
+              ) : (
+                <>
+                  {tab === "Files" && (
+                    <Tool
+                      title={count ? "Filter (" + count + ")" : "Filter"}
+                      icon={ListFilter}
+                      onPress={() => show("filters")}
+                    />
+                  )}
+                  <Tool title={sort} onPress={() => show("sort")} />
+                </>
+              )}
+              <View style={{ flex: 1 }} />
+              <Tool title="Select" link onPress={() => setSelecting(true)} />
+            </View>
+          ) : null}
         </>
-        {!!ids.length && (
-          <View style={layout.row}>
-            <Action title="Cancel selection" small icon={X} onPress={clear} />
-            <Label strong>{ids.length} selected</Label>
-            <Action title="Actions" onPress={() => setSheet("actions")} />
-          </View>
-        )}
       </View>
     );
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-      <View style={[layout.row, { paddingHorizontal: 20, paddingVertical: 8 }]}>
-        {folder ? (
-          <Action
-            small
-            title="Back"
-            icon={ArrowLeft}
-            onPress={() => navigation.goBack()}
+      <Backdrop />
+      {choosing ? (
+        <View
+          style={[
+            layout.row,
+            {
+              gap: 0,
+              marginHorizontal: 22,
+              minHeight: 48,
+              borderBottomWidth: 1,
+              borderColor: c.line,
+            },
+          ]}
+        >
+          <Tool
+            title="Select all"
+            onPress={() =>
+              page
+                .selectAll()
+                .then((items) => {
+                  setBulk(items);
+                  setIds(items.map((f) => f.id));
+                })
+                .catch(report)
+            }
           />
-        ) : (
-          <BrandMark />
-        )}
-        <View style={{ flex: 1 }}>
-          <Label strong>{brand}</Label>
+          <Tool
+            title="Select page"
+            onPress={() => setIds(listing.map((f) => f.id))}
+          />
+          <Action plain title="Exit selection" small icon={X} onPress={clear} />
+          <View style={{ flex: 1 }}>
+            <Label strong size={15}>
+              {ids.length ? ids.length + " selected" : "Select items"}
+            </Label>
+          </View>
+          {!!ids.length && (
+            <>
+              {ids.length === 1 && (
+                <Action
+                  plain
+                  small
+                  title="Share"
+                  icon={Share2}
+                  onPress={() => setSheet("share")}
+                />
+              )}
+              <Action
+                plain
+                small
+                title="Move"
+                icon={Folder}
+                onPress={() => setSheet("move")}
+              />
+              <Action
+                plain
+                small
+                title="Actions"
+                icon={Ellipsis}
+                onPress={() => setSheet("actions")}
+              />
+            </>
+          )}
         </View>
-        <Action
-          small
-          icon={Bell}
-          title="Notifications"
-          onPress={() => utility("Notifications")}
-        />
-        {tab === "Home" && (
-          <Action
-            small
-            title="Open profile"
-            icon={UserRound}
-            onPress={() => navigation.navigate("Workspace", { tab: "Profile" })}
-          />
-        )}
-      </View>
-      {tab === "Profile" ? (
+      ) : (
+        <View
+          style={[
+            layout.row,
+            { paddingHorizontal: 22, paddingBottom: 8, minHeight: 56, gap: 6 },
+          ]}
+        >
+          {folder || queue || account ? (
+            <Action
+              small
+              plain
+              title="Back"
+              icon={ChevronLeft}
+              onPress={() => navigation.goBack()}
+            />
+          ) : (
+            <BrandMark size={37} />
+          )}
+          <View style={{ flex: 1 }}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={{
+                fontFamily: fonts.heading,
+                fontSize: queue || account ? 16 : 21,
+                letterSpacing: -1.2,
+                color: c.ink,
+              }}
+            >
+              {brand}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Notifications"
+            style={{
+              width: 44,
+              height: 44,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+            onPress={() => utility("Notifications")}
+          >
+            <Bell color={c.ink} size={19} strokeWidth={1.8} />
+          </Pressable>
+          {tab === "Home" && !queue && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open profile"
+              hitSlop={4}
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 18,
+                backgroundColor: "#dedfff",
+                justifyContent: "center",
+                alignItems: "center",
+              }}
+              onPress={() =>
+                navigation.navigate("Workspace", { tab: "Profile" })
+              }
+            >
+              <Avatar name={name} uri={avatar} />
+            </Pressable>
+          )}
+        </View>
+      )}
+      {account ? (
+        <AccountSettings />
+      ) : queue ? (
+        <UploadQueue open={open} />
+      ) : tab === "Profile" ? (
         <Account go={utility} />
       ) : (
         <FlatList
-          key={String(useGrid) + columns}
-          numColumns={columns}
-          data={listing}
-          windowSize={5}
-          initialNumToRender={12}
-          maxToRenderPerBatch={8}
-          keyExtractor={(f) => f.id}
+          key={mode + group}
+          data={rows}
+          refreshing={page.busy}
+          onRefresh={page.refresh}
+          ListFooterComponent={<PageNavigation page={page} />}
+          keyExtractor={(r) => r.items[0].id}
           ListHeaderComponent={header}
           contentContainerStyle={{
-            padding: 18,
-            paddingBottom: 74,
+            paddingHorizontal: 22,
+            paddingTop: choosing ? 20 : 12,
+            paddingBottom: 90,
             width: "100%",
             maxWidth: 800,
             alignSelf: "center",
           }}
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
-            tab === "Home" ? null : (
+            page.busy ? (
+              <Label muted>Loading files…</Label>
+            ) : page.error || tab === "Home" ? null : (
               <Label muted>
                 {query
                   ? "No files match your search."
@@ -400,91 +711,302 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               </Label>
             )
           }
-          renderItem={({ item: f }) => {
-            const Icon = kindIcons[f.kind],
-              selected = ids.includes(f.id);
-            return (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                onLongPress={() => toggle(f.id)}
-                onPress={() => open(f)}
-                style={{
-                  flex: 1 / columns,
-                  flexDirection: useGrid ? "column" : "row",
-                  alignItems: useGrid ? "flex-start" : "center",
-                  gap: 10,
-                  padding: 12,
-                  margin: 3,
-                  minHeight: 74,
-                  borderRadius: 16,
-                  borderWidth: 1,
-                  borderColor: selected ? c.accent : c.line,
-                  backgroundColor: selected ? c.tint : c.card,
-                }}
-              >
-                {useGrid && f.kind !== "folder" ? (
-                  <GalleryThumbnail
-                    edge={tab === "Photos" ? thumbEdge : 256}
-                    owner={localWorkspace}
-                    file={f}
-                    icon={<Icon color={c.accent} size={26} />}
-                  />
-                ) : (
-                  <View
+          renderItem={({ item: row, index }) => {
+            function cell(f: Entry) {
+              const Icon = kindIcons[f.kind],
+                selected = ids.includes(f.id),
+                image = f.kind === "image";
+              const aspect = image ? imageAspect(f) : undefined;
+              const presentation = /\.pptx?$/i.test(f.name);
+              const mark = (
+                <View
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 10,
+                    borderWidth: 1.3,
+                    borderColor: selected ? c.accent : c.muted,
+                    backgroundColor: selected ? c.accent : c.card,
+                    justifyContent: "center",
+                    alignItems: "center",
+                  }}
+                >
+                  {selected && (
+                    <Check color={c.card} strokeWidth={2.6} size={14} />
+                  )}
+                </View>
+              );
+              if (mini) {
+
+                return (
+                  <Pressable
+                    key={f.id}
+                    accessibilityLabel={f.name}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onLongPress={() => {
+                      setSelecting(true);
+                      toggle(f.id);
+                    }}
+                    onPress={() => open(f)}
                     style={{
                       width: 40,
-                      height: 42,
-                      borderRadius: 12,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      backgroundColor: c.tint,
+                      height: 40,
+                      backgroundColor: c.line,
+                      overflow: "hidden",
                     }}
                   >
-                    {selected ? (
-                      <Check color={c.accent} />
-                    ) : (
-                      <Icon size={21} color={c.accent} />
+                    {mediaAccount && <GalleryThumbnail file={f} owner={mediaAccount} edge={128} icon={<Icon color={c.accent} size={28}/>}/>}
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
+                        borderRightWidth: StyleSheet.hairlineWidth,
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderColor: "#fff",
+                      }}
+                    />
+                    {(f.kind === "video" || selected) && (
+                      <View
+                        style={{
+                          position: "absolute",
+                          bottom: 0,
+                          right: 0,
+                          width: 12,
+                          height: 12,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          borderRadius: 3,
+                          backgroundColor: selected ? c.accent : "#1a2033",
+                        }}
+                      >
+                        {selected ? (
+                          <Check size={9} color="white" />
+                        ) : (
+                          <Play size={9} color="white" />
+                        )}
+                      </View>
                     )}
+                  </Pressable>
+                );
+              }
+              const visual =
+                (image || f.kind==="video" || f.kind==="audio" || f.mime==="application/pdf") && mediaAccount ? (
+                  <GalleryThumbnail file={f} owner={mediaAccount} edge={mode==="Small grid"?128:mode==="Large grid"?512:256} icon={<Icon color={c.accent} size={28}/>}/>
+                ) : (
+                  <Icon
+                    strokeWidth={1.65}
+                    size={useGrid ? 28 : 19}
+                    color={
+                      presentation && c.card === "#ffffff"
+                        ? "#d45610"
+                        : f.kind === "folder" && c.card === "#ffffff"
+                          ? "#1768de"
+                          : c.accent
+                    }
+                  />
+                );
+              return (
+                <Pressable
+                  key={f.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={f.name}
+                  accessibilityState={{ selected }}
+                  onLongPress={() => {
+                    setSelecting(true);
+                    toggle(f.id);
+                  }}
+                  onPress={() => open(f)}
+                  style={{
+                    flexGrow: useGrid && !masonry ? 1 : 0,
+                    overflow: "hidden",
+                    flexDirection: useGrid ? "column" : "row",
+                    justifyContent: "center",
+                    alignItems: "center",
+                    backgroundColor: selected ? c.tint : c.card,
+                    borderColor: c.line,
+                    borderWidth: 1,
+                    borderTopWidth: useGrid || index === 0 || row.label ? 1 : 0,
+                    borderTopLeftRadius:
+                      useGrid || index === 0 || row.label ? 14 : 0,
+                    borderTopRightRadius:
+                      useGrid || index === 0 || row.label ? 14 : 0,
+                    borderBottomLeftRadius:
+                      useGrid || index === rows.length - 1 ? 14 : 0,
+                    borderBottomRightRadius:
+                      useGrid || index === rows.length - 1 ? 14 : 0,
+                    paddingHorizontal: useGrid ? 0 : 10,
+                    minHeight: useGrid ? undefined : compact ? 48 : 63,
+                    paddingVertical: useGrid ? 0 : 2,
+                    gap: useGrid ? 0 : 10,
+                  }}
+                >
+                  <View
+                    style={{
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor:
+                        presentation && c.card === "#ffffff"
+                          ? "#ffeadb"
+                          : f.kind === "folder" && c.card === "#ffffff"
+                            ? "#e1efff"
+                            : c.tint,
+                      width: useGrid ? "100%" : compact ? 32 : 40,
+                      minHeight: useGrid ? 44 : undefined,
+                      aspectRatio: useGrid ? aspect : 1,
+                      borderRadius: useGrid ? 0 : 10,
+                      overflow: "hidden",
+                    }}
+                  >
+                    {visual}
+                    {choosing && useGrid && (
+                      <View
+                        style={{
+                          position: "absolute",
+                          right: 6,
+                          top: 6,
+                        }}
+                      >
+                        {mark}
+                      </View>
+                    )}
+                  </View>
+                  {!mini && (
+                    <View
+                      style={[
+                        layout.row,
+                        {
+                          gap: 0,
+                          width: useGrid ? "100%" : undefined,
+                          flex: useGrid ? undefined : 1,
+                          paddingHorizontal: useGrid
+                            ? columns > 2
+                              ? 6
+                              : 10
+                            : 0,
+                          paddingVertical: useGrid ? (columns > 2 ? 6 : 9) : 0,
+                        },
+                      ]}
+                    >
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <Label
+                          lines={1}
+                          size={columns === 4 ? 11 : useGrid ? 13 : 14}
+                          strong
+                        >
+                          {f.name}
+                        </Label>
+                        {!compact && (
+                          <Label lines={1} size={columns === 4 ? 10 : 11} muted>
+                            {f.kind === "folder"
+                              ? "Folder · " + (f.children ?? 0) + " items"
+                              : (presentation
+                                  ? "Presentation"
+                                  : f.kind === "image"
+                                    ? "Photo"
+                                    : f.kind[0].toUpperCase() +
+                                      f.kind.slice(1)) +
+                                " · " +
+                                formatSize(f.size)}
+                            {!useGrid &&
+                              " · " +
+                                new Date(f.modified).toLocaleDateString(
+                                  "en-US",
+                                  {
+                                    month: "short",
+                                    day: "numeric",
+                                  },
+                                )}
+                          </Label>
+                        )}
+                      </View>
+                      {choosing && !useGrid && mark}
+                      {!choosing && !useGrid && (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={"Actions for " + f.name}
+                          onPress={() => {
+                            setIds([f.id]);
+                            setSheet("actions");
+                          }}
+                          style={{
+                            width: columns > 2 ? 28 : 40,
+                            marginRight: useGrid ? 0 : -8,
+                            height: 44,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Ellipsis color={c.ink} size={19} />
+                        </Pressable>
+                      )}
+                    </View>
+                  )}
+                </Pressable>
+              );
+            }
+            const gap = mini ? 0 : 8;
+            return (
+              <View>
+                {!!row.label && (
+                  <View
+                    style={{
+                      marginTop: mini ? 16 : 14,
+                      marginBottom: mini ? 4 : 12,
+                    }}
+                  >
+                    <Label strong size={mini ? 14 : 18}>
+                      {row.label}
+                    </Label>
                   </View>
                 )}
                 <View
                   style={{
-                    flex: 1,
-                    alignSelf: useGrid ? "stretch" : undefined,
+                    flexDirection: "row",
+                    gap,
+                    marginBottom: useGrid ? gap : 0,
                   }}
                 >
-                  <Label lines={2} strong>
-                    {f.name}
-                  </Label>
-                  <Label lines={1} size={12} muted>
-                    {f.kind === "folder" ? "Folder" : formatSize(f.size)} ·{" "}
-                    {new Date(f.modified).toLocaleDateString()}
-                  </Label>
+                  {Array.from({ length: columns }, (_, i) => (
+                    <View
+                      key={i}
+                      style={mini ? { width: 40 } : { flex: 1, gap }}
+                    >
+                      {row.items.map((f, k) =>
+                        (masonry
+                          ? Math.floor(k / Math.ceil(row.items.length / 2))
+                          : k % columns) === i
+                          ? cell(f)
+                          : null,
+                      )}
+                    </View>
+                  ))}
                 </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={"Actions for " + f.name}
-                  onPress={() => {
-                    setIds([f.id]);
-                    setSheet("actions");
-                  }}
-                  style={{
-                    width: 44,
-                    height: 44,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Ellipsis color={c.muted} size={19} />
-                </Pressable>
-              </Pressable>
+              </View>
             );
           }}
         />
       )}
-      {tab !== "Profile" && (
-        <View style={{ position: "absolute", bottom: 85, right: 20 }}>
+      {!queue && tab !== "Profile" && !choosing && (
+        <View
+          style={{
+            position: "absolute",
+            bottom: 66 + insets.bottom,
+            right: 17,
+            shadowColor: "#272378",
+            shadowOpacity: 0.22,
+            shadowRadius: 9,
+            shadowOffset: { width: 0, height: 4 },
+            elevation: 6,
+            borderRadius: 16,
+            backgroundColor: c.accent,
+            padding: 2,
+          }}
+        >
           <Action
             primary
             small
@@ -498,6 +1020,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         style={{
           flexDirection: "row",
           borderTopWidth: 1,
+          paddingHorizontal: 4,
+          paddingTop: 5,
+          paddingBottom: 1,
           borderColor: c.line,
           backgroundColor: c.card,
         }}
@@ -513,7 +1038,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 clear();
                 setQuery("");
                 setSearch(false);
-                setFilter("All");
+                update(empty);
                 navigation.reset({
                   index: 0,
                   routes: [{ name: "Workspace", params: { tab: t } }],
@@ -521,17 +1046,24 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               }}
               style={{
                 flex: 1,
-                paddingVertical: 9,
-                gap: 4,
+                minHeight: 48,
+                justifyContent: "center",
+                borderRadius: 12,
+                backgroundColor: tab === t ? c.tint : "transparent",
+                gap: 3,
                 alignItems: "center",
               }}
             >
-              <Icon size={21} color={tab === t ? c.accent : c.muted} />
+              <Icon
+                size={20}
+                strokeWidth={tab === t ? 2.5 : 1.7}
+                color={tab === t ? c.accent : c.muted}
+              />
               <Text
                 style={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: tab === t ? c.accent : c.muted,
-                  fontWeight: tab === t ? "700" : "400",
+                  fontFamily: fonts.medium,
                 }}
               >
                 {t}
@@ -540,8 +1072,18 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           );
         })}
       </View>
-      {sheet && sheet !== "filters" && (
+      {sheet && (
         <Controls
+          select={(id) => {
+            setIds([id]);
+            setSelecting(true);
+            setSheet(null);
+          }}
+          items={[
+            ...new Map(
+              [...bulk, ...page.entries].map((f) => [f.id, f]),
+            ).values(),
+          ]}
           initial={sheet}
           ids={ids}
           parent={folder ?? null}
@@ -550,62 +1092,58 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           transfers={() => utility("Transfers")}
         />
       )}
-      {sheet === "filters" && (
-        <Sheet title="Sort and filter" close={clear}>
-          {tab === "Photos" && (
-            <>
-              <Label strong>Thumbnail size</Label>
-              <View style={layout.row}>
-                {([128, 256, 512] as const).map((edge, i) => (
-                  <Action
-                    key={edge}
-                    primary={edge === thumbEdge}
-                    title={["Small", "Medium", "Large"][i]}
-                    onPress={() => {
-                      setThumbEdge(edge);
-                      clear();
-                    }}
-                  />
-                ))}
-              </View>
-            </>
+      {panel === "filters" && (
+        <FilterSheet
+          value={criteria}
+          files={page.entries}
+          apply={(v) => {
+            update(v);
+            show(null);
+          }}
+          close={() => show(null)}
+        />
+      )}
+      {panel && panel !== "filters" && (
+        <Sheet
+          dense
+          title={
+            panel === "view"
+              ? photo
+                ? "Photo layout"
+                : "File layout"
+              : panel === "sort"
+                ? "Sort files"
+                : "Group photos"
+          }
+          close={() => show(null)}
+        >
+          <Options
+            items={panel === "view" ? modes : panel === "sort" ? sorts : groups}
+            selected={panel === "view" ? mode : panel === "sort" ? sort : group}
+            photo={photo}
+            choose={(v) => {
+              if (panel === "sort") setSort(v as typeof sort);
+              else if (panel === "group") setGroup(v as typeof group);
+              else
+                workspace
+                  .preferences(
+                    photo ? { photoMode: v as Mode } : { fileMode: v as Mode },
+                  )
+                  .catch(report);
+              show(null);
+            }}
+          />
+          {panel === "view" && (
+            <SizeSlider
+              mode={mode}
+              choose={(v) => {
+                workspace
+                  .preferences(photo ? { photoMode: v } : { fileMode: v })
+                  .catch(report);
+                show(null);
+              }}
+            />
           )}
-          <Label strong>Sort by</Label>
-          {sorts.map((s) => (
-            <Row
-              title={s}
-              key={s}
-              icon={s === sort ? Check : SlidersHorizontal}
-              onPress={() => {
-                setSort(s);
-                clear();
-              }}
-            />
-          ))}
-          <Label strong>Modified</Label>
-          {[0, 7, 30].map((days) => (
-            <Row
-              key={days}
-              title={days ? "Last " + days + " days" : "Any time"}
-              icon={range === days ? Check : SlidersHorizontal}
-              onPress={() => {
-                setRange(days);
-                clear();
-              }}
-            />
-          ))}
-          <Label strong>File type</Label>
-          {(["All", ...Object.keys(kindIcons)] as (Kind | "All")[]).map((k) => (
-            <Row
-              title={k}
-              key={k}
-              icon={filter === k ? Check : File}
-              onPress={() => {
-                setFilter(k);
-                clear();
-              }}
-            />
-          ))}
         </Sheet>
       )}
     </SafeAreaView>

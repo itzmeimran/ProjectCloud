@@ -4,14 +4,21 @@
     "slug": "project-cloud",
     "version": "0.1.0",
     "userInterfaceStyle": "automatic",
-    "plugins": [
-      "./plugins/with-private-viewer",
-      ["expo-video", { "supportsBackgroundPlayback": true }]
-    ],
     "android": {
-      "allowBackup": false,
       "package": "app.projectcloud.mobile",
-      "edgeToEdgeEnabled": true
-    }
+      "edgeToEdgeEnabled": true,
+      "allowBackup": false
+    },
+    "plugins": [
+      "./plugins/with-secure-android",
+      ["expo-video", { "supportsBackgroundPlayback": true }],
+      "expo-local-authentication",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ]
+    ]
   }
 }
