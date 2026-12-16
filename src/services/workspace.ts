@@ -12,12 +12,17 @@ import { api, checked } from "./supabase";
 
 export type Appearance = "System" | "Light" | "Dark";
 export const tickMs = 1500;
+export const networkWaitLabels = {
+  wifi: "Waiting for unmetered Wi-Fi",
+  network: "Waiting for a connection",
+};
 export interface Transfer {
   group?: { id: string; name: string };
   speed?: number;
   measuredAt?: number;
   transferredBytes?: number;
   verifying?: boolean;
+  waitingFor?: keyof typeof networkWaitLabels;
   id: string;
   file: Entry;
   direction: "Upload" | "Download";

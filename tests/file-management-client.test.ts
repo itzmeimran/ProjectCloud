@@ -9,6 +9,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
   };
   const previous = loader._load;
   const requests: Record<string, unknown>[] = [];
+  let waitingFor: "network" | "wifi" | undefined;
   const native = {
     enqueue: async (raw: string) => {
       requests.push(JSON.parse(raw));
@@ -37,6 +38,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
               done: 15,
               total: 100,
               speed: 4,
+              waitingFor,
             },
       ),
   };
@@ -99,6 +101,18 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     assert.equal(requests[0].account, "isolated-account");
     assert.equal(jobs.length, 1);
     assert.equal((await readQueue(jobs[0])).progress, 15);
+    for (const reason of ["wifi", "network"] as const) {
+      waitingFor = reason;
+      const waiting = await readQueue(jobs[0]);
+      assert.equal(waiting.waitingFor, reason);
+      assert.equal(waiting.speed, 0);
+      assert.equal(waiting.transferredBytes, 15);
+      assert.equal(waiting.status, "Running");
+    }
+    waitingFor = undefined;
+    const resumed = await readQueue({ ...jobs[0], waitingFor: "wifi" });
+    assert.equal(resumed.waitingFor, undefined);
+    assert.equal(resumed.speed, 4);
     const restored = await restoreQueue("isolated-account", jobs);
     assert.equal(restored.length, 2);
     assert.equal(restored[1].status, "Complete");

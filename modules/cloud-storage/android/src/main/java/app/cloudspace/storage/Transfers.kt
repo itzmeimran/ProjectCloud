@@ -2,6 +2,8 @@ package app.cloudspace.storage
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.AtomicFile
 import androidx.work.*
@@ -77,7 +79,23 @@ object Transfers {
         return id
     }
 
-    fun status(c: Context, id: String) = read(c,id).toString()
+    fun status(c: Context, id: String): String {
+        val job = read(c,id)
+        // Report current constraints without persisting stale connectivity across restarts.
+        if (job.getString("state") == "running") {
+            val manager = c.getSystemService(ConnectivityManager::class.java)
+            val network = manager?.getNetworkCapabilities(manager.activeNetwork)
+            when {
+                network == null || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                    !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ->
+                    job.put("waitingFor", "network")
+                job.getBoolean("wifi") && (!network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) ->
+                    job.put("waitingFor", "wifi")
+            }
+        }
+        return job.toString()
+    }
 
     fun list(c: Context, account: String): List<String> =
         File(c.noBackupFilesDir,"transfers").listFiles().orEmpty().mapNotNull { dir ->

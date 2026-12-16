@@ -56,3 +56,12 @@ A temporary account signed in and reserved 5,243,003 logical bytes. A local HTTP
 Trash blocked new reads. The worker processed the permanent deletion request, checked that the exact B2 version was absent and released the quota. The envelope survived trash and was erased on confirmed purge. The test account was removed and the temporary provisioning endpoint retired with HTTP 410.
 
 Check the timestamp and contents of %LOCALAPPDATA%/CloudSpace/worker.status alongside the scheduled task result and the latest worker_requests.used_at. A stale success can indicate a stalled launcher. The worker limits each control request to 45 seconds. The separate object stream can take longer.
+
+### Android app against production, 2026-12-16
+
+On an API 34 x86-64 emulator, the release app signed in with a temporary account and selected a 65 MiB synthetic file through the Android picker. Both runs used live Supabase and B2. The source SHA-256 was `f97de9c7c12a0c1d41a5b44d022de651d61c6d9aff3085dd242847934a0d34dd`.
+
+- The first build delayed one PUT by 195 seconds against a 180-second signature. Android reported a socket exception before an HTTP status was available. The app obtained a fresh signature and B2 accepted part one.
+- Pausing during part two preserved 33,554,432 bytes (49%). Resume waited on mobile data with Wi-Fi only enabled. After a full disconnect and Wi-Fi restoration, the app resumed part two.
+- A force-stop interrupted that PUT. The app required a session retry after an offline launch. With connectivity restored it reconciled the first receipt and continued from part two.
+- The second release build removed the delay and diagnostics. The queue displayed the Wi-Fi and offline waiting messages and continued automatically when Wi-Fi returned. Both uploads reached Complete with three receipts each. The verifier committed 68,157,440 bytes per run. Purge returned usage to zero after each run, and the temporary account and its sessions were removed.

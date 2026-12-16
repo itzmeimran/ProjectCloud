@@ -17,6 +17,7 @@ import {
   HardDrive,
   Monitor,
   Trash2,
+  WifiOff,
 } from "lucide-react-native";
 
 import {
@@ -34,7 +35,7 @@ import { Props } from "../routes";
 
 import { activeFiles, Entry, formatSize } from "../library/model";
 
-import { useWorkspace, workspace } from "../services/workspace";
+import { networkWaitLabels, useWorkspace, workspace } from "../services/workspace";
 
 export function Utility({ route, navigation }: Props<"Utility">) {
   const { page } = route.params,
@@ -415,9 +416,14 @@ export function Utility({ route, navigation }: Props<"Utility">) {
             <View key={j.id} style={card}>
               <Label strong>{j.file.name}</Label>
 
-              <Label muted>
-                {j.direction} Â· {j.status} Â· {j.progress}%
-              </Label>
+              <View style={[layout.row, { gap: 6 }]}>
+                {j.waitingFor && <WifiOff size={14} color={c.accent} />}
+                <View style={{ flex: 1 }}>
+                  <Label muted>
+                    {j.direction} · {j.waitingFor ? networkWaitLabels[j.waitingFor] : j.status} · {j.progress}%
+                  </Label>
+                </View>
+              </View>
 
               <View style={{ backgroundColor: c.line, height: 5 }}>
                 <View

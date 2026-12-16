@@ -8,6 +8,7 @@ export interface QueueStatus {
   version: string;
   account: string;
   verifying?: boolean;
+  waitingFor?: Transfer["waitingFor"];
   name?: string;
   kind?: Entry["kind"];
   parent?: string | null;
@@ -135,7 +136,8 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
       uri: s.direction === "download" ? undefined : job.file.uri,
     },
     status: states[s.state],
-    speed: s.verifying ? 0 : s.speed,
+    speed: s.verifying || s.waitingFor ? 0 : s.speed,
+    waitingFor: s.state === "running" ? s.waitingFor : undefined,
     transferredBytes: s.done,
     verifying: s.verifying,
     progress:

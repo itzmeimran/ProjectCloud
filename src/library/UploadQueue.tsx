@@ -12,6 +12,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused } from "@react-navigation/native";
 import {
   Upload,
+  WifiOff,
   Check,
   ChevronRight,
   ChevronDown,
@@ -19,7 +20,7 @@ import {
   Pause,
   AlertCircle,
 } from "lucide-react-native";
-import { useWorkspace, workspace, type Transfer } from "../services/workspace";
+import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../services/workspace";
 import { Label, Action, layout, fonts, Sheet, report, useColors } from "../ui";
 import { chooseDocuments } from "./Controls";
 import { Import } from "./Import";
@@ -205,25 +206,31 @@ function Progress({
         : status === "Paused"
           ? "#a47213"
           : c.danger;
-  const Icon = active
-    ? Upload
-    : status === "Complete"
-      ? Check
-      : status === "Paused"
-        ? Pause
-        : AlertCircle;
   const pct = single ? jobs[0].progress : percent;
+  const running = jobs.filter((job) => job.status === "Running");
+  const waiting =
+    active && running.every((job) => job.waitingFor)
+      ? running.every((job) => job.waitingFor === "wifi")
+        ? networkWaitLabels.wifi
+        : networkWaitLabels.network
+      : undefined;
+  const Icon = waiting
+    ? WifiOff
+    : active
+      ? Upload
+      : status === "Complete"
+        ? Check
+        : status === "Paused"
+          ? Pause
+          : AlertCircle;
+  const activity = label === "uploaded" ? "Uploading" : "Downloading";
   return (
     <View style={{ gap: 6 }}>
       {detail && (
         <View style={[layout.row, { gap: 6 }]}>
           <Icon size={14} color={color} />
-          <Text style={{ fontSize: 12, fontFamily: fonts.bold, color }}>
-            {active
-              ? label === "uploaded"
-                ? "Uploading"
-                : "Downloading"
-              : status}
+          <Text style={{ flexShrink: 1, fontSize: 12, fontFamily: fonts.bold, color }}>
+            {waiting ?? (active ? activity : status)}
           </Text>
           <View style={{ flex: 1 }}>
             <Label muted size={11} lines={1}>
@@ -243,8 +250,14 @@ function Progress({
           {pct}%
         </Label>
       </View>
-      <Meter active={active} percent={pct} color={color} reduce={reduce} />
-      {active && (
+      <Meter active={active && !waiting} percent={pct} color={color} reduce={reduce} />
+      {waiting && !detail && (
+        <View style={[layout.row, { gap: 6 }]}>
+          <WifiOff size={14} color={color} />
+          <Label muted size={12}>{waiting}</Label>
+        </View>
+      )}
+      {active && !waiting && (
         <View style={{ alignItems: "flex-end" }}>
           <Label muted size={12}>
             {jobs.some((job) => job.verifying) && done >= total
