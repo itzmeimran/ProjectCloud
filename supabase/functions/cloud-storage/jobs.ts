@@ -1,3 +1,4 @@
+import { thumbnailBudget } from "./media.ts";
 import type postgres from "npm:postgres@3.4.7";
 import { timingSafeEqual } from "node:crypto";
 import { signJob } from "./workerAuth.ts";
@@ -19,7 +20,10 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
   const job=await transaction(async tx=>{
     await tx`delete from cloud_private.worker_requests where used_at<now()-interval '5 minutes'`;
     await tx`insert into cloud_private.worker_requests(nonce) values(${nonce})`;
-    if(op==="check")return {ready:true,active};
+    if(op==="check"){
+      const [usage]=await tx`select physical_bytes from cloud_private.media_usage`;
+      return {ready:true,active,thumbnailBudget:thumbnailBudget(),thumbnailBytes:Number(usage.physical_bytes)};
+    }
     if(op==="finish"){
       const [result]=await tx`select cloud_private.finish(t.user_id,e.version_id,u.object_key,e.candidate_version,
         u.expected_stored_bytes,e.source_sha256=${digest}) as committed

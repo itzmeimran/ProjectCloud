@@ -16,6 +16,7 @@ async function run() {
     const proof=await call("check");
     if(!proof.ready||proof.active!==active)throw Error("Worker authorization failed");
     console.log("Verified Windows and Supabase key match, active revision "+active);
+    if(Number.isSafeInteger(proof.thumbnailBudget)) console.log("Thumbnail bytes reserved or stored: "+proof.thumbnailBytes+" / "+proof.thumbnailBudget);
     return;
   }
   for(let i=0;i<10;i++){

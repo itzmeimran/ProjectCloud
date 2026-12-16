@@ -12,4 +12,4 @@ The native module requires an Android development build. The integrated secure-A
 
 For administrative use the backend must grant access per file and version after checking administrator permissions, MFA, purpose, expiry, audit logging and key authorization. This branch supplies no administrative credentials or bypass.
 
-The administrative guard in src/media/adminAccess.ts requires a separate audited grant service. No administrative service is connected. For user access, deploy the media migration, updated cloud-storage handler and cleanup worker together after review. See THUMBNAIL_ENGINE.md for activation.
+The administrative guard in src/media/adminAccess.ts requires a separate audited grant service. No administrative service is connected. The user-facing media schema, cloud-storage handler and scheduled cleanup worker are active. See THUMBNAIL_ENGINE.md for the production cap and operational checks.

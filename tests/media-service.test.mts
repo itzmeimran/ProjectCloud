@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { mediaRequest } from "../supabase/functions/cloud-storage/media.ts";
+import { mediaRequest, thumbnailBudget } from "../supabase/functions/cloud-storage/media.ts";
 import { encode } from "../supabase/functions/cloud-storage/format.mjs";
 
 Deno.test(
@@ -125,3 +125,19 @@ Deno.test(
     assert.equal(reserved, 1);
   },
 );
+
+Deno.test("thumbnail cap is project scoped and supports shutdown", () => {
+  const project = "https://eoneamhdbajbgvetxdav.supabase.co";
+  const key = "CLOUD_THUMBNAIL_BUDGET_BYTES";
+  const saved = Deno.env.get(key);
+  try {
+    Deno.env.delete(key);
+    assert.equal(thumbnailBudget(project), 104857600);
+    assert.equal(thumbnailBudget("https://example.invalid"), 0);
+    for (const invalid of ["0", "-1", "1.1", "NaN", "Infinity"])
+      assert.equal(thumbnailBudget(project, invalid), 0);
+    assert.equal(thumbnailBudget(project, "2048"), 2048);
+  } finally {
+    if (saved !== undefined) Deno.env.set(key, saved);
+  }
+});

@@ -36,3 +36,32 @@ test("closing a gallery discards an in-flight response", async () => {
   assert.deepEqual(await pending, []);
   assert.deepEqual(await pager.fetch(), []);
 });
+
+test("a 100,000-item synthetic catalog only creates one page at a time", async () => {
+  let calls = 0;
+  const count = 100_000;
+  const pager = new GalleryPages({
+    async page(_, cursor, limit) {
+      calls++;
+      assert.equal(limit, 48);
+      const first = Number(cursor ?? 0);
+      const end = Math.min(first + limit, count);
+      return {
+        items: Array.from({length:end-first}, (_, i) =>
+          ({id: String(first+i)} as import("../src/library/model").Entry)),
+        next: end === count ? undefined : String(end)
+      };
+    }
+  }, { collection: "photos", order: "date", descending: true });
+  let seen = 0;
+  while (seen < count) {
+    const pending = pager.fetch();
+    assert.equal(pending, pager.fetch());
+    const page = await pending;
+    assert.ok(page.length && page.length <= 48);
+    for (const item of page) assert.equal(item.id, String(seen++));
+  }
+  assert.deepEqual(await pager.fetch(), []);
+  assert.equal(calls, Math.ceil(count / 48));
+  pager.close();
+});

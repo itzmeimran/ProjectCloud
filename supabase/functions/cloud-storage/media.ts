@@ -2,6 +2,17 @@ import type postgres from "npm:postgres@3.4.7";
 import { layout, generate, seal, open, encode } from "./format.mjs";
 import * as b2 from "./b2.ts";
 
+// Approved initial rollout for CloudSpace only. An explicit zero disables new reservations.
+export function thumbnailBudget(
+  project = Deno.env.get("SUPABASE_URL"),
+  override = Deno.env.get("CLOUD_THUMBNAIL_BUDGET_BYTES"),
+) {
+  const initial = project === "https://eoneamhdbajbgvetxdav.supabase.co"
+    ? 100 * 1024 * 1024 : 0;
+  const bytes = Number(override ?? initial);
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : 0;
+}
+
 // The caller has verified the current account, live parent chain, share expiry and B2 version.
 // The original item's advisory lock serializes retries and publication.
 export async function mediaRequest(
@@ -13,7 +24,7 @@ export async function mediaRequest(
   roots: Record<string, string>,
   activeKey: string,
   provider = b2,
-  budget = Number(Deno.env.get("CLOUD_THUMBNAIL_BUDGET_BYTES") ?? 0),
+  budget = thumbnailBudget(),
 ) {
   const owner = original.user_id;
   const item = original.version_id;
