@@ -1,0 +1,198 @@
+import { mock, test } from "node:test";
+import assert from "node:assert/strict";
+import Module, { createRequire } from "node:module";
+
+// Run the application store and SDK against isolated transport and device doubles.
+test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
+  const secure = new Map<string, string>();
+  const plain = new Map<string, string>();
+  const storage = (map: Map<string, string>) => ({
+    getItem: async (key: string) => map.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      map.set(key, value);
+    },
+    removeItem: async (key: string) => {
+      map.delete(key);
+    },
+  });
+  const native = storage(secure);
+  let credentialAccepted = true;
+  let transition: (state: string) => void = () => {};
+  const mocks: Record<string, unknown> = {
+    "react-native-url-polyfill/auto": {},
+    "react-native": {
+      Platform: { OS: "android" },
+      AppState: {
+        currentState: "active",
+        addEventListener: (_event: string, callback: typeof transition) => {
+          transition = callback;
+          return { remove() {} };
+        },
+      },
+    },
+    "expo-local-authentication": {
+      authenticateAsync: async (options: {
+        biometricsSecurityLevel: string;
+        disableDeviceFallback: boolean;
+      }) => {
+        assert.equal(options.biometricsSecurityLevel, "strong");
+        assert.equal(options.disableDeviceFallback, false);
+        return { success: credentialAccepted };
+      },
+    },
+    "expo-secure-store": {
+      getItemAsync: native.getItem,
+      setItemAsync: native.setItem,
+      deleteItemAsync: native.removeItem,
+    },
+    "@react-native-async-storage/async-storage": storage(plain),
+  };
+  const loader = Module as unknown as {
+    _load: (name: string, ...args: unknown[]) => unknown;
+  };
+  const load = loader._load;
+  mock.method(
+    loader,
+    "_load",
+    function (this: unknown, name: string, ...args: unknown[]) {
+      return mocks[name] ?? load.call(this, name, ...args);
+    },
+  );
+  const loadService = createRequire(__filename);
+  const { api } = loadService(
+    "../src/services/supabase",
+  ) as typeof import("../src/services/supabase");
+  const { auth, workspace, useWorkspace, observeSession } = loadService(
+    "../src/services/workspace",
+  ) as typeof import("../src/services/workspace");
+  const state = useWorkspace.getState;
+  let subject = "alice",
+    enrolled = false,
+    revoked = false,
+    refreshes = 0;
+  const user = () => ({
+    id: subject,
+    email: subject + "@example.test",
+    factors: enrolled
+      ? [{ id: "factor", factor_type: "totp", status: "verified" }]
+      : [],
+  });
+  const session = () => ({
+    user: user(),
+    token_type: "bearer",
+    expires_in: 3600,
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    access_token: [
+      "e30",
+      Buffer.from(JSON.stringify({ sub: subject, aal: "aal1" })).toString(
+        "base64url",
+      ),
+      "YWJj",
+    ].join("."),
+    refresh_token: "synthetic-refresh",
+  });
+  mock.method(globalThis, "fetch", async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/user")) return Response.json(user());
+    if (path.endsWith("/token")) {
+      refreshes++;
+      return Response.json(session());
+    }
+    if (path.endsWith("/logout")) return new Response(null, { status: 204 });
+    if (path.endsWith("/cloud_account"))
+      return Response.json(
+        revoked
+          ? []
+          : [
+              {
+                display_name: subject,
+                quota_bytes: 1e11,
+                committed_bytes: 0,
+                available_bytes: 1e11,
+              },
+            ],
+      );
+    throw Error("Unexpected test endpoint");
+  });
+  try {
+    await api.auth.getSession();
+    secure.set(
+      "cloudspace.session",
+      JSON.stringify({ ...session(), expires_at: 1 }),
+    );
+    await workspace.load();
+    assert.equal(refreshes, 1);
+    assert.equal(state().signedIn, true);
+    await workspace.preferences({ language: "English (India)" });
+    assert.ok(!JSON.stringify([...plain]).includes("synthetic-refresh"));
+    const key = "cloudspace.workspace.alice";
+    assert.ok(!plain.get(key)?.includes("alice@example.test"));
+    await auth.configureLock(0);
+    const stop = observeSession();
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      transition("background");
+      assert.equal(state().signedIn, false);
+      transition("active");
+      await workspace.load();
+      assert.equal(state().locked, true);
+      credentialAccepted = false;
+      await assert.rejects(auth.unlock(), /verification was cancelled/);
+      assert.equal(state().signedIn, false);
+      credentialAccepted = true;
+      await auth.unlock();
+      assert.equal(state().signedIn, true);
+      await auth.configureLock(-1);
+    } finally {
+      stop();
+    }
+    // A pre-upgrade snapshot may include server-derived fields and completed jobs.
+    plain.set(
+      key,
+      JSON.stringify({
+        ...JSON.parse(plain.get(key)!),
+        email: "alice@example.test",
+        name: "Private name",
+        notices: [{ text: "private alert" }],
+        jobs: [{ status: "Complete", file: { name: "private history" } }],
+      }),
+    );
+    await auth.logout();
+    const saved = JSON.parse(plain.get(key)!);
+    assert.equal(saved.email, undefined);
+    assert.equal(saved.name, undefined);
+    assert.deepEqual(saved.notices, []);
+    assert.deepEqual(saved.jobs, []);
+    assert.equal(saved.language, "English (India)");
+    assert.equal(secure.has("cloudspace.session"), false);
+    assert.equal(state().email, "");
+    subject = "bob";
+    enrolled = true;
+    secure.set("cloudspace.session", JSON.stringify(session()));
+    await workspace.load();
+    assert.equal(state().signedIn, false);
+    assert.equal(state().challenge, "factor");
+    enrolled = false;
+    secure.set("cloudspace.session", JSON.stringify(session()));
+    await workspace.load();
+    assert.equal(state().name, "bob");
+    assert.equal(state().language, "English");
+    await workspace.preferences({ language: "English (UK)" });
+    const bobKey = "cloudspace.workspace.bob";
+    plain.set(
+      bobKey,
+      JSON.stringify({
+        ...JSON.parse(plain.get(bobKey)!),
+        notices: [{ text: "private alert" }],
+      }),
+    );
+    revoked = true;
+    await workspace.load();
+    assert.equal(state().signedIn, false);
+    assert.equal(secure.has("cloudspace.session"), false);
+    assert.deepEqual(JSON.parse(plain.get(bobKey)!).notices, []);
+  } finally {
+    await api.auth.stopAutoRefresh();
+    mock.restoreAll();
+  }
+});

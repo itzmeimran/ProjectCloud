@@ -1,0 +1,62 @@
+// Windows local-only race. Never uses a connection string or a pre-existing data directory.
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const crypto = require('node:crypto')
+const assert = require('node:assert/strict')
+const {execFileSync} = require('node:child_process')
+const {Client} = require('pg')
+const bin = path.join(process.env.NODE_PATH,'@embedded-postgres/windows-x64/native/bin')
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'cloudspace-race-'))
+const data = path.join(tmp,'data')
+const password = crypto.randomBytes(32).toString('hex')
+const port = crypto.randomInt(49000,59999)
+const local = {host:'127.0.0.1',user:'postgres',database:'postgres',port,password,ssl:false,
+  statement_timeout:10000,connectionTimeoutMillis:4000}
+function tool(name,args) {
+  execFileSync(path.join(bin,name+'.exe'),args,{windowsHide:true,cwd:tmp,stdio:'ignore',timeout:120000})
+}
+async function run(){
+  const passfile=path.join(tmp,'bootstrap-password')
+  fs.writeFileSync(passfile,password+'\n',{flag:'wx',mode:0o600})
+  try{
+    tool('initdb',['-D',data,'-U','postgres','--auth=scram-sha-256','--pwfile='+passfile,'--locale=C','-E','UTF8'])
+  }finally{fs.unlinkSync(passfile)}
+  const a=new Client(local), b=new Client(local)
+  try{
+    tool('pg_ctl',['-D',data,'-l',path.join(tmp,'server.log'),'-o','-h 127.0.0.1 -p '+port,'-w','start'])
+    await Promise.all([a.connect(),b.connect()])
+    const identity=await a.query("select current_setting('data_directory') as dir,version() as version")
+    assert.equal(path.resolve(identity.rows[0].dir).toLowerCase(),path.resolve(data).toLowerCase())
+    console.log(identity.rows[0].version)
+    const sql = file=>a.query(fs.readFileSync(file,'utf8'))
+    await sql('supabase/tests/fixture.sql')
+    await sql('supabase/migrations/20261215150704_project_cloud_workspace.sql')
+    const owner='00000000-0000-0000-0000-000000000001'
+    await a.query('insert into auth.users values($1)',[owner])
+    for(const file of ['20261216031643_quota.sql','20261216031703_verified_storage.sql'])
+      await sql('supabase/migrations/'+file)
+    await sql('supabase/tests/authorization.sql')
+    await a.query('update cloud_private.settings set uploads_enabled=true')
+    await a.query('begin; set local role service_role')
+    await b.query('set role service_role')
+    const reserve="select cloud_private.reserve($1,$2,null,$3,'video',60000000000,60000000000)"
+    await a.query(reserve,[owner,crypto.randomUUID(),'first'])
+    const second=b.query(reserve,[owner,crypto.randomUUID(),'second']).then(()=>null,e=>e.message)
+    let blocked=false
+    for(let i=0;i<60&&!blocked;i++){
+      await new Promise(resolve=>setTimeout(resolve,35))
+      blocked=(await a.query('select pg_backend_pid()=any(pg_blocking_pids($1)) as waits',[b.processID])).rows[0].waits
+    }
+    await a.query('commit')
+    assert.equal(await second,'Quota or size invalid')
+    assert.equal(blocked,true)
+    const result=(await a.query('select reserved_bytes,available_bytes from cloud_private.usage')).rows
+    assert.deepEqual(result,[{reserved_bytes:'60000000000',available_bytes:'40000000000'}])
+    console.log('Blocked competing connection and rejected second reservation',result)
+  }finally{
+    await Promise.allSettled([a.end(),b.end()])
+    if(fs.existsSync(path.join(data,'postmaster.pid'))) tool('pg_ctl',['-D',data,'-m','fast','-w','stop'])
+  }
+}
+run().catch(e=>{console.error(e.message,e.where);process.exitCode=1})

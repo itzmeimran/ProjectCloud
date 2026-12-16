@@ -6,7 +6,18 @@
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "app.projectcloud.mobile",
-      "edgeToEdgeEnabled": true
-    }
+      "edgeToEdgeEnabled": true,
+      "allowBackup": false
+    },
+    "plugins": [
+      "./plugins/with-secure-android",
+      "expo-local-authentication",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ]
+    ]
   }
 }
