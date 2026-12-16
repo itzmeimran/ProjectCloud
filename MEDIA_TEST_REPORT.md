@@ -25,6 +25,12 @@ The deployed function matched all six expected files and kept JWT verification e
 
 The synthetic gallery pager test walked 100,000 records in 2,084 pages of at most 48 entries in about 264 ms in Node. This measures cursor handling and request coalescing only. It excludes network calls, image decoding, React rendering and scrolling.
 
+## Installed app instrumentation
+
+Run tests/android/run-playback.ps1 -Serial <emulator-serial> against the installed debug APK with Android SDK 36 and its matching debug keystore. The test uses bundled synthetic samples and muted Android MediaPlayer playback under the application UID. A video output surface drains decoded frames. The test waits for actual progress before pause and after seek and resume.
+
+On API 34 x86_64, the 5000 ms MP4 sought to 2500 ms and the 6034 ms MP3 sought to 3017 ms. Both resumed and the player rejected a corrupt MP4. The probe checked both private providers, launched DocumentActivity with a generated two-page PDF, verified FLAG_SECURE, pressed Next and observed page 2. All four checks passed. End-of-run process PSS was 147088 KiB. The installed package also registered ExpoVideoPlaybackService and held the foreground media permission. These checks do not establish Expo UI, background notification or network playback behavior.
+
 ## Performance and memory
 
 The Android smoke process reported 49,726 ms for all test operations combined, including creating and encoding the fixtures. Its final proportional set size was 71,163 KiB. This is a single final sample. Peak player memory and sustained throughput require separate measurement. The merged Tink reader caps individual HTTP payloads at 1 MiB and stages at most 64 KiB per player read. Tink and Android maintain additional buffers. Bitmap memory for a 2048 × 2048 ARGB page is 16 MiB before decoder overhead.

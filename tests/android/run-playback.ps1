@@ -27,4 +27,4 @@ adb -s $Serial install -r "$out/probe.apk"
 Assert-ProbeCommand
 $report=adb -s $Serial shell am instrument -w app.cloudspace.probe/.PlaybackProbe
 $report
-if(!($report -match 'INSTRUMENTATION_CODE: -1') -or ($report -match 'PASS').Count -ne 3){throw 'Playback verification failed'}
+if(!($report -match 'INSTRUMENTATION_CODE: -1') -or ($report -match 'PASS').Count -ne 4){throw 'Playback verification failed'}
