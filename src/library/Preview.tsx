@@ -1,3 +1,4 @@
+import {manage} from "../services/library";
 import { Lightbox } from "./Lightbox";
 import React, { useEffect, useState } from "react";
 import { View } from "react-native";
@@ -32,7 +33,8 @@ export function Preview({ route, navigation }: Props<"Preview">) {
   const c = useColors(),
     files = useWorkspace((s) => s.files),
     live = activeFiles(files),
-    f = live.find((x) => x.id === route.params.id);
+    preview=useWorkspace(s=>s.preview),
+    f = preview?.id===route.params.id ? preview : live.find((x) => x.id === route.params.id);
   const [menu, setMenu] = useState(false);
   if (!f)
     return (
@@ -41,7 +43,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         <Action title="Back to library" onPress={() => navigation.goBack()} />
       </Page>
     );
-  if (f.kind === "image")
+  if (f.kind === "image" && !f.owner)
     return (
       <Lightbox
         file={f}
@@ -57,7 +59,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
       <Label muted>
         {formatSize(f.size)} · {new Date(f.modified).toLocaleDateString()}
       </Label>
-      {f.kind === "audio" || f.kind === "video" ? (
+      {!f.owner && (f.kind === "audio" || f.kind === "video") ? (
         <Player key={f.id} file={f} />
       ) : (
         <View
@@ -75,7 +77,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
           title={f.favorite ? "Unfavorite" : "Favorite"}
           icon={Star}
           onPress={() =>
-            workspace.change({ type: "favorite", ids: [f.id] }).catch(report)
+            manage({ type: "favorite", ids: [f.id] },[f]).then(()=>useWorkspace.setState({preview:{...f,favorite:!f.favorite}})).catch(report)
           }
         />
         <Action
@@ -97,11 +99,12 @@ export function Preview({ route, navigation }: Props<"Preview">) {
       </View>
       {menu && (
         <Controls
+          items={[f]}
           initial="actions"
           ids={[f.id]}
           parent={f.parent}
           close={() => setMenu(false)}
-          done={() => setMenu(false)}
+          done={() => navigation.goBack()}
           transfers={() =>
             navigation.navigate("Utility", { page: "Transfers" })
           }

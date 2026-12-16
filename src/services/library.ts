@@ -1,0 +1,212 @@
+import { useEffect, useState } from "react";
+import { create } from "zustand";
+import { api } from "./supabase";
+import type { Change, Entry, Kind } from "../library/model";
+
+type Item = {
+  id: string;
+  parent_id: string | null;
+  owner_id: string;
+  name: string;
+  kind: Kind;
+  size_bytes: number;
+  mime_type: string | null;
+  created_at: string;
+  modified_at: string;
+  trashed_at: string | null;
+};
+type Row = {
+  deletion_pending: boolean;
+  received: boolean;
+  item: Item;
+  favorite: boolean;
+  accessed_at: string | null;
+  children: number | null;
+};
+function entry({
+  item: i,
+  favorite,
+  accessed_at,
+  children,
+  received,
+  deletion_pending,
+}: Row): Entry {
+  return {
+    id: i.id,
+    parent: i.parent_id,
+    deletionPending: deletion_pending,
+    owner: i.owner_id,
+    mime: i.mime_type ?? undefined,
+    name: i.name,
+    shared: received ? "with" : undefined,
+    kind: i.kind,
+    size: i.size_bytes,
+    modified: Date.parse(i.modified_at),
+    created: Date.parse(i.created_at),
+    favorite,
+    trashed: !!i.trashed_at,
+    accessed: accessed_at ? Date.parse(accessed_at) : undefined,
+    children: children ?? undefined,
+  };
+}
+const version = create(() => ({ value: 0 }));
+export const invalidateLibrary = () =>
+  version.setState((s) => ({ value: s.value + 1 }));
+export async function manage(command: Change, selected: Entry[] = []) {
+  const create = command.type === "create" ? command.entry : undefined;
+  if (create && create.kind !== "folder")
+    throw Error("File creation requires secure upload.");
+  const ids =
+    "ids" in command ? command.ids : "id" in command ? [command.id] : undefined;
+  if (command.type === "copy" && services.copy) {
+    await services.copy(command.ids, command.parent);
+    invalidateLibrary();
+    return;
+  }
+  const { error } = await api.rpc("cloud_manage", {
+    op: command.type,
+    ids: ids ?? [],
+    destination: "parent" in command ? command.parent : create?.parent,
+    label: "name" in command ? command.name : create?.name,
+    starred:
+      command.type === "favorite"
+        ? !selected.every((f) => f.favorite)
+        : undefined,
+  });
+  if (error)
+    throw Error(
+      error.code === "23505" ? "That name already exists here." : error.message,
+    );
+  invalidateLibrary();
+}
+export async function recordAccess(id: string) {
+  const { error } = await api.rpc("cloud_manage", { op: "access", ids: [id] });
+  if (error) throw Error(error.message);
+  invalidateLibrary();
+}
+type Query = {
+  scope: string;
+  parent?: string | null;
+  term?: string;
+  category?: string;
+  ordering?: string;
+  min_bytes?: number;
+  since_at?: string;
+  until_at?: string;
+};
+export function useLibraryPage(query: Query, enabled = true) {
+  const revision = version((s) => s.value),
+    key = JSON.stringify(query);
+  const [position, setPosition] = useState({ key, offset: 0 }),
+    offset = position.key === key ? position.offset : 0;
+  const request = JSON.stringify([key, offset, revision, enabled]);
+  const [result, setResult] = useState({
+    request: "",
+    entries: [] as Entry[],
+    more: false,
+    error: "",
+  });
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    const timer = setTimeout(
+      async () => {
+        try {
+          const { data, error } = await api.rpc("cloud_browse", {
+            ...JSON.parse(key),
+            page_start: offset,
+            page_size: 51,
+          });
+          if (error) throw Error(error.message);
+          if (active)
+            setResult({
+              request,
+              entries: (data as Row[]).slice(0, 50).map(entry),
+              more: data.length > 50,
+              error: "",
+            });
+        } catch (e) {
+          if (active)
+            setResult({
+              request,
+              entries: [],
+              more: false,
+              error: e instanceof Error ? e.message : "Library unavailable",
+            });
+        }
+      },
+      query.term ? 250 : 0,
+    );
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [key, request, enabled, offset, query.term]);
+  const current = result.request === request;
+  async function selectAll(): Promise<Entry[]> {
+    const items = new Map<string, Entry>();
+    for (let start = 0; start < 500; start += 100) {
+      const { data, error } = await api.rpc("cloud_browse", {
+        ...JSON.parse(key),
+        page_start: start,
+        page_size: 101,
+      });
+      if (error) throw Error(error.message);
+      const rows = data as Row[];
+      for (const row of rows.slice(0, 100)) items.set(row.item.id, entry(row));
+      if (rows.length <= 100) return [...items.values()];
+    }
+    throw Error(
+      "Select up to 500 items at once. Narrow the search or select a page.",
+    );
+  }
+  return {
+    selectAll,
+    entries: current ? result.entries : [],
+    error: current ? result.error : "",
+    busy: enabled && !current,
+    next:
+      current && result.more
+        ? () => setPosition({ key, offset: offset + 50 })
+        : undefined,
+    previous:
+      offset > 0
+        ? () => setPosition({ key, offset: Math.max(0, offset - 50) })
+        : undefined,
+    refresh: invalidateLibrary,
+  };
+}
+export function usePath(id?: string) {
+  const [path, setPath] = useState<{ id: string; name: string }[]>([]);
+  const revision = version((s) => s.value);
+  useEffect(() => {
+    let active = true;
+    setPath([]);
+    if (id)
+      void api.rpc("cloud_breadcrumbs", { item_id: id }).then(({ data }) => {
+        if (active) setPath(data ?? []);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, revision]);
+  return path;
+}
+export type LibraryServices = {
+  copy(ids: string[], destination: string | null): Promise<void>;
+  share(file: Entry): Promise<string>;
+};
+let services: Partial<LibraryServices> = {};
+export function connectLibraryServices(value: Partial<LibraryServices>) {
+  services = { ...services, ...value };
+}
+export async function share(file: Entry) {
+  if (!services.share) throw Error("Sharing is unavailable.");
+  return services.share(file);
+}
+
+export async function emptyTrash() {
+  const { error } = await api.rpc("cloud_empty_trash");
+  if (error) throw Error(error.message);
+  invalidateLibrary();
+}

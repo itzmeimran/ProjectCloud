@@ -1,7 +1,10 @@
+import { api } from "../services/supabase";
+import { useLibraryPage, usePath } from "../services/library";
+import { PageNavigation } from "./PageNavigation";
 import { Choice } from "./Browse";
 import React, { useState } from "react";
 import { Check, Folder } from "lucide-react-native";
-import { Entry, activeFiles, formatSize } from "./model";
+import { Entry, formatSize } from "./model";
 import { Action, Label, report, Row } from "../ui";
 import { useWorkspace, workspace } from "../services/workspace";
 export function Import({
@@ -17,11 +20,31 @@ export function Import({
     [target, setTarget] = useState(parent),
     [policy, setPolicy] = useState<"rename" | "skip">("rename"),
     [busy, setBusy] = useState(false);
-  const folders = activeFiles(state.files).filter((f) => f.kind === "folder");
+  const destinations = useLibraryPage({
+    scope: "folder",
+    parent: target,
+    category: "folder",
+    ordering: "Name",
+  });
+  const path = usePath(target ?? undefined);
+  async function findExisting(names: string[]) {
+    const found = new Set<string>();
+    for (let offset = 0; offset < names.length; offset += 500) {
+      const { data, error } = await api.rpc("cloud_existing_names", {
+        parent: target,
+        names: names.slice(offset, offset + 500),
+      });
+      if (error) throw Error(error.message);
+      for (const name of data as string[]) found.add(name.toLowerCase());
+    }
+    return found;
+  }
   async function submit() {
     setBusy(true);
     try {
       const existing = reservedNames();
+      for (const name of await findExisting(entries.map((e) => e.name)))
+        existing.add(name);
       const batch: Entry[] = [];
       for (const file of entries) {
         let name = file.name;
@@ -30,7 +53,10 @@ export function Import({
         const dot = name.lastIndexOf(".");
         const base = dot > 0 ? name.slice(0, dot) : name;
         const ext = dot > 0 ? name.slice(dot) : "";
-        while (existing.has(name.toLowerCase()))
+        while (
+          existing.has(name.toLowerCase()) ||
+          (n > 1 && (await findExisting([name])).size > 0)
+        )
           name = base + " (" + ++n + ")" + ext;
         existing.add(name.toLowerCase());
         batch.push({ ...file, name, parent: target });
@@ -79,17 +105,31 @@ export function Import({
           : formatSize(totalBytes)}
       </Label>
       <Choice
-        title="Destination folder"
+        title={
+          "Destination · " +
+          ["My files", ...path.map((p) => p.name)].join(" / ")
+        }
         value={target ?? ""}
         change={(id) => setTarget(id || null)}
         options={[
           { id: "", label: "All files" },
-          ...folders.map((f) => ({ id: f.id, label: f.name })),
+          ...(target
+            ? [
+                {
+                  id: target,
+                  label: path[path.length - 1]?.name ?? "Current folder",
+                },
+              ]
+            : []),
+          ...destinations.entries.map((f) => ({ id: f.id, label: f.name })),
         ]}
       />
-      {duplicate && (
+      <PageNavigation page={destinations} />
+      {!!entries.length && (
         <>
-          <Label strong>When a name already exists</Label>
+          <Label strong>
+            {duplicate ? "Duplicate names" : "When a name already exists"}
+          </Label>
           <Row
             title="Keep both"
             icon={policy === "rename" ? Check : Folder}

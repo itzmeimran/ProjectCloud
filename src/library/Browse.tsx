@@ -21,7 +21,7 @@ export const modes = [
   "Masonry",
 ] as const;
 export type Mode = (typeof modes)[number];
-export const sorts = ["Name", "Size", "Modified", "Created", "Type"] as const;
+export const sorts = ["Name", "Name descending", "Size", "Modified", "Created", "Oldest", "Accessed", "Type"] as const;
 export const groups = ["Day", "Month", "Year"] as const;
 export function Tool({
   title,

@@ -1,14 +1,16 @@
+import { enqueue, readQueue, controlQueue } from "./libraryQueue";
+import * as library from "./library";
 import type { Mode } from "../library/Browse";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
-import { Entry, Change, applyChange, newId } from "../library/model";
+import { Entry, Change } from "../library/model";
 import { AppState, Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import * as LocalAuthentication from "expo-local-authentication";
 import { api, checked } from "./supabase";
 
 export type Appearance = "System" | "Light" | "Dark";
-export const tickMs = 380;
+export const tickMs = 1500;
 export interface Transfer {
   group?: { id: string; name: string };
   speed?: number;
@@ -68,6 +70,7 @@ function clear() {
   generation++;
   useWorkspace.setState({
     ...initial(),
+    preview: undefined,
     avatar: undefined,
     fileMode: undefined,
     photoMode: undefined,
@@ -79,8 +82,9 @@ function clear() {
     lockMinutes: -1,
   });
 }
-const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 180));
+
 interface Workspace extends Snapshot {
+  preview?: Entry;
   ready: boolean;
   signedIn: boolean;
   challenge: string;
@@ -204,103 +208,86 @@ export interface WorkspaceService {
 export const workspace: WorkspaceService = {
   load: validate,
   async change(command) {
-    await commit((s) => ({
-      files: applyChange(s.files, command, s.plan * 1e9),
-    }));
+    await library.manage(
+      command,
+      useWorkspace
+        .getState()
+        .files.filter((f) => "ids" in command && command.ids.includes(f.id)),
+    );
   },
   preferences: async (values) => {
+    if (values.fileMode || values.photoMode) {
+      const { error } = await api
+        .from("cloud_preferences")
+        .update({ file_mode: values.fileMode, photo_mode: values.photoMode })
+        .eq("user_id", owner);
+      if (error) throw Error(error.message);
+    }
     await commit(() => values);
   },
   async transfer(direction, files) {
-    const group =
-      direction === "Upload" && files[0]?.kind === "folder"
-        ? { id: files[0].id, name: files[0].name }
-        : undefined;
+    const account = owner;
+    if (!account || !useWorkspace.getState().signedIn)
+      throw Error("Sign in again.");
+    await enqueue(
+      account,
+      !!useWorkspace.getState().prefs["Wi-Fi only"],
+      direction,
+      files,
+      async (job) => {
+        if (owner !== account) throw Error("Account changed.");
+        await commit((s) => ({ jobs: [job, ...s.jobs] }));
+      },
+    );
+    library.invalidateLibrary();
+  },
+  async tick() {
+    const account = owner;
+    const updates = new Map<string, Transfer>();
+    for (const job of useWorkspace
+      .getState()
+      .jobs.filter((j) => j.status === "Running")) {
+      try {
+        updates.set(job.id, await readQueue(job));
+      } catch (e) {
+        updates.set(job.id, {
+          ...job,
+          status: "Failed",
+          error: e instanceof Error ? e.message : "Queue unavailable.",
+        });
+      }
+    }
+    if (!updates.size || account !== owner) return;
+    await commit((s) => ({ jobs: s.jobs.map((j) => updates.get(j.id) ?? j) }));
+    if ([...updates.values()].some((j) => j.status === "Complete"))
+      library.invalidateLibrary();
+  },
+  async pause(id) {
+    const job = useWorkspace.getState().jobs.find((j) => j.id === id);
+    if (!job) throw Error("Transfer unavailable.");
+    await controlQueue(id, job.status === "Paused" ? "resume" : "pause");
+    const next = await readQueue(job);
     await commit((s) => ({
-      jobs: [
-        ...files.map((file) => ({
-          id: newId(),
-          group,
-          file,
-          direction,
-          progress: 0,
-          measuredAt: Date.now(),
-          status: "Running" as const,
-        })),
-        ...s.jobs,
-      ],
+      jobs: s.jobs.map((j) => (j.id === id ? next : j)),
     }));
   },
-  tick: () =>
-    commit((s) => {
-      let files = s.files;
-      const notices = [...s.notices];
-      const jobs = s.jobs.map((job) => {
-        if (job.status !== "Running") return job;
-        const progress = Math.min(100, job.progress + 8);
-        const measuredAt = Date.now(),
-          elapsed = measuredAt - (job.measuredAt ?? measuredAt - tickMs),
-          speed =
-            ((Math.floor((job.file.size * progress) / 100) -
-              Math.floor((job.file.size * job.progress) / 100)) *
-              1000) /
-            Math.max(1, elapsed);
-        if (progress < 100) return { ...job, progress, measuredAt, speed };
-        try {
-          if (job.direction === "Upload")
-            files = applyChange(
-              files,
-              { type: "create", entry: job.file },
-              s.plan * 1e9,
-            );
-          if (job.direction !== "Upload" || s.prefs["Upload notifications"])
-            notices.unshift({
-              id: newId(),
-              text: job.direction + " complete · " + job.file.name,
-              read: false,
-            });
-          return { ...job, progress, status: "Complete" as const };
-        } catch (e) {
-          return {
-            ...job,
-            status: "Failed" as const,
-            error: (e as Error).message,
-          };
-        }
-      });
-      return { files, jobs, notices };
-    }),
-  pause: (id) =>
-    commit((s) => ({
-      jobs: s.jobs.map((j) =>
-        j.id === id && (j.status === "Paused" || j.status === "Running")
-          ? {
-              ...j,
-              measuredAt: Date.now(),
-              speed: undefined,
-              status: j.status === "Running" ? "Paused" : "Running",
-            }
-          : j,
-      ),
-    })),
-  cancel: (id) =>
-    commit((s) => ({
-      jobs: s.jobs.map((j) =>
-        j.id === id && (j.status === "Running" || j.status === "Paused")
-          ? { ...j, status: "Cancelled" }
-          : j,
-      ),
-    })),
+  async cancel(id) {
+    await controlQueue(id, "cancel");
+    const job = useWorkspace.getState().jobs.find((j) => j.id === id);
+    if (job) {
+      const next = await readQueue(job);
+      await commit((s) => ({
+        jobs: s.jobs.map((j) => (j.id === id ? next : j)),
+      }));
+    }
+  },
   markRead: () =>
     commit((s) => ({ notices: s.notices.map((n) => ({ ...n, read: true })) })),
-  tag: (id, values) =>
-    commit((s) => ({
-      files: s.files.map((f) => (f.id === id ? { ...f, ...values } : f)),
-    })),
-  async share(file) {
-    await delay();
-    return "Demo share · " + file.name + "\nLocal workspace preview only.";
+  tag: async (id, values) => {
+    if (values.accessed) return library.recordAccess(id);
+    throw Error("This action requires the secure storage or sharing service.");
   },
+  share: library.share,
 };
 async function validate() {
   const ticket = ++validation;
@@ -353,6 +340,15 @@ async function validate() {
       await queue;
       const raw = await AsyncStorage.getItem(cacheKey(user.id));
       if (raw) saved = localData({ ...initial(), ...JSON.parse(raw) });
+      const { data, error } = await api
+        .from("cloud_preferences")
+        .select("file_mode,photo_mode")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (!error && data) {
+        saved.fileMode = data.file_mode ?? saved.fileMode;
+        saved.photoMode = data.photo_mode ?? saved.photoMode;
+      }
     }
     if (ticket !== validation) return;
     owner = user.id;

@@ -1,0 +1,36 @@
+# CloudSpace file management
+
+The Android Files screen reads metadata from Supabase. The existing Open Design list, grid, thumbnail-size controls, selection menus, bottom sheets and navigation render those rows. The storage module owns bytes, encryption keys, provider versions and verified cleanup.
+
+## Browsing
+
+`cloud_browse` joins item metadata to the owner's favorite and access state. The client requests 51 results, displays 50 and uses the extra result to enable the next page. Scope, kind, literal case-insensitive substring, modification window, minimum size and ordering run on PostgreSQL. UUID breaks sort ties. Folders appear first in folder listings. Offset pagination can shift if another device edits a collection between requests. Refresh starts a new read. Select all follows the active query up to the 500-item transaction limit and asks for a narrower selection if it exceeds that limit.
+
+The client debounces typing and discards superseded responses. Submitted search terms stay in screen memory. Home fetches recent, starred and uploaded items separately. Current folder and global search use different scopes. Global search also includes items named in an active recipient grant. Shared folder browsing exposes individually granted children. Sharing policy for inherited editor access belongs to the sharing service.
+
+A recursive breadcrumb query and a separate, on-demand folder-size query each use one client request. Listing counts immediate live children. Folder size sums live descendant file sizes. View modes persist in `cloud_preferences`. Existing on-device files remain in the legacy cache. Cloud browsing does not migrate them into a user's storage account.
+
+## Mutations
+
+`cloud_manage` binds the actor to the authenticated, allowed session, locks the owner's profile using the existing quota lock, and validates the entire selection and destination. The existing tree trigger and composite parent constraint enforce ownership, folder type, live ancestry and cycle prevention. A bulk RPC commits as one transaction. Move walks selected items' ancestry to avoid moving a selected descendant twice. Rename and move write item metadata only.
+
+Live siblings share one case-insensitive name namespace across files and folders. Create, move, copy and rename reject collisions. Restore preserves the original name when available and appends a numbered “restored” suffix when needed. A restore into an unavailable original parent goes to the account root.
+
+Folder-only trees can be copied transactionally. Any tree containing file content requires the independent-copy adapter registered through `connectLibraryServices`. Its contract requires a fresh authorized destination, quota reservation, an independent object and encryption metadata, and verified commit through the storage service. Without the adapter the database rejects that copy and rolls back any inserted folders.
+
+## Trash, quota and deletion
+
+Trash assigns a group UUID and timestamp to each newly affected live item, children first. Restore processes the matching group parent first. An older, separately trashed child stays in trash. Trash removes issued sharing grants. Quota, object locators and encryption metadata remain intact. The migration normalizes legacy folder-only trash timestamps before enabling the new readers. Review the backfill size and lock duration in staging.
+
+Permanent deletion records durable item IDs in `cloud_private.library_purges`. Empty trash uses the same authorization and queue in one transaction. Repeated requests coalesce. The UI displays queued deletion and the backend rejects restoration once queued. Empty folders drain only when they have no children or object mappings. File metadata and quota remain until the trusted storage worker verifies removal. The worker must handle retained B2 versions, thumbnails, envelope cleanup and the existing verified `cloud_private.purge` receipt protocol before draining remaining folders with `sweep_library_trash`. That worker integration is outstanding.
+
+`cloud_private.settings.trash_retention_days` is nullable. NULL disables age-based cleanup. A trusted scheduler can invoke `cloud_private.sweep_library_trash` per owner once policy is approved. The proposed default is 30 days. Backblaze's separate previous-version lifecycle does not control this setting.
+
+## Storage integration
+
+`src/services/libraryQueue.ts` calls the Android CloudStorage module's enqueue, status and command methods. Upload requests contain the source URI, destination folder, name and kind. Downloads identify the committed item UUID. Enqueue registers accepted jobs individually and reports how many the queue accepted before a later failure. The UI reads native progress. The parallel secure-storage branch supplies the native module, active-account session provider, Edge Function and verifier. Register these together in the Android build. The library sends no object locators, signed URLs or keys. Separate extension points accept copy and sharing implementations.
+
+## Migration coordination
+
+This branch builds on the current account and verified-storage migrations. The file-management migration is local. The secure-storage branch's envelope schema was still a separate proposal at inspection. Recheck migration ordering against that branch before combining them. Commit `7192c9d` snapshots uncommitted app and database prerequisites from the shared checkout. Apply the subsequent implementation commit to the integrated versions of those prerequisites and reconcile overlapping UI and service edits.
+

@@ -54,6 +54,29 @@ async function run(){
     const result=(await a.query('select reserved_bytes,available_bytes from cloud_private.usage')).rows
     assert.deepEqual(result,[{reserved_bytes:'60000000000',available_bytes:'40000000000'}])
     console.log('Blocked competing connection and rejected second reservation',result)
+    await a.query(`alter table auth.users add email text, add raw_user_meta_data jsonb, add email_confirmed_at timestamptz, add banned_until timestamptz;
+      create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz);
+      create table auth.mfa_factors(user_id uuid,status text,factor_type text);
+      create function auth.jwt() returns jsonb language sql stable as $$ select current_setting('request.jwt.claims',true)::jsonb $$;`)
+    await sql('supabase/migrations/20261216035959_account_security.sql')
+    await sql('supabase/migrations/20261216043500_file_management.sql')
+    await sql('supabase/tests/file_management.sql')
+    const sid=crypto.randomUUID(), left=crypto.randomUUID(),right=crypto.randomUUID()
+    await a.query('update auth.users set email_confirmed_at=now() where id=$1',[owner])
+    await a.query('insert into auth.sessions values($1,$2,null)',[sid,owner])
+    for(const conn of [a,b]) {
+      await conn.query('set role authenticated')
+      await conn.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claims',$2,false)",[owner,JSON.stringify({sub:owner,session_id:sid,aal:'aal1'})])
+    }
+    for(const [id,name] of [[left,'left'],[right,'right']])
+      await a.query("select cloud_manage('create',array[$1::uuid],null,$2)",[id,name])
+    const move="select cloud_manage('move',array[$1::uuid],$2::uuid)"
+    await a.query('begin')
+    await a.query(move,[left,right])
+    const competing=b.query(move,[right,left]).then(()=>null,e=>e.message)
+    await a.query('commit')
+    assert.equal(await competing,'Circular folder reference')
+    console.log('Competing opposite folder moves preserve the tree')
   }finally{
     await Promise.allSettled([a.end(),b.end()])
     if(fs.existsSync(path.join(data,'postmaster.pid'))) tool('pg_ctl',['-D',data,'-m','fast','-w','stop'])

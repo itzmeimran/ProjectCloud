@@ -199,7 +199,7 @@ export function Home({
                 backgroundColor: c.tint,
               }}
             >
-              {f.kind === "image" && (
+              {f.kind === "image" && (!f.owner || f.uri) && (
                 <Image
                   source={picture(f)}
                   style={{ width: "100%", height: "100%" }}
@@ -247,7 +247,7 @@ export function Home({
       {section("Recent uploads", uploads)}
       {files
         .filter((f) => f.kind !== "folder")
-        .sort((a, b) => b.modified - a.modified)
+        .sort((a,b)=>(b.created??b.modified)-(a.created??a.modified))
         .slice(0, 2)
         .map(row)}
       <Pressable

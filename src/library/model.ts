@@ -1,6 +1,10 @@
 export type Kind =
   "folder" | "document" | "image" | "video" | "audio" | "other";
 export interface Entry {
+  deletionPending?: boolean;
+  owner?: string;
+  mime?: string;
+  children?: number;
   id: string;
   parent: string | null;
   name: string;

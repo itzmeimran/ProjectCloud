@@ -1,3 +1,5 @@
+import { useLibraryPage, usePath } from "../services/library";
+import { PageNavigation } from "./PageNavigation";
 import { Avatar } from "../profile/Avatar";
 import { AccountSettings } from "../profile/AccountDialog";
 import { UploadQueue } from "./UploadQueue";
@@ -66,7 +68,7 @@ import {
   Sheet,
   useColors,
 } from "../ui";
-import { activeFiles, Entry, formatSize } from "./model";
+import { Entry, formatSize } from "./model";
 import { Home, AddMode } from "./Home";
 import { imageAspect, sky, picture } from "./media";
 import { BrandMark } from "../BrandMark";
@@ -93,7 +95,6 @@ const tabs = {
 export function Workspace({ route, navigation }: Props<"Workspace">) {
   const { tab, folder, queue, account } = route.params;
   const c = useColors(),
-    files = useWorkspace((s) => s.files),
     photo = tab === "Photos",
     insets = useSafeAreaInsets(),
     mode = useWorkspace((s) =>
@@ -113,9 +114,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   const count = Object.entries(criteria).filter(
     ([key, v]) => v !== empty[key as keyof Criteria] && v != null,
   ).length;
-  const name = useWorkspace(s => s.name);
-  const avatar = useWorkspace(s => s.avatar);
-  const live = useMemo(() => activeFiles(files), [files]);
+  const name = useWorkspace((s) => s.name);
+  const avatar = useWorkspace((s) => s.avatar);
+
   const [query, setQuery] = useState(""),
     [search, setSearch] = useState(!!route.params.search),
     [sort, setSort] = useState<(typeof sorts)[number]>("Modified"),
@@ -129,7 +130,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     [shareTab, setShareTab] = useState("With me"),
     [album, setAlbum] = useState<string | null>(null),
     [selecting, setSelecting] = useState(false);
+  const [bulk, setBulk] = useState<Entry[]>([]);
   function clear() {
+    setBulk([]);
     setIds([]);
     setSheet(null);
     setSelecting(false);
@@ -151,69 +154,80 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     });
     return () => listener.remove();
   }, [ids.length, search, navigation, selecting]);
-  const listing = useMemo(() => {
-    const filtered = live
-      .filter((f) =>
-        tab === "Home"
-          ? false
-          : tab === "Photos"
-            ? ["image", "video"].includes(f.kind) &&
+  const [history, setHistory] = useState<string[]>([]);
+  const recent = useLibraryPage(
+    { scope: "recent", ordering: "Accessed" },
+    tab === "Home",
+  );
+  const favorites = useLibraryPage({ scope: "favorites" }, tab === "Home");
+  const albums = useLibraryPage(
+    { scope: "all", category: "folder", ordering: "Name" },
+    photo && collection === "Albums",
+  );
+  const page = useLibraryPage(
+    {
+      scope:
+        photo && collection === "Screenshots"
+          ? "screenshots"
+          : tab === "Shared"
+            ? folder
+              ? "received_folder"
+              : shareTab === "With me"
+                ? "received"
+                : "sent"
+            : photo && collection === "Albums"
+              ? "album"
+              : photo && collection === "Favorites"
+                ? "favorite_photos"
+                : tab === "Favorites"
+                  ? "favorites"
+                  : tab === "Home"
+                    ? "uploads"
+                    : photo
+                      ? "photos"
+                      : location
+                        ? "folder"
+                        : route.params.search
+                          ? "accessible"
+                          : route.params.category
+                            ? "all"
+                            : "folder",
+      parent:
+        photo && collection === "Albums" ? album : location || folder || null,
+      term: query.trim(),
+      ordering: photo || tab === "Home" ? "Created" : sort,
+      category:
+        photo && collection === "Videos"
+          ? "video"
+          : filter === "All"
+            ? undefined
+            : filter,
+      min_bytes: Number(min) * 1e6,
+      since_at:
+        from != null
+          ? new Date(from).toISOString()
+          : range
+            ? new Date(
+                new Date().setHours(0, 0, 0, 0) - range * 86400000,
+              ).toISOString()
+            : undefined,
+      until_at: to != null ? new Date(tomorrow(to)).toISOString() : undefined,
+    },
+    tab !== "Profile",
+  );
+  const path = usePath(folder);
+  const listing =
+    tab === "Home"
+      ? []
+      : photo
+        ? page.entries.filter(
+            (f) =>
               (collection !== "Favorites" || f.favorite) &&
               (collection !== "Videos" || f.kind === "video") &&
               (collection !== "Screenshots" || /screenshot/i.test(f.name)) &&
-              (collection !== "Albums" || f.parent === album)
-            : tab === "Shared"
-              ? f.shared === (shareTab === "With me" ? "with" : "by")
-              : tab === "Favorites"
-                ? f.favorite
-                : location
-                  ? f.parent === location
-                  : route.params.search || route.params.category
-                    ? true
-                    : f.parent === (folder ?? null),
-      )
-      .filter(
-        (f) =>
-          f.name.toLowerCase().includes(query.trim().toLowerCase()) &&
-          (filter === "All" || f.kind === filter) &&
-          (from == null || f.modified >= from) &&
-          (to == null || f.modified < tomorrow(to)) &&
-          f.size >= Number(min) * 1e6 &&
-          (!range || Date.now() - f.modified <= range * 86400000),
-      );
-    filtered.sort((a, b) =>
-      tab === "Photos"
-        ? (b.created ?? b.modified) - (a.created ?? a.modified)
-        : tab === "Home" || sort === "Modified"
-          ? b.modified - a.modified
-          : sort === "Created"
-            ? (b.created ?? b.modified) - (a.created ?? a.modified)
-            : sort === "Type"
-              ? a.kind.localeCompare(b.kind)
-              : sort === "Size"
-                ? b.size - a.size
-                : Number(b.kind === "folder") - Number(a.kind === "folder") ||
-                  a.name.localeCompare(b.name),
-    );
-    return tab === "Home" ? filtered.slice(0, 5) : filtered;
-  }, [
-    live,
-    tab,
-    folder,
-    query,
-    sort,
-    filter,
-    route.params.category,
-    route.params.search,
-    from,
-    to,
-    location,
-    min,
-    range,
-    collection,
-    shareTab,
-    album,
-  ]);
+              (collection !== "Albums" || f.parent === album),
+          )
+        : page.entries;
   const utility = (page: Props<"Utility">["route"]["params"]["page"]) =>
     page === "Profile"
       ? navigation.push("Workspace", { tab: "Profile", account: true })
@@ -228,9 +242,14 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   function open(f: Entry) {
     if (ids.length || selecting) toggle(f.id);
     else if (f.kind === "folder")
-      navigation.push("Workspace", { tab: "Files", folder: f.id });
+      navigation.push("Workspace", {
+        tab: f.shared === "with" ? "Shared" : "Files",
+        folder: f.id,
+      });
     else {
-      workspace.tag(f.id, { accessed: Date.now() }).catch(report);
+      useWorkspace.setState({ preview: f });
+      if (f.shared !== "with")
+        workspace.tag(f.id, { accessed: Date.now() }).catch(report);
       navigation.navigate("Preview", { id: f.id });
     }
   }
@@ -248,12 +267,6 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           ? 2
           : 1;
   const useGrid = columns > 1 || mode === "Single preview";
-  const childCounts = useMemo(() => {
-    const totals = new Map<string, number>();
-    for (const f of live)
-      if (f.parent) totals.set(f.parent, (totals.get(f.parent) ?? 0) + 1);
-    return totals;
-  }, [live]);
   const rows = useMemo(() => {
     const result: { label?: string; items: Entry[] }[] = [];
     let previous = "",
@@ -287,13 +300,19 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     tab === "Home"
       ? "Your workspace"
       : tab === "Files"
-        ? (live.find((f) => f.id === folder)?.name ??
+        ? (path[path.length - 1]?.name ??
           (route.params.search ? "Search" : "All files"))
         : tab;
   const header =
     tab === "Home" ? (
       <Home
-        files={live}
+        files={[
+          ...new Map(
+            [...recent.entries, ...favorites.entries, ...page.entries].map(
+              (f) => [f.id, f],
+            ),
+          ).values(),
+        ]}
         open={open}
         add={setSheet}
         storage={() => utility("Storage")}
@@ -320,6 +339,26 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             <Label size={28} strong>
               {title}
             </Label>
+            {folder && (
+              <View style={[layout.row, { flexWrap: "wrap" }]}>
+                <Tool
+                  title="My files"
+                  onPress={() => navigation.push("Workspace", { tab: "Files" })}
+                />
+                {path.slice(0, -1).map((p) => (
+                  <Tool
+                    key={p.id}
+                    title={p.name}
+                    onPress={() =>
+                      navigation.push("Workspace", {
+                        tab: "Files",
+                        folder: p.id,
+                      })
+                    }
+                  />
+                ))}
+              </View>
+            )}
           </View>
           {tab === "Favorites" && (
             <Action
@@ -373,7 +412,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           )}
           {route.params.search && !query && (
             <View style={layout.row}>
-              {["Alpine", "Brand", "Studio"].map((q) => (
+              {history.map((q) => (
                 <Action key={q} title={q} onPress={() => setQuery(q)} />
               ))}
             </View>
@@ -405,22 +444,17 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           )}
           {tab === "Photos" && collection === "Albums" && (
             <ScrollView horizontal contentContainerStyle={{ gap: 4 }}>
-              {[
-                null,
-                ...new Set(
-                  live
-                    .filter((f) => f.kind === "image" || f.kind === "video")
-                    .map((f) => f.parent)
-                    .filter((v): v is string => !!v),
-                ),
-              ].map((id) => (
+              {[null, ...albums.entries.map((f) => f.id)].map((id) => (
                 <Action
                   key={id ?? "root"}
                   primary={id === album}
-                  title={live.find((f) => f.id === id)?.name ?? "All files"}
+                  title={
+                    albums.entries.find((f) => f.id === id)?.name ?? "All files"
+                  }
                   onPress={() => setAlbum(id)}
                 />
               ))}
+              <PageNavigation page={albums} />
             </ScrollView>
           )}
           {tab === "Shared" && (
@@ -516,6 +550,22 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             },
           ]}
         >
+          <Tool
+            title="Select all"
+            onPress={() =>
+              page
+                .selectAll()
+                .then((items) => {
+                  setBulk(items);
+                  setIds(items.map((f) => f.id));
+                })
+                .catch(report)
+            }
+          />
+          <Tool
+            title="Select page"
+            onPress={() => setIds(listing.map((f) => f.id))}
+          />
           <Action plain title="Exit selection" small icon={X} onPress={clear} />
           <View style={{ flex: 1 }}>
             <Label strong size={15}>
@@ -627,6 +677,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         <FlatList
           key={mode + group}
           data={rows}
+          refreshing={page.busy}
+          onRefresh={page.refresh}
+          ListFooterComponent={<PageNavigation page={page} />}
           keyExtractor={(r) => r.items[0].id}
           ListHeaderComponent={header}
           contentContainerStyle={{
@@ -639,7 +692,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           }}
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
-            tab === "Home" ? null : (
+            page.busy ? (
+              <Label muted>Loading files…</Label>
+            ) : page.error || tab === "Home" ? null : (
               <Label muted>
                 {query
                   ? "No files match your search."
@@ -696,11 +751,15 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                       overflow: "hidden",
                     }}
                   >
-                    {(!video || !f.uri) && (
-                      <NativeImage
-                        source={video ? sky : picture(f)}
-                        style={{ width: 40, height: 40 }}
-                      />
+                    {f.owner && !f.uri ? (
+                      <Icon color={c.accent} size={28} />
+                    ) : (
+                      (!video || !f.uri) && (
+                        <NativeImage
+                          source={video ? sky : picture(f)}
+                          style={{ width: 40, height: 40 }}
+                        />
+                      )
                     )}
                     <View
                       pointerEvents="none"
@@ -739,33 +798,34 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                   </Pressable>
                 );
               }
-              const visual = image ? (
-                <NativeImage
-                  source={picture(f)}
-                  resizeMode={useGrid ? "cover" : "contain"}
-                  style={{
-                    width: "100%",
-                    height: "100%",
-                    backgroundColor: useGrid
-                      ? c.tint
-                      : selected
+              const visual =
+                image && (!f.owner || f.uri) ? (
+                  <NativeImage
+                    source={picture(f)}
+                    resizeMode={useGrid ? "cover" : "contain"}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      backgroundColor: useGrid
                         ? c.tint
-                        : c.card,
-                  }}
-                />
-              ) : (
-                <Icon
-                  strokeWidth={1.65}
-                  size={useGrid ? 28 : 19}
-                  color={
-                    presentation && c.card === "#ffffff"
-                      ? "#d45610"
-                      : f.kind === "folder" && c.card === "#ffffff"
-                        ? "#1768de"
-                        : c.accent
-                  }
-                />
-              );
+                        : selected
+                          ? c.tint
+                          : c.card,
+                    }}
+                  />
+                ) : (
+                  <Icon
+                    strokeWidth={1.65}
+                    size={useGrid ? 28 : 19}
+                    color={
+                      presentation && c.card === "#ffffff"
+                        ? "#d45610"
+                        : f.kind === "folder" && c.card === "#ffffff"
+                          ? "#1768de"
+                          : c.accent
+                    }
+                  />
+                );
               return (
                 <Pressable
                   key={f.id}
@@ -859,9 +919,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                         {!compact && (
                           <Label lines={1} size={columns === 4 ? 10 : 11} muted>
                             {f.kind === "folder"
-                              ? "Folder · " +
-                                (childCounts.get(f.id) ?? 0) +
-                                " items"
+                              ? "Folder · " + (f.children ?? 0) + " items"
                               : (presentation
                                   ? "Presentation"
                                   : f.kind === "image"
@@ -1037,6 +1095,11 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             setSelecting(true);
             setSheet(null);
           }}
+          items={[
+            ...new Map(
+              [...bulk, ...page.entries].map((f) => [f.id, f]),
+            ).values(),
+          ]}
           initial={sheet}
           ids={ids}
           parent={folder ?? null}
@@ -1048,7 +1111,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       {panel === "filters" && (
         <FilterSheet
           value={criteria}
-          files={live}
+          files={page.entries}
           apply={(v) => {
             update(v);
             show(null);

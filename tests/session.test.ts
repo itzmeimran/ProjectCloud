@@ -99,6 +99,7 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       return Response.json(session());
     }
     if (path.endsWith("/logout")) return new Response(null, { status: 204 });
+    if (path.endsWith("/cloud_preferences")) return Response.json({file_mode:"Detailed list",photo_mode:null});
     if (path.endsWith("/cloud_account"))
       return Response.json(
         revoked

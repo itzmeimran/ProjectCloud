@@ -1,8 +1,11 @@
+import { manage, useLibraryPage, usePath } from "../services/library";
+import { PageNavigation } from "./PageNavigation";
+import { api } from "../services/supabase";
 import React, { useState } from "react";
 import { Clipboard, Platform, Linking } from "react-native";
 import { pickFolder } from "./deviceFolder";
 import { Import } from "./Import";
-import { Sharing } from "./Sharing";
+
 import * as Media from "expo-image-picker";
 import * as Picker from "expo-document-picker";
 import {
@@ -23,7 +26,6 @@ import {
   PenLine,
   Share2,
   Folder,
-  HardDrive,
 } from "lucide-react-native";
 import {
   MenuItem,
@@ -58,6 +60,7 @@ type Mode =
   | "move"
   | "copy";
 export function Controls({
+  items,
   select,
   notify,
   initial,
@@ -67,6 +70,7 @@ export function Controls({
   done,
   transfers,
 }: {
+  items?: Entry[];
   select?: (id: string) => void;
   notify?: (message: string) => void;
   initial: "share" | "move" | "add" | "actions" | "folder" | "gallery" | "scan";
@@ -78,12 +82,34 @@ export function Controls({
 }) {
   const [mode, setMode] = useState<Mode>(initial),
     [busy, setBusy] = useState(false);
-  const files = useWorkspace((s) => s.files);
+  const cached = useWorkspace((s) => s.files);
+  const files = items ?? cached;
   const live = activeFiles(files);
   const selected = live.filter((f) => ids.includes(f.id));
   const first = selected[0];
   const [pending, setPending] = useState<Entry[]>([]);
   const [name, setName] = useState("");
+  const [dest, setDest] = useState<string | null>(null);
+  const destinations = useLibraryPage(
+    { scope: "folder", category: "folder", parent: dest, ordering: "Name" },
+    mode === "move" || mode === "copy",
+  );
+  const crumbs = usePath(dest ?? undefined);
+  const infoPath = usePath(mode === "info" ? first?.id : undefined);
+  const [bytes, setBytes] = useState<number | null>(null);
+  React.useEffect(() => {
+    let active = true;
+    setBytes(null);
+    if (mode === "info" && first?.kind === "folder")
+      void api
+        .rpc("cloud_folder_size", { item_id: first.id })
+        .then(({ data }) => {
+          if (active) setBytes(data);
+        });
+    return () => {
+      active = false;
+    };
+  }, [mode, first?.id, first?.kind]);
   const excluded = subtree(files, ids);
   async function run(fn: () => Promise<void>) {
     if (busy) return;
@@ -97,7 +123,7 @@ export function Controls({
       setBusy(false);
     }
   }
-  const change = (command: Change) => run(() => workspace.change(command));
+  const change = (command: Change) => run(() => manage(command, selected));
   async function upload() {
     try {
       const incoming = await chooseDocuments();
@@ -161,17 +187,6 @@ export function Controls({
     } finally {
       setBusy(false);
     }
-  }
-  function path(f: Entry) {
-    const parts = [f.name];
-    let p = f.parent;
-    while (p) {
-      const ancestor = files.find((x) => x.id === p);
-      if (!ancestor) break;
-      parts.unshift(ancestor.name);
-      p = ancestor.parent;
-    }
-    return parts.join(" / ");
   }
   return (
     <Sheet
@@ -276,14 +291,43 @@ export function Controls({
           }}
         />
       )}
-      {mode === "share" && first && <Sharing file={first} />}
+      {mode === "share" && first && (
+        <Action
+          title="Share file"
+          onPress={() =>
+            run(async () => {
+              const url = await workspace.share(first);
+              Clipboard.setString(url);
+            })
+          }
+        />
+      )}
       {mode === "info" && first && (
         <>
           <Label strong>{first.name}</Label>
-          <Label>{path(first)}</Label>
+          <Label>Owner · {first.owner}</Label>
           <Label>
-            {formatSize(first.size)} ·{" "}
-            {new Date(first.modified).toLocaleString()}
+            Created ·{" "}
+            {new Date(first.created ?? first.modified).toLocaleString()}
+          </Label>
+          <Label>
+            {first.kind === "folder"
+              ? (first.children ?? 0) + " items"
+              : [
+                  first.mime ?? first.kind,
+                  first.name.includes(".")
+                    ? first.name.slice(first.name.lastIndexOf("."))
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+          </Label>
+          <Label>{infoPath.map((p) => p.name).join(" / ")}</Label>
+          <Label>
+            {first.kind === "folder" && bytes == null
+              ? "Calculating size…"
+              : formatSize(bytes ?? first.size)}{" "}
+            · {new Date(first.modified).toLocaleString()}
           </Label>
         </>
       )}
@@ -319,7 +363,7 @@ export function Controls({
           <MenuItem
             title={
               selected.length > 1
-                ? "Toggle favorites"
+                ? "Set favorites"
                 : first.favorite
                   ? "Remove favorite"
                   : "Add to favorites"
@@ -328,7 +372,7 @@ export function Controls({
             filled={selected.length === 1 && first.favorite}
             onPress={() =>
               run(async () => {
-                await workspace.change({ type: "favorite", ids });
+                await manage({ type: "favorite", ids }, selected);
                 notify?.(
                   first.favorite
                     ? "Removed from favorites"
@@ -362,13 +406,11 @@ export function Controls({
                 icon={Link}
                 onPress={() =>
                   run(async () => {
-                    const url =
-                      "https://project-cloud.invalid/#shared=" +
-                      encodeURIComponent(first.id);
+                    const url = await workspace.share(first);
                     if (Platform.OS === "web")
                       await navigator.clipboard.writeText(url);
                     else Clipboard.setString(url);
-                    notify?.("Demo link copied");
+                    notify?.("Link copied");
                   })
                 }
               />
@@ -428,21 +470,30 @@ export function Controls({
       {(mode === "move" || mode === "copy") && (
         <>
           <Label muted>Choose a destination folder</Label>
-          <Row
-            title="My files"
-            icon={HardDrive}
-            onPress={() => change({ type: mode, ids, parent: null })}
+          <Label>
+            {["My files", ...crumbs.map((c) => c.name)].join(" / ")}
+          </Label>
+          {dest && (
+            <Action
+              title="Up one folder"
+              onPress={() => setDest(crumbs[crumbs.length - 2]?.id ?? null)}
+            />
+          )}
+          <Action
+            title={mode === "move" ? "Move here" : "Copy here"}
+            onPress={() => change({ type: mode, ids, parent: dest })}
           />
-          {live
-            .filter((f) => f.kind === "folder" && !excluded.has(f.id))
+          {destinations.entries
+            .filter((f) => !excluded.has(f.id))
             .map((f) => (
               <Row
                 key={f.id}
-                title={path(f)}
+                title={f.name}
                 icon={Folder}
-                onPress={() => change({ type: mode, ids, parent: f.id })}
+                onPress={() => setDest(f.id)}
               />
             ))}
+          <PageNavigation page={destinations} />
         </>
       )}
     </Sheet>
