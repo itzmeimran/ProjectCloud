@@ -23,6 +23,10 @@ node supabase/tests/run.cjs
 node supabase/tests/concurrency.cjs
 ```
 
+## Android and storage checks on main
+
+The Kotlin storage round-trip harness passed encrypted part reads, cross-part seeking, renewal, retry, revocation, tamper rejection, thumbnail accounting and preservation of the original. Both database harnesses also passed with the storage release worktree’s proposed file, media, encrypted storage and media integration migrations substituted locally. No hosted database was modified.
+
 ## Secure-storage integration run
 
 The emulator results below refer to the isolated integration checkout before main adopted the shared playback and transfer session. The local integration checkout includes the Android module, storage function, worker and private envelope migration. Both PostgreSQL harnesses applied the envelope schema. On main they read storage/schema/envelopes.sql directly. The file test reserves and finalizes a synthetic encrypted upload, renames, moves, trashes and restores it, and checks the same locator, version and envelope key ID. Client tests covered restoration from native jobs and filtering a foreign account. Both storage format tests passed.

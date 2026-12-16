@@ -406,7 +406,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
       {page === "Transfers" && (
         <>
           <Label muted>
-            Transfers simulate progress while the workspace is open.
+            Transfers resume when the required network is available.
           </Label>
 
           {!state.jobs.length && <Label>No transfers yet.</Label>}
@@ -448,13 +448,12 @@ export function Utility({ route, navigation }: Props<"Utility">) {
                   onPress={() => workspace.cancel(j.id).catch(report)}
                 />
               ) : (
-                j.status !== "Complete" &&
-                j.status !== "Paused" && (
+                j.status === "Failed" && (
                   <Action
                     title="Retry"
 
                     onPress={() =>
-                      workspace.transfer(j.direction, [j.file]).catch(report)
+                      workspace.pause(j.id).catch(report)
                     }
                   />
                 )
