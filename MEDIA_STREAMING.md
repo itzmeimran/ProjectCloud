@@ -1,0 +1,11 @@
+# Encrypted range streaming
+
+StreamActivity supplies Android MediaPlayer with EncryptedMediaSource. The native hook accepts an item ID. The transfer engine must resolve the current subject and immutable provider version, authorize access and return a MediaReadSession. Register the hook only after these operations are available.
+
+The native player seeks in plaintext coordinates. The session maps each offset to a complete authenticated chunk using verified file metadata. The reader checks the plaintext and stored bounds, requests the exact inclusive HTTPS range, requires a matching 206 Content-Range, and authenticates the full ciphertext before copying the requested slice into the player buffer. The first and last chunk can differ in size. Signed URLs must address an immutable version. The binding owns its trusted provider host allowlist, credential lifetime, chunk keys and nonce rules.
+
+The reader rechecks access on cached reads and before copying into the player. Failed socket reads and server errors have a three-attempt limit. A refused grant can trigger a fresh authorization. The reader refuses redirects and a provider response that substitutes the whole object. Android retrieves bytes directly from B2. Edge Functions should handle grants and metadata only.
+
+One session retains one clear chunk. The configured ceilings are 8 MiB of plaintext and 16 MiB of ciphertext per chunk. Crypto/provider buffers and decoder allocations add to peak memory. Moving MP4 metadata to the front can reduce initial seeks. Leave original files intact; handle end-indexed containers using authenticated seeks. Device codec, encrypted layout or non-seekable format failures require explicit secure download through the existing transfer service.
+
+Production dependencies include an authenticated manifest mapping, key service, short-lived grant adapter, network preference and revocation integration, an encrypted download fallback, and real-provider integration tests. Bind a session-scoped EncryptedChunkCache only to authenticated ciphertext and immutable versions. The local player uses the existing Expo Video library for local originals. [Expo Video](https://docs.expo.dev/versions/v54.0.0/sdk/video/)

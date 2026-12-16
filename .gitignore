@@ -6,3 +6,7 @@ ios/
 *.log
 supabase/.temp/
 .vercel/
+
+!modules/cloud-media/android/
+modules/cloud-media/android/build/
+!tests/android/

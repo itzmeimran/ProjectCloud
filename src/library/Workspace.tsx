@@ -1,8 +1,8 @@
+import { GalleryThumbnail, localWorkspace } from "../media/GalleryThumbnail";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   BackHandler,
   FlatList,
-  Image as NativeImage,
   Pressable,
   ScrollView,
   Text,
@@ -43,7 +43,7 @@ import {
 } from "../ui";
 import { activeFiles, Entry, formatSize, Kind } from "./model";
 import { Home, AddMode } from "./Home";
-import { picture } from "./media";
+
 import { BrandMark } from "../BrandMark";
 import { Controls } from "./Controls";
 import { Account } from "../profile/Account";
@@ -82,6 +82,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   const [collection, setCollection] = useState("All photos"),
     [shareTab, setShareTab] = useState("With me"),
     [album, setAlbum] = useState<string | null>(null),
+    [thumbEdge, setThumbEdge] = useState<128 | 256 | 512>(256),
     [range, setRange] = useState(0),
     [selecting, setSelecting] = useState(false);
   function clear() {
@@ -114,6 +115,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           : tab === "Photos"
             ? ["image", "video"].includes(f.kind) &&
               (collection !== "Favorites" || f.favorite) &&
+              (collection !== "All photos" || f.kind === "image") &&
+              (collection !== "Recent" || !!f.accessed) &&
               (collection !== "Videos" || f.kind === "video") &&
               (collection !== "Screenshots" || /screenshot/i.test(f.name)) &&
               (collection !== "Albums" || f.parent === album)
@@ -132,14 +135,16 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           (!range || Date.now() - f.modified <= range * 86400000),
       );
     filtered.sort((a, b) =>
-      tab === "Home" ||
-      (tab === "Photos" && collection === "Recent") ||
-      sort === "Newest"
-        ? b.modified - a.modified
-        : sort === "Largest"
-          ? b.size - a.size
-          : Number(b.kind === "folder") - Number(a.kind === "folder") ||
-            a.name.localeCompare(b.name),
+      tab === "Photos" && collection === "Recent"
+        ? (b.accessed ?? 0) - (a.accessed ?? 0)
+        : tab === "Home" ||
+            (tab === "Photos" && collection === "Recent") ||
+            sort === "Newest"
+          ? b.modified - a.modified
+          : sort === "Largest"
+            ? b.size - a.size
+            : Number(b.kind === "folder") - Number(a.kind === "folder") ||
+              a.name.localeCompare(b.name),
     );
     return tab === "Home" ? filtered.slice(0, 5) : filtered;
   }, [
@@ -173,6 +178,15 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     }
   }
   const useGrid = tab !== "Home" && grid;
+  const columns = useGrid
+    ? tab === "Photos"
+      ? thumbEdge === 128
+        ? 3
+        : thumbEdge === 256
+          ? 2
+          : 1
+      : 2
+    : 1;
   const title =
     tab === "Home"
       ? "Your workspace"
@@ -357,9 +371,12 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         <Account go={utility} />
       ) : (
         <FlatList
-          key={String(useGrid)}
-          numColumns={useGrid ? 2 : 1}
+          key={String(useGrid) + columns}
+          numColumns={columns}
           data={listing}
+          windowSize={5}
+          initialNumToRender={12}
+          maxToRenderPerBatch={8}
           keyExtractor={(f) => f.id}
           ListHeaderComponent={header}
           contentContainerStyle={{
@@ -393,7 +410,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 onLongPress={() => toggle(f.id)}
                 onPress={() => open(f)}
                 style={{
-                  flex: useGrid ? 0.5 : 1,
+                  flex: 1 / columns,
                   flexDirection: useGrid ? "column" : "row",
                   alignItems: useGrid ? "flex-start" : "center",
                   gap: 10,
@@ -406,10 +423,12 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                   backgroundColor: selected ? c.tint : c.card,
                 }}
               >
-                {useGrid && f.kind === "image" ? (
-                  <NativeImage
-                    source={picture(f)}
-                    style={{ width: "100%", height: 90, borderRadius: 10 }}
+                {useGrid && f.kind !== "folder" ? (
+                  <GalleryThumbnail
+                    edge={tab === "Photos" ? thumbEdge : 256}
+                    owner={localWorkspace}
+                    file={f}
+                    icon={<Icon color={c.accent} size={26} />}
                   />
                 ) : (
                   <View
@@ -533,6 +552,24 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       )}
       {sheet === "filters" && (
         <Sheet title="Sort and filter" close={clear}>
+          {tab === "Photos" && (
+            <>
+              <Label strong>Thumbnail size</Label>
+              <View style={layout.row}>
+                {([128, 256, 512] as const).map((edge, i) => (
+                  <Action
+                    key={edge}
+                    primary={edge === thumbEdge}
+                    title={["Small", "Medium", "Large"][i]}
+                    onPress={() => {
+                      setThumbEdge(edge);
+                      clear();
+                    }}
+                  />
+                ))}
+              </View>
+            </>
+          )}
           <Label strong>Sort by</Label>
           {sorts.map((s) => (
             <Row

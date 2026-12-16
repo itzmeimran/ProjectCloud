@@ -1,44 +1,22 @@
-import React, { useEffect, useState } from "react";
-import { Image, View } from "react-native";
-import { VideoView, useVideoPlayer } from "expo-video";
+import { localWorkspace } from "../media/GalleryThumbnail";
+import React, { useState } from "react";
+import { View } from "react-native";
 import { Download, Ellipsis, FileText, Star } from "lucide-react-native";
 import { Props } from "../routes";
 import { Action, Label, layout, Page, report, useColors } from "../ui";
 import { activeFiles, Entry, formatSize } from "./model";
 import { Controls } from "./Controls";
-import { playback, picture } from "./media";
+import { localUri, picture } from "./media";
 import { useWorkspace, workspace } from "../services/workspace";
-function Player({ file }: { file: Entry }) {
-  const player = useVideoPlayer(playback(file)),
-    [error, setError] = useState(false);
-  useEffect(() => {
-    const sub = player.addListener("statusChange", (e) =>
-      setError(e.status === "error"),
-    );
-    return () => sub.remove();
-  }, [player]);
-  return error ? (
-    <Label>Media unavailable. Choose the original device file again.</Label>
-  ) : (
-    <VideoView
-      player={player}
-      nativeControls
-      style={{ height: 240, backgroundColor: "#101724", borderRadius: 14 }}
-    />
-  );
-}
+import { ImageStage } from "../media/ImageStage";
+import { LocalPlayer } from "../media/LocalPlayer";
+import { nativeMedia } from "../media/native";
 export function Preview({ route, navigation }: Props<"Preview">) {
   const c = useColors(),
     files = useWorkspace((s) => s.files),
     live = activeFiles(files),
     f = live.find((x) => x.id === route.params.id);
-  const [menu, setMenu] = useState(false),
-    [failed, setFailed] = useState(false),
-    [zoom, setZoom] = useState(false);
-  useEffect(() => {
-    setFailed(false);
-    setZoom(false);
-  }, [route.params.id]);
+  const [menu, setMenu] = useState(false);
   if (!f)
     return (
       <Page>
@@ -68,36 +46,41 @@ export function Preview({ route, navigation }: Props<"Preview">) {
       </Label>
       {f.kind === "image" ? (
         <>
-          {failed ? (
-            <Label>Image unavailable. Re-select the original file.</Label>
-          ) : (
-            <Image
-              source={picture(f)}
-              onError={() => setFailed(true)}
-              accessibilityLabel={f.name}
-              resizeMode={zoom ? "cover" : "contain"}
-              style={{
-                width: "100%",
-                height: zoom ? 480 : 300,
-                backgroundColor: "#101724",
-              }}
+          {picture(f) ? (
+            <ImageStage
+              owner={localWorkspace}
+              file={f.id}
+              version={String(f.modified)}
+              source={picture(f)!}
+              name={f.name}
+              step={step}
             />
+          ) : (
+            <Label>Download the original to view this image.</Label>
           )}
           <View style={[layout.row, { flexWrap: "wrap" }]}>
             <Action title="Previous" onPress={() => step(-1)} />
-            <Action
-              title={zoom ? "Fit" : "Zoom"}
-              onPress={() => setZoom(!zoom)}
-            />
             <Action title="Next" onPress={() => step(1)} />
           </View>
         </>
       ) : f.kind === "audio" || f.kind === "video" ? (
-        <Player key={f.id} file={f} />
+        <LocalPlayer key={f.id} file={f} />
       ) : (
         <View
           style={[layout.card, { backgroundColor: c.card, minHeight: 140 }]}
         >
+          {nativeMedia && localUri(f.uri) && /\.pdf$/i.test(f.name) && (
+            <Action
+              title="Open PDF"
+              onPress={() => nativeMedia?.openDocument(f.uri!).catch(report)}
+            />
+          )}
+          {nativeMedia && f.uri?.startsWith("content://") && (
+            <Action
+              title="Open original with…"
+              onPress={() => nativeMedia?.openExternal(f.uri!).catch(report)}
+            />
+          )}
           <FileText size={30} color={c.accent} />
           <Label>
             {f.excerpt ??

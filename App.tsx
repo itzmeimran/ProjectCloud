@@ -1,3 +1,5 @@
+import { clearPositions } from "./src/media/playbackPosition";
+import { nativeMedia } from "./src/media/native";
 import React, { useEffect } from "react";
 import { ActivityIndicator, StatusBar, View } from "react-native";
 import { useFonts } from "expo-font";
@@ -23,9 +25,11 @@ function Shell() {
     Jakarta: require("./src/assets/Jakarta.ttf"),
   });
   useEffect(() => {
+    nativeMedia?.clearTemporary().catch(report);
     workspace.load();
   }, []);
   useEffect(() => {
+    if (ready && !signed) { clearPositions(); nativeMedia?.clearTemporary().catch(report); }
     if (!ready || !running || !signed) return;
     let pending = false;
     const timer = setInterval(() => {
@@ -147,3 +151,5 @@ export default function App() {
     </SafeAreaProvider>
   );
 }
+
+

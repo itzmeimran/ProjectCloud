@@ -1,0 +1,103 @@
+import { nativeMedia } from "./native";
+import { playbackPosition, rememberPosition } from "./playbackPosition";
+import React, { useState, useEffect } from "react";
+import { ActivityIndicator, View } from "react-native";
+import { useEvent } from "expo";
+import { VideoView, useVideoPlayer } from "expo-video";
+import type { Entry } from "../library/model";
+import { playback } from "../library/media";
+import { Action, Label, layout, report } from "../ui";
+
+export function LocalPlayer({ file }: { file: Entry }) {
+  const source = playback(file);
+  const [attempt, retry] = useState(0);
+  if (!source && nativeMedia?.hasStreaming())
+    return (
+      <Action
+        title="Stream original"
+        onPress={() => nativeMedia?.openStream(file.id).catch(report)}
+      />
+    );
+  if (!source) return <Label>Download the original to play this file.</Label>;
+  return (
+    <Playback
+      key={attempt}
+      file={file}
+      source={source}
+      retry={() => retry(attempt + 1)}
+    />
+  );
+}
+function Playback({
+  file,
+  source,
+  retry,
+}: {
+  file: Entry;
+  source: NonNullable<ReturnType<typeof playback>>;
+  retry: () => void;
+}) {
+  const identity = JSON.stringify([file.id, file.modified]);
+  const player = useVideoPlayer(source, (p) => {
+    p.timeUpdateEventInterval = 1;
+    p.staysActiveInBackground = file.kind === "audio";
+    p.showNowPlayingNotification = file.kind === "audio";
+  });
+  const { status } = useEvent(player, "statusChange", {
+    status: player.status,
+  });
+  useEffect(() => {
+    const restored = playbackPosition(identity);
+    if (restored) player.currentTime = restored;
+    const time = player.addListener("timeUpdate", (e) =>
+      rememberPosition(identity, e.currentTime),
+    );
+    const end = player.addListener("playToEnd", () =>
+      rememberPosition(identity, 0),
+    );
+    return () => {
+      time.remove();
+      end.remove();
+    };
+  }, [identity, player]);
+  const [speed, setSpeed] = useState(1),
+    [volume, setVolume] = useState(1);
+  if (status === "error")
+    return (
+      <>
+        <Label>Playback failed. Check the file and device codec support.</Label>
+        <Action title="Retry" onPress={retry} />
+      </>
+    );
+  return (
+    <>
+      {status === "loading" && (
+        <ActivityIndicator accessibilityLabel="Buffering" />
+      )}
+      <VideoView
+        player={player}
+        nativeControls
+        fullscreenOptions={{ enable: true }}
+        style={{ height: 240, backgroundColor: "#101724", borderRadius: 14 }}
+      />
+      <View style={layout.row}>
+        <Action
+          title={`Speed ${speed}×`}
+          onPress={() => {
+            const n = speed >= 2 ? 0.5 : speed + 0.5;
+            player.playbackRate = n;
+            setSpeed(n);
+          }}
+        />
+        <Action
+          title={`Volume ${Math.round(volume * 100)}%`}
+          onPress={() => {
+            const n = volume >= 1 ? 0 : volume + 0.25;
+            player.volume = n;
+            setVolume(n);
+          }}
+        />
+      </View>
+    </>
+  );
+}

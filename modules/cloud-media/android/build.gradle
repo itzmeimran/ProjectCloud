@@ -1,0 +1,13 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+android {
+  namespace 'app.projectcloud.media'
+  defaultConfig { versionCode 1; versionName '1.0' }
+}
+
+if (findProject(":cloud-storage") != null) {
+  android.sourceSets.main.java.srcDir "src/storage/java"
+  dependencies { implementation project(":cloud-storage") }
+}

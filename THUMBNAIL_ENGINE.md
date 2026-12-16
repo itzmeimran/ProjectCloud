@@ -1,0 +1,11 @@
+# Thumbnail generation and storage
+
+The Android renderer reads local file and content URIs. It uses target-size ImageDecoder decoding for image formats accepted by the installed Android decoder, MediaMetadataRetriever for scaled video frames and embedded audio artwork, and PdfRenderer for a PDF cover. On API 24–27, PDF rendering is available and the gallery falls back to icons for media requiring ImageDecoder. GIF thumbnails use a still frame. HEIC and RAW support depend on the installed decoder. [Android ImageDecoder](https://developer.android.com/reference/android/graphics/ImageDecoder)
+
+Generate 256 px thumbnails for gallery tiles. Reserve a 512 px immutable cloud derivative per original version as the default storage policy. Generate smaller variants on device and authorize 1024 or 2048 px previews on demand. PNG preserves alpha and omits the source metadata blocks. Native code fits raster input to a maximum edge and writes a new private file. Audio metadata extraction may allocate the entire embedded artwork before image decoding.
+
+ThumbnailPool coalesces mounted cells, queues up to two active jobs, drops unstarted jobs after release and cleans up the last lease. Reacquisition retries failed work. generateThumbnail is an independent background operation; call it after original completion with an AbortSignal. A failed commit abandons its reservation and releases the preview. Enqueue durable retries through the transfer scheduler when available.
+
+The local migration records owner/item/version, variant, dimensions, encryption reference, provider version and physical and logical bytes. The opaque object path is generated from owner and derivative UUIDs. Client roles receive no table access. Deletion queues provider cleanup even when a row disappears by cascade. The cleanup worker must reconcile late writes and provider versions before removing its queue record.
+
+The transfer service must reserve idempotently against the live original and spending limit, encrypt each object with the established key service, verify provider completion, then publish metadata. On retry after an ambiguous completion, resolve the existing ticket before abandoning an object. Keep derivative bytes outside the visible original-file quota. Include measured stored bytes and pending cleanup in provider accounting. The supplied migration is unapplied.
