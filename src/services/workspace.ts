@@ -1,4 +1,4 @@
-import { enqueueCopies, restoreQueue, enqueue, readQueue, controlQueue } from "./libraryQueue";
+import { setTransferWifiOnly, enqueueCopies, restoreQueue, enqueue, readQueue, controlQueue } from "./libraryQueue";
 import * as library from "./library";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
 import type { Mode } from "../library/Browse";
@@ -27,7 +27,7 @@ export interface Transfer {
   file: Entry;
   direction: "Upload" | "Download";
   progress: number;
-  status: "Running" | "Paused" | "Complete" | "Cancelled" | "Failed";
+  status: "Running" | "Cancelling" | "Paused" | "Complete" | "Cancelled" | "Failed";
   error?: string;
 }
 interface Snapshot {
@@ -123,7 +123,7 @@ function localData(snapshot: Snapshot, endingSession = false) {
     snapshot;
   const jobs = endingSession
     ? snapshot.jobs.filter(
-        (job) => job.status === "Running" || job.status === "Paused",
+        (job) => job.status === "Running" || job.status === "Cancelling" || job.status === "Paused",
       )
     : snapshot.jobs;
   return {
@@ -207,7 +207,7 @@ export interface WorkspaceService {
   ): Promise<void>;
   transfer(direction: Transfer["direction"], files: Entry[]): Promise<void>;
   tick(): Promise<void>;
-  pause(id: string): Promise<void>;
+  control(id: string, action: "pause" | "resume" | "retry"): Promise<void>;
   cancel(id: string): Promise<void>;
   markRead(): Promise<void>;
   share(file: Entry): Promise<string>;
@@ -233,6 +233,7 @@ export async function recoverTransfers(account: string) {
   const ticket = generation;
   if (owner !== account) return;
   const before = useWorkspace.getState().jobs;
+  await setTransferWifiOnly(account, !!useWorkspace.getState().prefs["Wi-Fi only"]);
   const recovered = await restoreQueue(account, before);
   if (ticket !== generation || owner !== account) return;
   const previous = new Map(before.map(job => [job.id, job]));
@@ -262,6 +263,9 @@ export const workspace: WorkspaceService = {
         .eq("user_id", owner);
       if (error) throw Error(error.message);
     }
+    if (values.prefs && values.prefs["Wi-Fi only"] !== useWorkspace.getState().prefs["Wi-Fi only"]) {
+      await setTransferWifiOnly(owner, !!values.prefs["Wi-Fi only"]);
+    }
     await commit(() => values);
   },
   async transfer(direction, files) {
@@ -283,21 +287,19 @@ export const workspace: WorkspaceService = {
   async tick() {
     const account = owner;
     const updates = new Map<string, Transfer>();
+    const polled = new Map<string, Transfer>();
     for (const job of useWorkspace
       .getState()
-      .jobs.filter((j) => j.status === "Running")) {
+      .jobs.filter((j) => j.status === "Running" || j.status === "Cancelling")) {
       try {
+        polled.set(job.id, job);
         updates.set(job.id, await readQueue(job));
-      } catch (e) {
-        updates.set(job.id, {
-          ...job,
-          status: "Failed",
-          error: e instanceof Error ? e.message : "Queue unavailable.",
-        });
+      } catch {
+        // A temporarily unavailable session or status read does not fail the native job.
       }
     }
     if (!updates.size || account !== owner) return;
-    await commit((s) => ({ jobs: s.jobs.map((j) => updates.get(j.id) ?? j) }));
+    await commit((s) => ({ jobs: s.jobs.map((j) => polled.get(j.id) === j ? updates.get(j.id) ?? j : j) }));
     if (account === owner) {
       for (const job of updates.values()) {
         if (job.direction === "Upload" && job.status === "Complete") {
@@ -308,24 +310,34 @@ export const workspace: WorkspaceService = {
     if ([...updates.values()].some((j) => j.status === "Complete"))
       library.invalidateLibrary();
   },
-  async pause(id) {
+  async control(id, action) {
     const job = useWorkspace.getState().jobs.find((j) => j.id === id);
     if (!job) throw Error("Transfer unavailable.");
-    await controlQueue(id, job.status === "Failed" ? "retry" : job.status === "Paused" ? "resume" : "pause");
-    const next = await readQueue(job);
+    const account = owner;
+    await controlQueue(id, action);
+    // Acknowledged retries and resumes must remain eligible for the next poll.
+    const next = await readQueue(job).catch((): Transfer => ({
+      ...job,
+      status: action === "pause" ? "Paused" : "Running",
+      waitingFor: undefined,
+      error: undefined,
+    }));
+    if (owner !== account) return;
     await commit((s) => ({
-      jobs: s.jobs.map((j) => (j.id === id ? next : j)),
+      jobs: s.jobs.map((j) => j.id === id && j.status !== "Cancelling" &&
+        j.status !== "Complete" && j.status !== "Cancelled" ? next : j),
     }));
   },
   async cancel(id) {
+    const account = owner;
     await controlQueue(id, "cancel");
-    const job = useWorkspace.getState().jobs.find((j) => j.id === id);
-    if (job) {
-      const next = await readQueue(job);
-      await commit((s) => ({
-        jobs: s.jobs.map((j) => (j.id === id ? next : j)),
-      }));
-    }
+    if (owner !== account) return;
+    // Poll the acknowledged command even if native status is briefly unavailable.
+    await commit((s) => ({
+      jobs: s.jobs.map((j) => j.id === id && !["Complete", "Cancelled"].includes(j.status)
+        ? { ...j, status: "Cancelling", waitingFor: undefined, error: undefined }
+        : j),
+    }));
   },
   markRead: () =>
     commit((s) => ({ notices: s.notices.map((n) => ({ ...n, read: true })) })),

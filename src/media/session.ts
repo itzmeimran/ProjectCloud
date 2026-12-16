@@ -1,4 +1,4 @@
-import { recoverTransfers } from "../services/workspace";
+import { recoverTransfers, useWorkspace } from "../services/workspace";
 import { create } from "zustand";
 import { api, storageEndpoint } from "../services/supabase";
 import { nativeMedia } from "./native";
@@ -6,7 +6,7 @@ import { bindThumbnailStore, clearThumbnailStore } from "./importThumbnail";
 
 export const useMediaAccount = create<string | undefined>(() => undefined);
 
-export function bindMediaSession(account?: string, wifi = true) {
+export function bindMediaSession(account?: string) {
   const engine = nativeMedia;
   if (!engine || !account) return;
   const clear = () => {
@@ -44,7 +44,7 @@ export function bindMediaSession(account?: string, wifi = true) {
           image.uri,
           image.width,
           image.height,
-          wifi,
+          !!useWorkspace.getState().prefs["Wi-Fi only"],
         );
       },
       // A retry may follow an ambiguous B2 completion. The worker reconciles expired tickets.

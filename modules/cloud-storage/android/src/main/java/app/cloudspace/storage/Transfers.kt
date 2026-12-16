@@ -47,6 +47,22 @@ object Transfers {
         }
     }
 
+    private fun policies(c: Context) = c.getSharedPreferences("transfer-network", Context.MODE_PRIVATE)
+
+    @Synchronized fun setWifiOnly(c: Context, account: String, wifi: Boolean) {
+        policies(c).edit().putBoolean(account, wifi).apply()
+        for (dir in File(c.noBackupFilesDir, "transfers").listFiles().orEmpty()) {
+            val job = runCatching { read(c, dir.name) }.getOrNull() ?: continue
+            if (job.optString("account") != account || job.getBoolean("wifi") == wifi) continue
+            val state = job.getString("state")
+            if (state !in listOf("running", "paused", "failed")) continue
+            job.put("wifi", wifi)
+            if (state == "running") job.put("generation", job.getInt("generation") + 1)
+            save(c, dir.name, job)
+            if (state == "running") schedule(c, dir.name, job, ExistingWorkPolicy.REPLACE)
+        }
+    }
+
     @Synchronized fun enqueue(c: Context, json: String): String {
         val input = JSONObject(json)
         val id = UUID.randomUUID().toString()
@@ -55,7 +71,7 @@ object Transfers {
         val account = UUID.fromString(input.getString("account")).toString()
         val version = if (direction == "upload") id else UUID.fromString(input.getString("version")).toString()
         val job = JSONObject().put("account",account).put("direction",direction).put("version",version)
-            .put("wifi",input.optBoolean("wifi")).put("state","running").put("generation",1)
+            .put("wifi",policies(c).getBoolean(account, input.optBoolean("wifi"))).put("state","running").put("generation",1)
             .put("next",1).put("done",0).put("total",0)
         if (direction == "upload") {
             if (input.has("copyFrom")) {
@@ -97,7 +113,7 @@ object Transfers {
         return job.toString()
     }
 
-    fun list(c: Context, account: String): List<String> =
+    @Synchronized fun list(c: Context, account: String): List<String> =
         File(c.noBackupFilesDir,"transfers").listFiles().orEmpty().mapNotNull { dir ->
             val job = runCatching { read(c,dir.name) }.getOrNull() ?: return@mapNotNull null
             if (job.optString("account") != account) return@mapNotNull null
@@ -110,14 +126,20 @@ object Transfers {
 
     @Synchronized fun command(c: Context, id: String, action: String) {
         val job = read(c,id)
-        require(job.getString("state") !in listOf("complete","cancelled"))
+        val current = job.getString("state")
         val state = when (action) {
             "pause" -> "paused"
             "cancel" -> "cancelling"
             "resume","retry" -> "running"
             else -> error("Invalid command")
         }
-        if (job.getString("state")=="cancelling") require(state=="cancelling")
+        val allowed = when (action) {
+            "pause" -> current == "running"
+            "resume" -> current == "paused"
+            "retry" -> current == "failed"
+            else -> current in listOf("running", "paused", "failed")
+        }
+        if (!allowed) return
         if (state=="running" && job.getString("state")=="failed" && job.getString("direction")=="upload")
             job.put("retryUpload",true)
         job.put("state",state).put("generation",job.getInt("generation")+1)
@@ -128,6 +150,7 @@ object Transfers {
 
     @Synchronized internal fun checkpoint(c: Context, id: String, job: JSONObject): Boolean {
         if (read(c,id).getInt("generation") != job.getInt("generation")) return false
+        job.put("wifi", policies(c).getBoolean(job.getString("account"), job.getBoolean("wifi")))
         save(c,id,job)
         return true
     }

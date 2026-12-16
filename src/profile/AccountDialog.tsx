@@ -1,11 +1,11 @@
 import * as DocumentPicker from "expo-document-picker";
 import { Avatar } from "./Avatar";
 import { preparePhoto, discardPhoto } from "./photo";
-import { Alert, Image, Platform, Pressable, View } from "react-native";
-import { UserRound, Lock, Trash2, ChevronRight } from "lucide-react-native";
+import { Alert, Image, Platform, View } from "react-native";
+import {
+  ImagePlus, Save, KeyRound, UserRound, Lock, Trash2 } from "lucide-react-native";
 import {
   Page,
-  useColors,
   layout,
   Action,
   Label,
@@ -149,6 +149,7 @@ export function AccountDialog({
             <Avatar name={name} uri={draft ?? profile.avatar} size={52} />
             <View style={{ flex: 1, gap: 4 }}>
               <Action
+                icon={ImagePlus}
                 title="Choose profile picture"
                 disabled={busy}
                 onPress={choosePhoto}
@@ -179,6 +180,7 @@ export function AccountDialog({
             </>
           )}
           <Action
+            icon={Save}
             title="Save changes"
             primary
             disabled={
@@ -209,6 +211,7 @@ export function AccountDialog({
           </Label>
           <Action
             primary
+            icon={KeyRound}
             title="Change password"
             disabled={busy || password.length < 8 || password !== repeat}
             onPress={sensitive}
@@ -223,6 +226,7 @@ export function AccountDialog({
           {credentials}
 
           <Action
+            icon={Trash2}
             title="Submit deletion request"
             disabled={busy}
             primary
@@ -235,7 +239,6 @@ export function AccountDialog({
 }
 
 export function AccountSettings() {
-  const c = useColors();
   const [dialog, setDialog] = useState<AccountMode | null>(null);
   const actions = [
     ["Edit profile", UserRound],
@@ -247,42 +250,10 @@ export function AccountSettings() {
       <Label size={28} strong>
         Account settings
       </Label>
-      <View style={{ marginTop: 8 }}>
-        {actions.map(([title, Icon], i) => (
-          <Pressable
-            key={title}
-            accessibilityRole="button"
-            onPress={() => setDialog(title)}
-            style={({ pressed }) => [
-              layout.row,
-              {
-                minHeight: 74,
-                paddingHorizontal: 10,
-                borderTopWidth: i ? 1 : 0,
-                borderColor: c.line,
-                backgroundColor: pressed ? c.tint : "transparent",
-              },
-            ]}
-          >
-            <View
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 10,
-                backgroundColor: c.tint,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Icon size={20} color={c.accent} strokeWidth={1.5} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Label size={13} strong>
-                {title}
-              </Label>
-            </View>
-            <ChevronRight color={c.ink} size={20} />
-          </Pressable>
+      <View style={{ marginTop: 8, gap: 8 }}>
+        {actions.map(([title, Icon]) => (
+          <Action key={title} outline icon={Icon} title={title}
+            style={{ justifyContent: "flex-start" }} onPress={() => setDialog(title)} />
         ))}
       </View>
       {dialog && <AccountDialog mode={dialog} close={() => setDialog(null)} />}

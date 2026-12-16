@@ -1,3 +1,4 @@
+import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
 import { bindMediaSession } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
 import { clearPositions } from "./src/media/playbackPosition";
@@ -27,7 +28,7 @@ function Shell() {
     ready = useWorkspace((s) => s.ready),
     error = useWorkspace((s) => s.failure),
     signed = useWorkspace((s) => s.signedIn),
-    running = useWorkspace((s) => s.jobs.some((j) => j.status === "Running"));
+    running = useWorkspace((s) => s.jobs.some((j) => j.status === "Running" || j.status === "Cancelling"));
   const [fonts, fontError] = useFonts({
     Jakarta500: require("./src/assets/Jakarta500.ttf"),
     Jakarta600: require("./src/assets/Jakarta600.ttf"),
@@ -56,15 +57,14 @@ function Shell() {
   const locked = useWorkspace((s) => s.locked);
   const mediaAccount=useWorkspace(s=>s.mediaAccount);
   useEffect(()=>()=>{clearPositions();nativeMedia?.clearTemporary().catch(report);},[mediaAccount,locked]);
-  const wifiOnly=useWorkspace(s=>!!s.prefs["Wi-Fi only"]);
-  useEffect(()=>bindMediaSession(locked?undefined:mediaAccount,wifiOnly),[mediaAccount,locked,wifiOnly]);
+  useEffect(() => bindMediaSession(locked ? undefined : mediaAccount), [mediaAccount, locked]);
   const challenge = useWorkspace((s) => s.challenge);
   if (locked)
     return (
       <SafeAreaView style={layout.body}>
         <Label strong>CloudSpace is locked</Label>
-        <Action title="Unlock" onPress={() => auth.unlock().catch(report)} />
-        <Action title="Sign out" onPress={() => auth.logout().catch(report)} />
+        <Action icon={LockKeyholeOpen} title="Unlock" onPress={() => auth.unlock().catch(report)} />
+        <Action icon={LogOut} title="Sign out" onPress={() => auth.logout().catch(report)} />
       </SafeAreaView>
     );
   if (!ready || (!fonts && !fontError))
@@ -77,8 +77,9 @@ function Shell() {
         {error ? (
           <>
             <Label>{error}</Label>
-            <Action title="Retry" onPress={() => workspace.load()} />
+            <Action icon={RotateCcw} title="Retry" onPress={() => workspace.load()} />
             <Action
+              icon={LogOut}
               title="Sign out"
               onPress={() => auth.logout().catch(report)}
             />

@@ -2,7 +2,7 @@ import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { ImageStage } from "../media/ImageStage";
 import { manage } from "../services/library";
 import React, { useEffect, useRef, useState } from "react";
-import { View, Pressable, Text, ScrollView, StatusBar } from "react-native";
+import { View, Text, ScrollView, StatusBar } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   X,
@@ -13,51 +13,14 @@ import {
   Share2,
   Trash2,
   Heart,
-  type LucideIcon,
 } from "lucide-react-native";
 import { type Entry, formatSize } from "./model";
 import { picture } from "./media";
 import { workspace, useWorkspace } from "../services/workspace";
-import { fonts, confirm, report, layout } from "../ui";
+import { ButtonSurface, Action, fonts, confirm, report, layout } from "../ui";
 import { Controls } from "./Controls";
 import type { Props } from "../routes";
 const surface = "#222733";
-function Button({
-  title,
-  icon: Icon,
-  press,
-  round,
-  active,
-}: {
-  title: string;
-  icon: LucideIcon;
-  press: () => void;
-  round?: boolean;
-  active?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      onPress={press}
-      style={{
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: round ? surface : "transparent",
-      }}
-    >
-      <Icon
-        size={20}
-        strokeWidth={1.6}
-        color={active ? "#f75265" : "white"}
-        fill={active ? "#f75265" : "none"}
-      />
-    </Pressable>
-  );
-}
 export function Lightbox({
   file,
   photos,
@@ -102,11 +65,10 @@ export function Lightbox({
     <SafeAreaView style={{ flex: 1, backgroundColor: "#0b0e13" }}>
       <StatusBar barStyle="light-content" />
       <View style={[layout.row, { paddingHorizontal: 10, height: 56 }]}>
-        <Button
-          round
+        <Action overlay iconOnly
           title="Close photo"
           icon={X}
-          press={() => navigation.goBack()}
+          onPress={() => navigation.goBack()}
         />
         <View style={{ flex: 1, alignItems: "center" }}>
           <Text
@@ -121,11 +83,10 @@ export function Lightbox({
             {index + 1} of {photos.length} · {formatSize(file.size)}
           </Text>
         </View>
-        <Button
-          round
+        <Action overlay iconOnly
           title="More actions"
           icon={Ellipsis}
-          press={() => open("actions")}
+          onPress={() => open("actions")}
         />
       </View>
       {account && picture(file) && (
@@ -140,11 +101,10 @@ export function Lightbox({
       )}
 
       <View style={[layout.row, { gap: 8, paddingHorizontal: 12, height: 52 }]}>
-        <Button
-          round
+        <Action overlay iconOnly
           title="Previous image"
           icon={ChevronLeft}
-          press={() => go(index - 1)}
+          onPress={() => go(index - 1)}
         />
         <ScrollView
           ref={strip}
@@ -155,7 +115,7 @@ export function Lightbox({
           contentContainerStyle={{ gap: 6 }}
         >
           {photos.map((p, i) => (
-            <Pressable
+            <ButtonSurface
               key={p.id}
               accessibilityRole="button"
               accessibilityState={{ selected: index === i }}
@@ -179,14 +139,13 @@ export function Lightbox({
                   icon={null}
                 />
               )}
-            </Pressable>
+            </ButtonSurface>
           ))}
         </ScrollView>
-        <Button
-          round
+        <Action overlay iconOnly
           title="Next image"
           icon={ChevronRight}
-          press={() => go(index + 1)}
+          onPress={() => go(index + 1)}
         />
       </View>
       <View
@@ -195,19 +154,19 @@ export function Lightbox({
           { justifyContent: "space-around", paddingBottom: 4 },
         ]}
       >
-        <Button
+        <Action overlay plain iconOnly
           title="Download"
           icon={Download}
-          press={() =>
+          onPress={() =>
             workspace.transfer("Download", [file]).then(queue).catch(report)
           }
         />
-        <Button title="Share" icon={Share2} press={() => open("share")} />
-        <Button
+        <Action overlay plain iconOnly title="Share" icon={Share2} onPress={() => open("share")} />
+        <Action overlay plain iconOnly
           title={file.favorite ? "Remove favorite" : "Add to favorites"}
-          active={file.favorite}
+          selected={file.favorite}
           icon={Heart}
-          press={() =>
+          onPress={() =>
             manage({ type: "favorite", ids }, [file])
               .then(() => {
                 useWorkspace.setState({
@@ -222,10 +181,10 @@ export function Lightbox({
               .catch(report)
           }
         />
-        <Button
+        <Action overlay plain iconOnly
           title="Move to Trash"
           icon={Trash2}
-          press={() =>
+          onPress={() =>
             confirm(
               "Move to Trash?",
               "You can restore this photo from Trash.",

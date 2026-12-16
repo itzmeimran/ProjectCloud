@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { View, Pressable, Text } from "react-native";
+import { View, Text } from "react-native";
 import {
+  X, FilterX, ListFilter,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -8,7 +9,7 @@ import {
   CalendarDays,
   type LucideIcon,
 } from "lucide-react-native";
-import { Label, Sheet, Field, Action, layout, useColors, fonts } from "../ui";
+import { ButtonSurface, Label, Sheet, Field, Action, layout, useColors, fonts } from "../ui";
 import type { Entry, Kind } from "./model";
 
 export const modes = [
@@ -29,37 +30,16 @@ export function Tool({
   onPress,
   tab = false,
   active = false,
-  link = false,
 }: {
   title: string;
-  icon?: LucideIcon;
+  icon: LucideIcon;
   onPress: () => void;
   tab?: boolean;
   active?: boolean;
-  link?: boolean;
 }) {
-  const c = useColors(),
-    color = active || link ? c.accent : c.muted;
   return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={[
-        layout.row,
-        {
-          gap: 5,
-          minHeight: 44,
-          paddingHorizontal: tab ? 12 : 7,
-          borderRadius: 12,
-          backgroundColor: active ? c.tint : "transparent",
-        },
-      ]}
-    >
-      {Icon && <Icon color={color} size={16} />}
-      <Text style={{ fontSize: 12, fontFamily: fonts.bold, color }}>
-        {title}
-      </Text>
-    </Pressable>
+    <Action small plain={!active} icon={Icon} title={title} onPress={onPress}
+      accessibilityRole={tab ? "tab" : "button"} selected={tab ? active : undefined} style={{ paddingHorizontal: tab ? 12 : 7 }} />
   );
 }
 export function Options({
@@ -77,7 +57,7 @@ export function Options({
   return (
     <View>
       {items.map((m) => (
-        <Pressable
+        <ButtonSurface
           key={m}
           accessibilityRole="radio"
           accessibilityState={{ checked: m === selected }}
@@ -103,7 +83,7 @@ export function Options({
             {photo && m === "Compact list" ? "Compact thumbnails" : m}
           </Text>
           {m === selected && <Check size={17} color={c.accent} />}
-        </Pressable>
+        </ButtonSurface>
       ))}
     </View>
   );
@@ -207,7 +187,7 @@ export function Choice({
       <Label size={12} strong>
         {title}
       </Label>
-      <Pressable
+      <ButtonSurface
         accessibilityRole="button"
         accessibilityLabel={title}
         accessibilityState={{ expanded: open }}
@@ -229,10 +209,10 @@ export function Choice({
           </Label>
         </View>
         <ChevronDown color={c.ink} size={17} />
-      </Pressable>
+      </ButtonSurface>
       {open &&
         options.map((o) => (
-          <Pressable
+          <ButtonSurface
             key={o.id}
             accessibilityRole="radio"
             accessibilityState={{ checked: o.id === value }}
@@ -254,7 +234,7 @@ export function Choice({
               <Label size={14}>{o.label}</Label>
             </View>
             {value === o.id && <Check size={16} color={c.accent} />}
-          </Pressable>
+          </ButtonSurface>
         ))}
     </View>
   );
@@ -299,7 +279,7 @@ function Calendar({
     >
       <View style={[layout.row, { justifyContent: "space-between" }]}>
         <Action
-          small
+          iconOnly
           plain
           icon={ChevronLeft}
           title="Previous month"
@@ -309,7 +289,7 @@ function Calendar({
           {date.toLocaleDateString("en-US", { month: "long", year: "numeric" })}
         </Label>
         <Action
-          small
+          iconOnly
           plain
           icon={ChevronRight}
           title="Next month"
@@ -328,7 +308,7 @@ function Calendar({
           const day = i - offset + 1,
             t = new Date(y, m, day).getTime();
           return (
-            <Pressable
+            <ButtonSurface
               key={i}
               accessibilityRole="button"
               accessibilityState={{ selected: t === value }}
@@ -358,7 +338,7 @@ function Calendar({
                   }}
                 />
               )}
-            </Pressable>
+            </ButtonSurface>
           );
         })}
       </View>
@@ -372,9 +352,9 @@ function Calendar({
           },
         ]}
       >
-        <Tool link title="Clear" onPress={() => choose()} />
+        <Tool icon={X} title="Clear" onPress={() => choose()} />
         <Tool
-          link
+          icon={CalendarDays}
           title="Today"
           onPress={() => choose(new Date().setHours(0, 0, 0, 0))}
         />
@@ -440,7 +420,7 @@ export function FilterSheet({
               <Label strong size={12}>
                 {title}
               </Label>
-              <Pressable
+              <ButtonSurface
                 accessibilityRole="button"
                 accessibilityLabel={title}
                 accessibilityState={{ expanded: date === key }}
@@ -464,7 +444,7 @@ export function FilterSheet({
                     : new Date(draft[key]).toLocaleDateString()}
                 </Label>
                 <CalendarDays color={c.muted} size={17} />
-              </Pressable>
+              </ButtonSurface>
               {date === key && (
                 <Calendar
                   value={draft[key]}
@@ -495,10 +475,11 @@ export function FilterSheet({
           value={draft.location}
           change={(location) => set({ ...draft, location })}
         />
-        <Tool title="Clear filters" link onPress={() => apply(empty)} />
+        <Tool title="Clear filters" icon={FilterX} onPress={() => apply(empty)} />
         <Action
           primary
           disabled={invalid || badSize}
+          icon={ListFilter}
           title="Apply filters"
           onPress={() => apply(draft)}
         />

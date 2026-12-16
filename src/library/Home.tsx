@@ -1,9 +1,9 @@
 import { StorageRain, gridStep } from "./StorageRain";
 import { ServerStack } from "../Artwork";
 import React from "react";
-import { Image, Pressable, Text, View } from "react-native";
+import { Image, Text, View } from "react-native";
 import {
-  ArrowRight,
+  ArrowRight, Video, Music, File,
   Upload,
   Folder,
   FileText,
@@ -14,7 +14,7 @@ import {
   Search,
 } from "lucide-react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { fonts, Label, layout, useColors } from "../ui";
+import { ButtonSurface, Action, fonts, Label, layout, useColors } from "../ui";
 import { Entry, formatSize, Kind } from "./model";
 import { useWorkspace } from "../services/workspace";
 import { picture } from "./media";
@@ -57,24 +57,14 @@ export function Home({
           </Label>
         </View>
         {action && (
-          <Pressable
-            accessibilityRole="button"
-            onPress={action}
-            style={{ minHeight: 44, justifyContent: "center" }}
-          >
-            <Text
-              style={{ color: c.accent, fontFamily: fonts.bold, fontSize: 12 }}
-            >
-              View all
-            </Text>
-          </Pressable>
+          <Action plain small title="View all" icon={ArrowRight} iconPosition="end" onPress={action} />
         )}
       </View>
     );
   }
   function row(f: Entry) {
     return (
-      <Pressable
+      <ButtonSurface
         key={f.id}
         accessibilityRole="button"
         onPress={() => open(f)}
@@ -102,7 +92,7 @@ export function Home({
             {f.kind === "folder" ? "Folder" : formatSize(f.size)}
           </Label>
         </View>
-      </Pressable>
+      </ButtonSurface>
     );
   }
   const recently = files
@@ -120,66 +110,20 @@ export function Home({
         {h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"},{" "}
         {name.split(" ")[0]}.
       </Label>
-      <Pressable
-        accessibilityRole="button"
-        onPress={search}
-        style={[
-          layout.row,
-          {
-            minHeight: 45,
-            marginTop: 4,
-            paddingVertical: 11,
-            paddingHorizontal: 14,
-            borderRadius: 12,
-            borderColor: c.line,
-            borderWidth: 1,
-            backgroundColor: c.card,
-          },
-        ]}
-      >
-        <Search size={19} color={c.muted} />
-        <Label size={13} muted>
-          Search files and folders
-        </Label>
-      </Pressable>
+      <Action outline title="Search files and folders" icon={Search} onPress={search}
+        style={{ justifyContent: "flex-start" }} />
       <StorageCard storage={storage} />
       {section("Quick actions")}
-      <View style={{ flexDirection: "row", gap: 6 }}>
-        {quick.map(({ title, mode, icon: Icon }) => (
-          <Pressable
-            key={mode}
-            accessibilityRole="button"
-            onPress={() => add(mode)}
-            style={{ flex: 1, alignItems: "center", gap: 7 }}
-          >
-            <View
-              style={{
-                width: 48,
-                height: 46,
-                alignItems: "center",
-                justifyContent: "center",
-                borderRadius: 14,
-                borderWidth: 1,
-                borderColor: mode === "add" ? c.tint : c.line,
-                backgroundColor: mode === "add" ? c.tint : c.card,
-              }}
-            >
-              <Icon
-                size={20}
-                strokeWidth={1.7}
-                color={mode === "add" ? c.accent : c.muted}
-              />
-            </View>
-            <Label strong size={11}>
-              {title}
-            </Label>
-          </Pressable>
+      <View style={[layout.row, { flexWrap: "wrap", gap: 6 }]}>
+        {quick.map(({ title, mode, icon }) => (
+          <Action key={mode} small outline={mode !== "add"} title={title} icon={icon}
+            onPress={() => add(mode)} />
         ))}
       </View>
       {section("Recently opened", recent)}
       <View style={{ flexDirection: "row", gap: 10 }}>
         {recently.slice(0, 2).map((f) => (
-          <Pressable
+          <ButtonSurface
             key={f.id}
             accessibilityRole="button"
             onPress={() => open(f)}
@@ -215,7 +159,7 @@ export function Home({
                 {formatSize(f.size)}
               </Label>
             </View>
-          </Pressable>
+          </ButtonSurface>
         ))}
       </View>
       {section("Favorites", favorites)}
@@ -234,14 +178,9 @@ export function Home({
             ["Others", "other"],
           ] as const
         ).map(([t, k]) => (
-          <Pressable
-            key={k}
-            accessibilityRole="button"
-            onPress={() => category(k)}
-            style={{ padding: 12, backgroundColor: c.card, borderRadius: 12 }}
-          >
-            <Label>{t}</Label>
-          </Pressable>
+          <Action key={k} small outline title={t}
+            icon={{ image: PhotoIcon, video: Video, document: FileText, audio: Music, other: File }[k]}
+            onPress={() => category(k)} />
         ))}
       </View>
       {section("Recent uploads", uploads)}
@@ -250,14 +189,10 @@ export function Home({
         .sort((a,b)=>(b.created??b.modified)-(a.created??a.modified))
         .slice(0, 2)
         .map(row)}
-      <Pressable
-        accessibilityRole="button"
-        onPress={plans}
-        style={[layout.card, { backgroundColor: c.card }]}
-      >
+      <View style={[layout.card, { backgroundColor: c.card }]}>
         <Label strong>More room for your files</Label>
-        <Label muted>Compare storage plans →</Label>
-      </Pressable>
+        <Action title="Compare storage plans" icon={ArrowRight} iconPosition="end" onPress={plans} />
+      </View>
     </View>
   );
 }
@@ -273,7 +208,7 @@ export function StorageCard({
   const available = useWorkspace(s => s.available) / 1e9;
   const plan = useWorkspace(s => s.plan);
   return (
-    <Pressable
+    <ButtonSurface
       accessibilityRole="button"
       accessibilityLabel="Manage cloud storage"
       style={{ marginTop: 4 }}
@@ -409,6 +344,6 @@ export function StorageCard({
           <ArrowRight size={14} color="white" />
         </View>
       </LinearGradient>
-    </Pressable>
+    </ButtonSurface>
   );
 }

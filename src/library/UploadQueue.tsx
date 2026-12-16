@@ -3,7 +3,6 @@ import {
   View,
   ScrollView,
   Text,
-  Pressable,
   Animated,
   Easing,
   Platform,
@@ -11,6 +10,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused } from "@react-navigation/native";
 import {
+  Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
   Upload,
   WifiOff,
   Check,
@@ -21,7 +21,7 @@ import {
   AlertCircle,
 } from "lucide-react-native";
 import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../services/workspace";
-import { Label, Action, layout, fonts, Sheet, report, useColors } from "../ui";
+import { ButtonSurface, Label, Action, layout, fonts, Sheet, report, useColors } from "../ui";
 import { chooseDocuments } from "./Controls";
 import { Import } from "./Import";
 import { type Entry } from "./model";
@@ -52,6 +52,8 @@ function aggregate(jobs: Transfer[]) {
     ? "Cancelled"
     : running.length
       ? "Running"
+      : included.some((j) => j.status === "Cancelling")
+        ? "Cancelling"
       : included.some((j) => j.status === "Paused")
         ? "Paused"
         : included.some((j) => j.status === "Failed")
@@ -264,7 +266,7 @@ function Progress({
               ? "Verifying upload…"
               : speed
                 ? bytes(Math.round(speed)) + "/s · " + Math.ceil((total - done) / speed) + "s left"
-                : "Measuring…"}
+                : "0 B/s"}
           </Label>
         </View>
       )}
@@ -315,7 +317,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
         <View
           style={[
             layout.row,
-            { gap: 2, marginLeft: j.status === "Complete" ? -10 : 0 },
+            { flexWrap: "wrap", gap: 2, marginLeft: j.status === "Complete" ? -10 : 0 },
           ]}
         >
           {(j.status === "Running" || j.status === "Paused") && (
@@ -323,21 +325,22 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
               <Action
                 small
                 outline
+                icon={j.status === "Running" ? Pause : Play}
                 title={j.status === "Running" ? "Pause" : "Resume"}
-                onPress={() => workspace.pause(j.id).catch(report)}
-              />
-              <Action
-                small
-                plain
-                title="Cancel"
-                onPress={() => workspace.cancel(j.id).catch(report)}
+                onPress={() => workspace.control(j.id, j.status === "Running" ? "pause" : "resume").catch(report)}
               />
             </>
+          )}
+          {["Running", "Paused", "Failed"].includes(j.status) && (
+            <Action small plain icon={X} title="Cancel"
+              onPress={() => workspace.cancel(j.id).catch(report)}
+            />
           )}
           {j.status === "Complete" && f && !f.trashed && (
             <Action
               small
               plain
+              icon={f.kind === "folder" ? FolderOpen : FileText}
               title={f.kind === "folder" ? "Open folder" : "Open file"}
               onPress={() => open(f)}
             />
@@ -346,9 +349,10 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
             <Action
               small
               plain
+              icon={RotateCcw}
               title="Retry"
               onPress={() =>
-                workspace.pause(j.id).catch(report)
+                workspace.control(j.id, "retry").catch(report)
               }
             />
           )}
@@ -401,7 +405,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
             Chevron = show ? ChevronDown : ChevronRight;
           return (
             <View key={id} style={card}>
-              <Pressable
+              <ButtonSurface
                 accessibilityRole="button"
                 accessibilityState={{ expanded: show }}
                 onPress={() =>
@@ -416,7 +420,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
                   <Label strong>{folder.name}</Label>
                 </View>
                 <Chevron size={16} color={c.muted} />
-              </Pressable>
+              </ButtonSurface>
               <Progress
                 jobs={children.length ? children : rows}
                 reduce={reduce}
@@ -446,6 +450,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
         })}
       <Action
         outline
+        icon={FilePlus2}
         title={jobs.length ? "Add files" : "Choose files"}
         onPress={() =>
           chooseDocuments()

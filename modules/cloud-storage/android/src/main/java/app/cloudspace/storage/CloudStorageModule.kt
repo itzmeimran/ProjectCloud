@@ -14,6 +14,7 @@ class CloudStorageModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("CloudStorage")
         AsyncFunction("enqueue") { request: String -> requireAccount(org.json.JSONObject(request).getString("account")); Transfers.enqueue(context, request) }
+        AsyncFunction("setWifiOnly") { account: String, wifi: Boolean -> requireAccount(account); Transfers.setWifiOnly(context, account, wifi) }
         AsyncFunction("command") { id: String, action: String -> requireJob(id); Transfers.command(context, id, action) }
         AsyncFunction("status") { id: String -> requireJob(id); Transfers.status(context, id) }
         AsyncFunction("list") { account: String -> requireAccount(account); Transfers.list(context, account) }

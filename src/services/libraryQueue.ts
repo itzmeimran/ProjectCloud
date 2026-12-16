@@ -19,6 +19,7 @@ export interface QueueStatus {
   speed?: number;
 }
 interface NativeQueue {
+  setWifiOnly(account: string, wifi: boolean): Promise<void>;
   enqueue(request: string): Promise<string>;
   status(id: string): Promise<string>;
   list(account: string): Promise<string[]>;
@@ -39,6 +40,9 @@ function queue() {
       "Secure transfers require an Android build with CloudStorage installed.",
     );
   return engine;
+}
+export async function setTransferWifiOnly(account: string, wifi: boolean) {
+  await optionalQueue()?.setWifiOnly(account, wifi);
 }
 export async function enqueueCopies(
   account: string,
@@ -124,7 +128,7 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
     complete: "Complete",
     failed: "Failed",
     cancelled: "Cancelled",
-    cancelling: "Running",
+    cancelling: "Cancelling",
   } as const;
   return {
     ...job,
@@ -136,6 +140,7 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
       uri: s.direction === "download" ? undefined : job.file.uri,
     },
     status: states[s.state],
+    error: undefined,
     speed: s.verifying || s.waitingFor ? 0 : s.speed,
     waitingFor: s.state === "running" ? s.waitingFor : undefined,
     transferredBytes: s.done,
@@ -154,7 +159,15 @@ export async function restoreQueue(account: string, cached: Transfer[]) {
   const jobs: Transfer[] = [];
   const old = new Map(cached.map((job) => [job.id, job]));
   for (const id of await native.list(account)) {
-    const state: QueueStatus = JSON.parse(await native.status(id));
+    let state: QueueStatus;
+    try {
+      state = JSON.parse(await native.status(id));
+    } catch {
+      // One unreadable status must not prevent the other jobs from recovering.
+      const previous = old.get(id);
+      if (previous) jobs.push(previous);
+      continue;
+    }
     if (state.account !== account) continue;
     const previous = old.get(id);
     const file = previous?.file ?? {

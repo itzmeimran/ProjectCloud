@@ -1,3 +1,4 @@
+import { RotateCcw, RotateCw, Expand } from "lucide-react-native";
 import { useImagePreview } from "./useImagePreview";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -119,7 +120,7 @@ export function ImageStage({
     <>
       <Label>Image unavailable.</Label>
       <Action
-        title="Retry"
+        icon={RotateCcw} title="Retry"
         onPress={() => {
           setError(false);
           retry(attempt + 1);
@@ -160,14 +161,14 @@ export function ImageStage({
       </View>
       <View style={[layout.row, { flexWrap: "wrap" }]}>
         <Action
-          title="Rotate"
+          icon={RotateCw} title="Rotate"
           onPress={() => {
             rotate((angle + 90) % 360);
             reset();
           }}
         />
         {!original && (
-          <Action title="View original" onPress={() => setOriginal(true)} />
+          <Action icon={Expand} title="View original" onPress={() => setOriginal(true)} />
         )}
       </View>
     </View>

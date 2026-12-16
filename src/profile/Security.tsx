@@ -1,3 +1,4 @@
+import { ShieldCheck, LockKeyholeOpen, Lock, LogOut } from "lucide-react-native";
 import React, { useState } from "react";
 import { Platform } from "react-native";
 import { SvgXml } from "react-native-svg";
@@ -88,6 +89,7 @@ export function Security() {
       )}
       <Action
         disabled={busy}
+        icon={ShieldCheck}
         title={
           setup
             ? "Confirm setup"
@@ -117,6 +119,7 @@ export function Security() {
               <Action
                 key={n}
                 disabled={busy}
+                icon={n < 0 ? LockKeyholeOpen : Lock}
                 title={
                   n < 0
                     ? "Turn off device lock"
@@ -131,6 +134,7 @@ export function Security() {
       )}
       <Action
         disabled={busy}
+        icon={LogOut}
         title="Sign out other sessions"
         onPress={() =>
           run(async () => {

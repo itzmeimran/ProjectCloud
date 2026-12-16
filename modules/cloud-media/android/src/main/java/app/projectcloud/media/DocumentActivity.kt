@@ -35,12 +35,13 @@ class DocumentActivity : Activity() {
     column.addView(vertical, LinearLayout.LayoutParams(-1, 0, 1f))
     val bar = LinearLayout(this).apply { gravity=Gravity.CENTER }
     label = TextView(this).apply { gravity=Gravity.CENTER;setOnClickListener { display(page) } }
-    fun button(name: String, click: () -> Unit) {
-      bar.addView(Button(this).apply { text = name; setOnClickListener { click() } })
-    }
-    button("Previous") { if (page > 0) display(page - 1) }
+    bar.addView(pageButton("Previous", android.R.drawable.ic_media_previous, leading = true) {
+      if (page > 0) display(page - 1)
+    })
     bar.addView(label,LinearLayout.LayoutParams(0,-2,1f))
-    button("Next") { if (page + 1 < count) display(page + 1) }
+    bar.addView(pageButton("Next", android.R.drawable.ic_media_next, leading = false) {
+      if (page + 1 < count) display(page + 1)
+    })
     column.addView(bar)
     setContentView(column)
     detector = ScaleGestureDetector(this, object: ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -51,6 +52,19 @@ class DocumentActivity : Activity() {
     })
     vertical.post { display(state?.getInt("page") ?: 0) }
   }
+
+  private fun pageButton(title: String, icon: Int, leading: Boolean, click: () -> Unit) =
+    Button(this).apply {
+      text = title
+      isAllCaps = false
+      val glyph = requireNotNull(context.getDrawable(icon)).mutate()
+      val size = (18 * resources.displayMetrics.density).toInt()
+      glyph.setBounds(0, 0, size, size)
+      glyph.setTintList(textColors)
+      compoundDrawablePadding = (6 * resources.displayMetrics.density).toInt()
+      setCompoundDrawablesRelative(if (leading) glyph else null, null, if (leading) null else glyph, null)
+      setOnClickListener { click() }
+    }
 
   override fun dispatchTouchEvent(event:MotionEvent):Boolean {
     detector.onTouchEvent(event)

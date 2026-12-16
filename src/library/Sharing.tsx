@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Share } from "react-native";
-import { Check, Globe, Lock, Share2, UserMinus } from "lucide-react-native";
+import {
+  Save, Check, Globe, Lock, Share2, UserMinus } from "lucide-react-native";
 import { Entry } from "./model";
 import { Action, Field, Label, report, Row } from "../ui";
 import { workspace } from "../services/workspace";
@@ -54,6 +55,7 @@ export function Sharing({ file }: { file: Entry }) {
         onPress={() => setRole(role === "Viewer" ? "Editor" : "Viewer")}
       />
       <Action
+        icon={Save}
         title="Save demo invitation"
         disabled={!email.trim()}
         onPress={() => invite().catch(report)}

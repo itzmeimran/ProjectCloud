@@ -1,6 +1,7 @@
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Backdrop } from "../Artwork";
 import {
+  SkipForward, UserPlus, LogIn, EyeOff, Eye, LoaderCircle, Mail, KeyRound, ShieldCheck,
   ChevronLeft,
   CloudUpload,
   ArrowRight,
@@ -181,7 +182,7 @@ export function Access({ route, navigation }: Props<"Access">) {
             gap: 6,
           }}
         >
-          <Action small plain title="Back" icon={ChevronLeft} onPress={back} />
+          <Action iconOnly plain title="Back" icon={ChevronLeft} onPress={back} />
           <Label strong size={16}>
             {brand}
           </Label>
@@ -234,6 +235,7 @@ export function Access({ route, navigation }: Props<"Access">) {
         />
         <Action
           plain
+          icon={SkipForward} iconPosition="end"
           title="Skip introduction"
           onPress={() => navigation.replace("Access", { mode: "Welcome" })}
         />
@@ -262,11 +264,13 @@ export function Access({ route, navigation }: Props<"Access">) {
           </View>
           <Action
             primary
+            icon={UserPlus}
             title="Create an account"
             onPress={() => navigation.push("Access", { mode: "Register" })}
           />
           <Action
             outline
+            icon={LogIn}
             title="Log in"
             onPress={() => navigation.push("Access", { mode: "Sign in" })}
           />
@@ -274,6 +278,7 @@ export function Access({ route, navigation }: Props<"Access">) {
             <Action
               outline
               key={provider}
+              icon={LogIn}
               title={"Continue with " + provider}
               onPress={() => setError(provider + " sign-in is unavailable.")}
             />
@@ -330,6 +335,7 @@ export function Access({ route, navigation }: Props<"Access">) {
             <View style={{ alignSelf: "flex-start", marginLeft: -16 }}>
               <Action
                 plain
+                icon={show ? EyeOff : Eye}
                 title={show ? "Hide password" : "Show password"}
                 onPress={() => setShow(!show)}
               />
@@ -364,6 +370,7 @@ export function Access({ route, navigation }: Props<"Access">) {
           {!!error && <Label>{error}</Label>}
           <Action
             primary
+            icon={busy ? LoaderCircle : forgot ? Mail : reset ? KeyRound : verify ? ShieldCheck : register ? UserPlus : LogIn}
             title={
               busy
                 ? "Please wait"
@@ -381,6 +388,7 @@ export function Access({ route, navigation }: Props<"Access">) {
           {verify && flow === "register" && (
             <Action
               plain
+              icon={Mail}
               title={resending ? "Sending..." : "Resend code"}
               disabled={busy || resending}
               onPress={resend}
@@ -389,6 +397,7 @@ export function Access({ route, navigation }: Props<"Access">) {
           {mode === "Sign in" && (
             <Action
               plain
+              icon={ShieldCheck}
               title="Enter or resend verification code"
               disabled={!email.trim()}
               onPress={() =>
@@ -403,6 +412,7 @@ export function Access({ route, navigation }: Props<"Access">) {
           {mode === "Sign in" && (
             <Action
               plain
+              icon={KeyRound}
               title="Forgot password?"
               onPress={() =>
                 navigation.push("Access", { mode: "Forgot password" })

@@ -3,7 +3,8 @@ import { useLibraryPage, usePath } from "../services/library";
 import { PageNavigation } from "./PageNavigation";
 import { Choice } from "./Browse";
 import React, { useState } from "react";
-import { Check, Folder } from "lucide-react-native";
+import {
+  Upload, Check, Folder } from "lucide-react-native";
 import { Entry, formatSize } from "./model";
 import { Action, Label, report, Row } from "../ui";
 import { useWorkspace, workspace } from "../services/workspace";
@@ -142,7 +143,7 @@ export function Import({
           />
         </>
       )}
-      <Action primary title="Start upload" disabled={busy} onPress={submit} />
+      <Action primary icon={Upload} title="Start upload" disabled={busy} onPress={submit} />
     </>
   );
 }

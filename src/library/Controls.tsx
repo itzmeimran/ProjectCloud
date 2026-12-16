@@ -9,6 +9,7 @@ import { Import } from "./Import";
 import * as Media from "expo-image-picker";
 import * as Picker from "expo-document-picker";
 import {
+  Images, Save, FolderUp, FolderInput,
   Image as ImageIcon,
   ScanLine,
   FolderPlus,
@@ -221,6 +222,7 @@ export function Controls({
       {(mode === "gallery" || mode === "scan") && (
         <Action
           primary
+          icon={mode === "scan" ? Camera : Images}
           title={mode === "scan" ? "Open camera" : "Choose photos or videos"}
           onPress={() => media(mode === "scan", true)}
         />
@@ -269,6 +271,7 @@ export function Controls({
           <Field hint="Name" value={name} onChangeText={setName} />
           <Action
             primary
+            icon={Save}
             title="Save"
             disabled={busy || !name.trim()}
             onPress={() =>
@@ -293,6 +296,7 @@ export function Controls({
       )}
       {mode === "share" && first && (
         <Action
+          icon={Share2}
           title="Share file"
           onPress={() =>
             run(async () => {
@@ -475,11 +479,13 @@ export function Controls({
           </Label>
           {dest && (
             <Action
+              icon={FolderUp}
               title="Up one folder"
               onPress={() => setDest(crumbs[crumbs.length - 2]?.id ?? null)}
             />
           )}
           <Action
+            icon={mode === "move" ? FolderInput : Copy}
             title={mode === "move" ? "Move here" : "Copy here"}
             onPress={() => change({ type: mode, ids, parent: dest })}
           />

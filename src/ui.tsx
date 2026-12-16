@@ -5,6 +5,9 @@ import {
   Modal,
   Platform,
   Pressable,
+  type PressableProps,
+  type StyleProp,
+  type ViewStyle,
   ScrollView,
   Text,
   TextInput,
@@ -97,44 +100,91 @@ export function Label({
     </Text>
   );
 }
+/** Shared press behavior for actions and compound controls such as file cards. */
+export function ButtonSurface({ style, ...props }: PressableProps) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      {...props}
+      style={(state) => [
+        typeof style === "function" ? style(state) : style,
+        state.pressed && { opacity: 0.75 },
+      ]}
+    />
+  );
+}
+
 export function Action({
   title,
   onPress,
   icon: Icon,
-  danger = false,
   iconPosition = "start",
+  iconOnly = false,
+  danger = false,
   outline = false,
   plain = false,
   primary = false,
   small = false,
   disabled = false,
+  selected,
+  overlay = false,
+  style,
+  accessibilityRole = "button",
 }: {
   title: string;
   onPress: () => void;
+  accessibilityRole?: "button" | "tab";
+  icon: LucideIcon;
+  iconPosition?: "start" | "end";
+  iconOnly?: boolean;
   danger?: boolean;
   outline?: boolean;
   plain?: boolean;
   primary?: boolean;
   small?: boolean;
   disabled?: boolean;
-} & (
-  | { icon: LucideIcon; iconPosition?: "start" | "end" }
-  | { icon?: undefined; iconPosition?: never }
-)) {
+  selected?: boolean;
+  overlay?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
   const c = useColors();
+  const color = overlay
+    ? selected
+      ? "#f75265"
+      : "white"
+    : danger
+      ? plain || outline
+        ? c.danger
+        : "#fff"
+      : primary
+        ? c.bg
+        : outline || (plain && iconOnly)
+          ? c.ink
+          : c.accent;
+  const glyph = (
+    <Icon
+      size={small && !iconOnly ? 16 : 20}
+      color={color}
+      fill={overlay && selected ? color : "none"}
+      strokeWidth={1.8}
+    />
+  );
   return (
-    <Pressable
-      accessibilityRole="button"
+    <ButtonSurface
+      accessibilityRole={accessibilityRole}
       accessibilityLabel={title}
+      accessibilityState={{ disabled, selected }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [
+      style={[
         layout.row,
         {
           minHeight: 44,
           minWidth: 44,
-          paddingHorizontal: small ? 10 : 16,
-          borderRadius: 14,
+          paddingHorizontal: iconOnly ? 0 : small ? 8 : 16,
+          paddingVertical: iconOnly ? 0 : 6,
+          gap: small ? 5 : 8,
+          borderRadius: overlay ? 22 : 14,
           justifyContent: "center",
           borderWidth: outline ? 1 : 0,
           borderColor: c.line,
@@ -142,43 +192,33 @@ export function Action({
             ? c.card
             : plain
               ? "transparent"
-              : danger
-                ? c.danger
-                : primary
-                  ? c.accent
-                  : c.tint,
-          opacity: disabled ? 0.45 : pressed ? 0.75 : 1,
+              : overlay
+                ? "#222733"
+                : danger
+                  ? c.danger
+                  : primary
+                    ? c.accent
+                    : c.tint,
+          opacity: disabled ? 0.45 : 1,
         },
+        style,
       ]}
     >
-      {Icon && (small || iconPosition === "start") && (
-        <Icon
-          size={plain ? 19 : 20}
-          strokeWidth={plain ? 1.7 : 2}
-          color={plain ? c.ink : primary ? c.bg : c.accent}
-        />
-      )}
-      {(!small || !Icon) && (
+      {(iconOnly || iconPosition === "start") && glyph}
+      {!iconOnly && (
         <Text
           style={{
+            flexShrink: 1,
             fontFamily: fonts.bold,
             fontSize: small || plain ? 12 : 15,
-            color: outline
-              ? c.ink
-              : danger
-                ? "white"
-                : primary
-                  ? c.bg
-                  : c.accent,
+            color,
           }}
         >
           {title}
         </Text>
       )}
-      {Icon && !small && iconPosition === "end" && (
-        <Icon size={20} color={primary ? c.bg : c.accent} />
-      )}
-    </Pressable>
+      {!iconOnly && iconPosition === "end" && glyph}
+    </ButtonSurface>
   );
 }
 export function Row({
@@ -196,7 +236,7 @@ export function Row({
 }) {
   const c = useColors();
   return (
-    <Pressable
+    <ButtonSurface
       accessibilityRole="button"
       onPress={onPress}
       style={({ pressed }) => [
@@ -224,7 +264,7 @@ export function Row({
         )}
       </View>
       <ChevronRight size={17} color={c.muted} />
-    </Pressable>
+    </ButtonSurface>
   );
 }
 export function Field({
@@ -375,7 +415,7 @@ export function Sheet({
                 {title}
               </Label>
             </View>
-            <Action plain title="Close" icon={X} small onPress={close} />
+            <Action plain title="Close" icon={X} iconOnly onPress={close} />
           </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -444,7 +484,7 @@ export function MenuItem({
           : undefined
       }
     >
-      <Pressable
+      <ButtonSurface
         accessibilityRole="button"
         onPress={onPress}
         style={({ pressed }) => [
@@ -472,7 +512,7 @@ export function MenuItem({
         >
           {title}
         </Text>
-      </Pressable>
+      </ButtonSurface>
     </View>
   );
 }

@@ -26,7 +26,6 @@ import {
   useWindowDimensions,
   FlatList,
 
-  Pressable,
   ScrollView,
   Text,
   TextInput,
@@ -37,7 +36,7 @@ import {
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
 import {
-  ChevronLeft,
+  Inbox, Send, ArrowDownWideNarrow, ListChecks, Star, Camera, Images, ChevronLeft,
   Bell,
   Check,
   Ellipsis,
@@ -59,7 +58,7 @@ import {
   Video,
   X,
 } from "lucide-react-native";
-import {
+import { ButtonSurface,
   Action,
   brand,
   fonts,
@@ -347,13 +346,13 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             {folder && (
               <View style={[layout.row, { flexWrap: "wrap" }]}>
                 <Tool
-                  title="My files"
+                  icon={Folder} title="My files"
                   onPress={() => navigation.push("Workspace", { tab: "Files" })}
                 />
                 {path.slice(0, -1).map((p) => (
                   <Tool
                     key={p.id}
-                    title={p.name}
+                    icon={Folder} title={p.name}
                     onPress={() =>
                       navigation.push("Workspace", {
                         tab: "Files",
@@ -369,7 +368,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             <Action
               title="Search files"
               icon={search ? X : Search}
-              small
+              iconOnly
               onPress={() => {
                 setSearch(!search);
                 setQuery("");
@@ -418,7 +417,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           {route.params.search && !query && (
             <View style={layout.row}>
               {history.map((q) => (
-                <Action key={q} title={q} onPress={() => setQuery(q)} />
+                <Action key={q} icon={Search} title={q} onPress={() => setQuery(q)} />
               ))}
             </View>
           )}
@@ -440,6 +439,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 <Tool
                   key={t}
                   tab
+                  icon={{ Albums: Folder, Recent: Clock, Screenshots: Camera, Videos: Video, Favorites: Star }[t] ?? Images}
                   active={collection === t}
                   title={t}
                   onPress={() => setCollection(t)}
@@ -453,6 +453,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 <Action
                   key={id ?? "root"}
                   primary={id === album}
+                  icon={Folder}
                   title={
                     albums.entries.find((f) => f.id === id)?.name ?? "All files"
                   }
@@ -476,23 +477,17 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               ]}
             >
               {["With me", "By me"].map((t) => (
-                <Pressable
+                <Action
                   key={t}
+                  small
+                  plain={t !== shareTab}
                   accessibilityRole="tab"
-                  accessibilityState={{ selected: t === shareTab }}
-                  style={{
-                    flex: 1,
-                    minHeight: 44,
-                    justifyContent: "center",
-                    borderRadius: 9,
-                    backgroundColor: t === shareTab ? c.card : "transparent",
-                  }}
+                  selected={t === shareTab}
+                  title={t}
+                  icon={t === "With me" ? Inbox : Send}
+                  style={{ flex: 1 }}
                   onPress={() => setShareTab(t)}
-                >
-                  <Label center strong={t === shareTab} size={12}>
-                    {t}
-                  </Label>
-                </Pressable>
+                />
               ))}
             </View>
           )}
@@ -529,11 +524,11 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                       onPress={() => show("filters")}
                     />
                   )}
-                  <Tool title={sort} onPress={() => show("sort")} />
+                  <Tool icon={ArrowDownWideNarrow} title={sort} onPress={() => show("sort")} />
                 </>
               )}
               <View style={{ flex: 1 }} />
-              <Tool title="Select" link onPress={() => setSelecting(true)} />
+              <Tool title="Select" icon={Check} onPress={() => setSelecting(true)} />
             </View>
           ) : null}
         </>
@@ -548,6 +543,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             layout.row,
             {
               gap: 0,
+              flexWrap: "wrap",
               marginHorizontal: 22,
               minHeight: 48,
               borderBottomWidth: 1,
@@ -556,6 +552,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           ]}
         >
           <Tool
+            icon={ListChecks}
             title="Select all"
             onPress={() =>
               page
@@ -568,10 +565,11 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             }
           />
           <Tool
+            icon={ListChecks}
             title="Select page"
             onPress={() => setIds(listing.map((f) => f.id))}
           />
-          <Action plain title="Exit selection" small icon={X} onPress={clear} />
+          <Action plain title="Exit selection" iconOnly icon={X} onPress={clear} />
           <View style={{ flex: 1 }}>
             <Label strong size={15}>
               {ids.length ? ids.length + " selected" : "Select items"}
@@ -582,7 +580,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               {ids.length === 1 && (
                 <Action
                   plain
-                  small
+                  iconOnly
                   title="Share"
                   icon={Share2}
                   onPress={() => setSheet("share")}
@@ -590,14 +588,14 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               )}
               <Action
                 plain
-                small
+                iconOnly
                 title="Move"
                 icon={Folder}
                 onPress={() => setSheet("move")}
               />
               <Action
                 plain
-                small
+                iconOnly
                 title="Actions"
                 icon={Ellipsis}
                 onPress={() => setSheet("actions")}
@@ -614,7 +612,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         >
           {folder || queue || account ? (
             <Action
-              small
+              iconOnly
               plain
               title="Back"
               icon={ChevronLeft}
@@ -637,21 +635,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               {brand}
             </Text>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Notifications"
-            style={{
-              width: 44,
-              height: 44,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-            onPress={() => utility("Notifications")}
-          >
-            <Bell color={c.ink} size={19} strokeWidth={1.8} />
-          </Pressable>
+          <Action plain iconOnly icon={Bell} title="Notifications" onPress={() => utility("Notifications")} />
           {tab === "Home" && !queue && (
-            <Pressable
+            <ButtonSurface
               accessibilityRole="button"
               accessibilityLabel="Open profile"
               hitSlop={4}
@@ -668,7 +654,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               }
             >
               <Avatar name={name} uri={avatar} />
-            </Pressable>
+            </ButtonSurface>
           )}
         </View>
       )}
@@ -742,7 +728,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               if (mini) {
 
                 return (
-                  <Pressable
+                  <ButtonSurface
                     key={f.id}
                     accessibilityLabel={f.name}
                     accessibilityRole="button"
@@ -794,7 +780,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                         )}
                       </View>
                     )}
-                  </Pressable>
+                  </ButtonSurface>
                 );
               }
               const visual =
@@ -814,7 +800,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                   />
                 );
               return (
-                <Pressable
+                <ButtonSurface
                   key={f.id}
                   accessibilityRole="button"
                   accessibilityLabel={f.name}
@@ -929,27 +915,16 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                       </View>
                       {choosing && !useGrid && mark}
                       {!choosing && !useGrid && (
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={"Actions for " + f.name}
+                        <Action plain iconOnly icon={Ellipsis} title={"Actions for " + f.name}
                           onPress={() => {
                             setIds([f.id]);
                             setSheet("actions");
                           }}
-                          style={{
-                            width: columns > 2 ? 28 : 40,
-                            marginRight: useGrid ? 0 : -8,
-                            height: 44,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Ellipsis color={c.ink} size={19} />
-                        </Pressable>
+                        />
                       )}
                     </View>
                   )}
-                </Pressable>
+                </ButtonSurface>
               );
             }
             const gap = mini ? 0 : 8;
@@ -1012,7 +987,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         >
           <Action
             primary
-            small
+            iconOnly
             title="Add files or folders"
             icon={Plus}
             onPress={() => setSheet("add")}
@@ -1033,7 +1008,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map((t) => {
           const Icon = tabs[t];
           return (
-            <Pressable
+            <ButtonSurface
               key={t}
               accessibilityRole="tab"
               accessibilityState={{ selected: tab === t }}
@@ -1071,7 +1046,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               >
                 {t}
               </Text>
-            </Pressable>
+            </ButtonSurface>
           );
         })}
       </View>

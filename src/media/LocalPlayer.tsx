@@ -1,3 +1,4 @@
+import { Play, RotateCcw, Gauge, Volume2 } from "lucide-react-native";
 import { GalleryThumbnail } from "./GalleryThumbnail";
 import { useWorkspace } from "../services/workspace";
 import { nativeMedia } from "./native";
@@ -18,6 +19,7 @@ export function LocalPlayer({ file }: { file: Entry }) {
   if (!source && account && file.owner && nativeMedia)
     return (
       <Action
+        icon={Play}
         title="Stream original"
         onPress={() =>
           nativeMedia?.openStream(account, file.id, !!wifiOnly).catch(report)
@@ -83,7 +85,7 @@ function Playback({
     return (
       <>
         <Label>Playback failed. Check the file and device codec support.</Label>
-        <Action title="Retry" onPress={retry} />
+        <Action icon={RotateCcw} title="Retry" onPress={retry} />
       </>
     );
   return (
@@ -116,6 +118,7 @@ function Playback({
       />
       <View style={layout.row}>
         <Action
+          icon={Gauge}
           title={`Speed ${speed}×`}
           onPress={() => {
             const n = speed >= 2 ? 0.5 : speed + 0.5;
@@ -124,6 +127,7 @@ function Playback({
           }}
         />
         <Action
+          icon={Volume2}
           title={`Volume ${Math.round(volume * 100)}%`}
           onPress={() => {
             const n = volume >= 1 ? 0 : volume + 0.25;

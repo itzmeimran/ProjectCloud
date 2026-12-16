@@ -1,7 +1,7 @@
 import { Avatar } from "./Avatar";
 import { AccountDialog } from "./AccountDialog";
 import React from "react";
-import { View, Pressable } from "react-native";
+import { View, } from "react-native";
 import {
   Pencil,
   Upload,
@@ -22,7 +22,7 @@ import {
   UserRound,
   WifiOff,
 } from "lucide-react-native";
-import {
+import { ButtonSurface,
   layout,
   confirm,
   Label,
@@ -82,7 +82,7 @@ export function Account({ go }: { go: (p: Destination) => void }) {
       <Label size={28} strong>
         Profile
       </Label>
-      <Pressable
+      <ButtonSurface
         accessibilityLabel="Edit profile"
         accessibilityRole="button"
         onPress={() => setEdit(true)}
@@ -109,7 +109,7 @@ export function Account({ go }: { go: (p: Destination) => void }) {
           </Label>
         </View>
         <Pencil color={c.muted} size={18} />
-      </Pressable>
+      </ButtonSurface>
       {edit && (
         <AccountDialog mode="Edit profile" close={() => setEdit(false)} />
       )}

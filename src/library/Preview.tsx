@@ -6,7 +6,8 @@ import React, { useState } from "react";
 import { View } from "react-native";
 import { LocalPlayer } from "../media/LocalPlayer";
 import { nativeMedia } from "../media/native";
-import { Download, Ellipsis, FileText, Star } from "lucide-react-native";
+import {
+  ChevronLeft, ExternalLink, Download, Ellipsis, FileText, Star } from "lucide-react-native";
 import { Props } from "../routes";
 import { Action, Label, layout, Page, report, useColors } from "../ui";
 import { activeFiles, formatSize } from "./model";
@@ -29,7 +30,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     return (
       <Page>
         <Label>File unavailable.</Label>
-        <Action title="Back to library" onPress={() => navigation.goBack()} />
+        <Action icon={ChevronLeft} title="Back to library" onPress={() => navigation.goBack()} />
       </Page>
     );
   if (f.kind === "image" && picture(f))
@@ -56,6 +57,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         >
           {nativeMedia && localUri(f.uri) && /\.pdf$/i.test(f.name) && (
             <Action
+              icon={FileText}
               title="Open PDF"
               onPress={() => nativeMedia?.openDocument(f.uri!).catch(report)}
             />
@@ -66,6 +68,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
               (f.uri.startsWith("file://") && !!f.owner)) &&
             !f.uri.includes(".privateMedia/") && (
               <Action
+                icon={ExternalLink} iconPosition="end"
                 title="Open original with…"
                 onPress={() =>
                   nativeMedia
@@ -110,7 +113,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
           }
         />
         <Action
-          small
+          iconOnly
           title="More actions"
           icon={Ellipsis}
           onPress={() => setMenu(true)}

@@ -9,6 +9,7 @@ import React, { useState } from "react";
 import { FlatList, View } from "react-native";
 
 import {
+  ListChecks, ArchiveRestore, SquareCheck, Square, Clock, MailCheck, Pause, Play, X, RotateCcw, CreditCard,
   Check,
   CheckCircle,
   ChevronRight,
@@ -160,6 +161,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           page === "Trash" && library.entries.length ? (
             <View>
               <Action
+                icon={ListChecks}
                 title="Select all"
                 onPress={() =>
                   library
@@ -169,12 +171,14 @@ export function Utility({ route, navigation }: Props<"Utility">) {
                 }
               />
               <Action
+                icon={ListChecks}
                 title="Select page"
                 onPress={() => setSelected(library.entries.map((i) => i.id))}
               />
               {!!selected.length && (
                 <>
                   <Action
+                    icon={ArchiveRestore}
                     title="Restore selected"
                     onPress={() =>
                       manage({ type: "restore", ids: selected })
@@ -183,6 +187,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
                     }
                   />
                   <Action
+                    icon={Trash2}
                     title="Delete selected forever"
                     onPress={() =>
                       confirm(
@@ -198,6 +203,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
                 </>
               )}
               <Action
+                icon={Trash2}
                 title="Empty trash"
                 onPress={() =>
                   confirm(
@@ -231,6 +237,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           page === "Trash" ? (
             <View style={card}>
               <Action
+                icon={selected.includes(f.id) ? SquareCheck : Square}
                 title={
                   (selected.includes(f.id) ? "Selected · " : "Select · ") +
                   f.name
@@ -247,6 +254,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
               <View style={layout.row}>
                 <Action
                   disabled={f.deletionPending}
+                  icon={f.deletionPending ? Clock : ArchiveRestore}
                   title={f.deletionPending ? "Deletion queued" : "Restore"}
 
                   onPress={() =>
@@ -260,6 +268,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
                 <Action
                   disabled={f.deletionPending}
+                  icon={Trash2}
                   title="Delete forever"
 
                   onPress={() =>
@@ -318,6 +327,15 @@ export function Utility({ route, navigation }: Props<"Utility">) {
         />
       )}
 
+      {(page === "Settings" || page === "Transfers") && (
+        <Row
+          title="Use mobile data for uploads and downloads"
+          detail={state.prefs["Wi-Fi only"] ? "Off · Wi-Fi only" : "On"}
+          icon={CheckCircle}
+          onPress={() => prefs({ prefs: { ...state.prefs, "Wi-Fi only": !state.prefs["Wi-Fi only"] } })}
+        />
+      )}
+
       {page === "Settings" &&
         (["Light", "Dark", "System"] as const).map((t) => (
           <Row
@@ -341,7 +359,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
           <Label muted>This device · Signed in</Label>
 
-          <Action title="Manage sessions" onPress={() => go("Security")} />
+          <Action icon={Monitor} title="Manage sessions" onPress={() => go("Security")} />
         </View>
       )}
 
@@ -384,6 +402,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
         <>
           {state.notices.some((n) => !n.read) && (
             <Action
+              icon={MailCheck}
               title="Mark all read"
 
               onPress={() => workspace.markRead().catch(report)}
@@ -441,28 +460,30 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
               {(j.status === "Running" || j.status === "Paused") && (
                 <Action
+                  icon={j.status === "Running" ? Pause : Play}
                   title={j.status === "Running" ? "Pause" : "Resume"}
 
-                  onPress={() => workspace.pause(j.id).catch(report)}
+                  onPress={() => workspace.control(j.id, j.status === "Running" ? "pause" : "resume").catch(report)}
                 />
               )}
 
-              {j.status === "Running" ? (
+              {["Running", "Paused", "Failed"].includes(j.status) && (
                 <Action
+                  icon={X}
                   title="Cancel transfer"
 
                   onPress={() => workspace.cancel(j.id).catch(report)}
                 />
-              ) : (
-                j.status === "Failed" && (
+              )}
+              {j.status === "Failed" && (
                   <Action
+                    icon={RotateCcw}
                     title="Retry"
 
                     onPress={() =>
-                      workspace.pause(j.id).catch(report)
+                      workspace.control(j.id, "retry").catch(report)
                     }
                   />
-                )
               )}
             </View>
           ))}
@@ -537,6 +558,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
             <Label muted>{price}</Label>
 
             <Action
+              icon={state.plan === n ? Check : CreditCard}
               title={state.plan === n ? "Current plan" : "Choose " + t}
 
               disabled={state.plan === n || used > Number(n) * 1e9}

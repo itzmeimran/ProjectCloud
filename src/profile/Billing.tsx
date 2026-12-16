@@ -1,5 +1,6 @@
 import React from "react";
-import { CreditCard } from "lucide-react-native";
+import {
+  HardDrive, CreditCard } from "lucide-react-native";
 import { View } from "react-native";
 import { Action, Label, layout, Page, useColors } from "../ui";
 import { Props } from "../routes";
@@ -22,6 +23,7 @@ export function Billing({ route, navigation }: Props<"Billing">) {
       </View>
       <Action
         primary
+        icon={HardDrive}
         title="View storage"
         onPress={() => navigation.replace("Utility", { page: "Storage" })}
       />
