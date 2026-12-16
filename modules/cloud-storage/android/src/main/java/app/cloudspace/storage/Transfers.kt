@@ -100,6 +100,8 @@ object Transfers {
             else -> error("Invalid command")
         }
         if (job.getString("state")=="cancelling") require(state=="cancelling")
+        if (state=="running" && job.getString("state")=="failed" && job.getString("direction")=="upload")
+            job.put("retryUpload",true)
         job.put("state",state).put("generation",job.getInt("generation")+1)
         job.put("speed",0).remove("etaSeconds")
         save(c,id,job)

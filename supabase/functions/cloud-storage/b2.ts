@@ -56,9 +56,12 @@ export async function complete(Key:string, UploadId:string, list:Awaited<ReturnT
   await client.send(new CompleteMultipartUploadCommand({Bucket,Key,UploadId,MultipartUpload:{
     Parts:list.map(({PartNumber,ETag})=>({PartNumber,ETag}))}}));
 }
+const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const fileKey = new RegExp(`^(?:uploads/${uuid}|users/${uuid}/objects/${uuid})$`);
+const thumbnailKey = new RegExp(`^users/${uuid}/thumbnails/${uuid}\\.enc$`);
 // Only invoke after the database marks the exact generated locator terminal and all leases expire.
 export async function cleanup(Key:string) {
-  if (!/^uploads\/[a-f0-9-]{36}$/.test(Key) && !/^users\/[a-f0-9-]{36}\/thumbnails\/[a-f0-9-]{36}\.enc$/.test(Key)) throw Error("Invalid locator");
+  if (!fileKey.test(Key) && !thumbnailKey.test(Key)) throw Error("Invalid locator");
   for (const UploadId of await pending(Key))
     await client.send(new AbortMultipartUploadCommand({Bucket,Key,UploadId}));
   let KeyMarker: string | undefined, VersionIdMarker: string | undefined;
@@ -77,7 +80,7 @@ export async function cleanup(Key:string) {
 
 // Delete only the immutable version authorized by the permanent deletion queue.
 export async function purgeVersion(Key:string,VersionId:string) {
-  if (!/^uploads\/[a-f0-9-]{36}$/.test(Key) || !VersionId) throw Error("Invalid deletion receipt");
+  if (!fileKey.test(Key) || !VersionId) throw Error("Invalid deletion receipt");
   const present=async()=>{
     const result=await client.send(new ListObjectVersionsCommand({Bucket,Prefix:Key}));
     if(result.IsTruncated) throw Error("Ambiguous version inventory");

@@ -70,6 +70,16 @@ foreach ($stage in 'upload','copy','download') {
   $id = Invoke-SmokeDevice shell run-as app.cloudspace.smoke cat $file
   if ($id -notmatch '^[a-f0-9-]{36}$' -or $ids.Values -contains $id) { throw "Invalid job ID for $stage" }
   $ids[$stage] = $id
+  if ($stage -eq 'upload') {
+    Wait-SmokeFile 'files/rejectedVersion'
+    for ($i=0; $i -lt 60; $i++) {
+      $job = Read-SmokeJob $id
+      if ($job.state -eq 'failed') { break }
+      Start-Sleep -Seconds 1
+    }
+    if ($job.state -ne 'failed' -or $job.version -ne $id) { throw 'Expected initial reservation failure' }
+    Start-SmokeStage retryUpload
+  }
   if ($stage -ne 'upload') {
     Wait-SmokeFile "files/hold-$stage"
     Invoke-SmokeDevice shell am force-stop app.cloudspace.smoke
@@ -78,7 +88,7 @@ foreach ($stage in 'upload','copy','download') {
       throw "$stage did not persist the two-part checkpoint"
     }
     if ($stage -eq 'copy') {
-      if (!$job.pendingPut -or $job.copyFrom -ne $ids.upload) { throw 'Missing ambiguous PUT' }
+      if (!$job.pendingPut -or $job.copyFrom -ne $uploadVersion) { throw 'Missing ambiguous PUT' }
       Invoke-SmokeDevice shell run-as app.cloudspace.smoke test -f files/receipt3
     } else {
       $tail = Invoke-SmokeDevice shell run-as app.cloudspace.smoke stat -c %s "no_backup/transfers/$id/content.partial"
@@ -94,6 +104,11 @@ foreach ($stage in 'upload','copy','download') {
     if ($job.state -ne 'running') { throw "$stage stopped: $($job.state)" }
   }
   if ($job.state -ne 'complete' -or $job.done -ne 20971643) { throw "Incomplete $stage" }
+  if ($stage -eq 'upload') {
+    $uploadVersion = $job.version
+    if ($uploadVersion -eq $id) { throw 'Retried terminal reservation reused the old version' }
+    Write-Output 'PASS terminal upload retry used a new version under the original queue job'
+  }
   Write-Output "PASS $stage $id $($job.done) bytes"
 }
 $hash = Invoke-SmokeDevice shell run-as app.cloudspace.smoke sha256sum "no_backup/transfers/$id/content"

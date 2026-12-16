@@ -85,7 +85,7 @@ function validate(g, thumb = false) {
     );
   else {
     assert.equal(g.version, version);
-    assert(/^\/project-cloud\/uploads\/[a-f0-9-]{36}$/.test(u.pathname));
+    assert.equal(u.pathname, "/project-cloud/users/" + g.owner + "/objects/" + version);
   }
 }
 async function put(g, path, thumb = false) {

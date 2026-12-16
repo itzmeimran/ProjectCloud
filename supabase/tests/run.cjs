@@ -27,7 +27,20 @@ async function run() {
   await sql('supabase/migrations/20261216080335_storage_media_integration.sql')
   await sql('supabase/migrations/20261216083929_storage_envelope_lifecycle.sql')
   await sql('supabase/migrations/20261216110000_library_copy_purge.sql')
+  // Carry a real pre-migration reservation across the schema change.
+  await pg.exec("update cloud_private.settings set uploads_enabled=true")
+  const request = require('node:crypto').randomUUID()
+  const args = ['00000000-0000-0000-0000-000000000001', request]
+  const reserve = "select cloud_private.reserve($1,$2,null,'Legacy.txt','document',12,64) as key"
+  const legacy = (await pg.query(reserve,args)).rows[0].key
+  const assert = require('node:assert/strict')
+  assert.match(legacy,/^uploads\//)
+  await sql('supabase/migrations/20261216110001_user_storage_namespace.sql')
+  assert.equal((await pg.query(reserve,args)).rows[0].key,legacy)
+  assert.equal((await pg.query("select cloud_private.finish($1,$2,$3,'legacy-version',64,true) as ok",[...args,legacy])).rows[0].ok,true)
+  assert.equal((await pg.query('select object_key from public.cloud_objects where item_id=$1',[request])).rows[0].object_key,legacy)
   await sql('supabase/tests/file_management.sql')
+  await require('./storage-access.cjs')(pg,args[0])
   console.log('File management assertions passed')
   console.log('Account initialization, registration modes, MFA, session, deletion and isolation assertions passed')
   console.log('Authorization and quota assertions passed')

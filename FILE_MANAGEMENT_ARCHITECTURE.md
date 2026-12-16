@@ -36,4 +36,16 @@ Queue restoration enumerates the active account's native job IDs and uses WorkMa
 
 ## Integration checkout
 
-The disposable database tests apply the file, media and storage migrations through `20261216110000_library_copy_purge.sql`. The updated worker and Android client require that migration.
+### User storage namespace
+
+Migration `20261216110001_user_storage_namespace.sql` assigns new uploads and independent copies the key `users/{auth_user_uuid}/objects/{file_uuid}`. The insert trigger reads the owner from the reserved transfer. Verification commits that transfer UUID as the file UUID. Android upload, download and playback accept the scoped path for the owner and version in the lease. Folder IDs, display names, emails and usernames play no role in the locator. Thumbnails keep their existing `users/{owner}/thumbnails/{derivative}.enc` format.
+
+Reads, verification, resume, cancellation and purge use the persisted locator. A retry of an active reservation returns the same key. A user retry after a terminal upload creates a new file UUID and keeps the local queue job ID. Renames, moves, trash and restoration update the database tree. Trash remains charged until confirmed purge. Filename collisions during verification release the losing reservation and queue cleanup for its own key.
+
+Release the compatible Android reader, transfer client and server cleanup worker before enabling the SQL allocator. Older Android builds reject the new path. Coordinate the cutover with the minimum supported client version. The JSON API and the encryption format retain their current contracts. Verification requires the existing authenticated session, envelope and background verifier.
+
+### Legacy inventory and migration
+
+Leave every existing locator, provider version and envelope in place, including unfinished uploads. Resume and finish them using their recorded keys. A read-only inventory should compare B2's paginated object versions, delete markers and incomplete multipart uploads to both the upload ledger and the committed mappings. Match exact keys and versions, and account for retained transfer receipts and pending cleanup. Investigate unmatched records individually before scheduling any data change.
+
+No physical migration is required for compatibility. If relocation is later approved, pilot it with a disposable file. Copy to a fresh destination, verify ciphertext, version, envelope binding and decrypted digest, then atomically switch all relevant references under the owner lock. Keep the old version available for rollback and outstanding leases. Any eventual deletion requires separate authorization and a verified inventory. Reverting allocation alone leaves previously issued scoped keys in use.

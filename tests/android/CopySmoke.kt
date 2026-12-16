@@ -41,10 +41,10 @@ class Reply(u:URL,val dir:File):HttpsURLConnection(u) {
  val api=url.host=="test.invalid"
  val state=File(dir,"remote")
  // A provider read is bound to a version and a byte range, not a request counter.
- val source by lazy { url.path.endsWith("/original") }
+ val source by lazy { url.path.startsWith("/project-cloud/uploads/") }
  fun ciphertext(i:Int) = File(dir,"cipher"+(if(source) i+10 else i))
  val n by lazy {
-  if(requestMethod!="GET") url.path.substringAfterLast('/').toInt()
+  if(requestMethod!="GET") url.query.substringAfterLast('&').toInt()
   else {
    val range=requireNotNull(getRequestProperty("Range"))
    var offset=0L
@@ -119,8 +119,8 @@ class Reply(u:URL,val dir:File):HttpsURLConnection(u) {
     val old=File(dir,"original").readText()==id
     check(old || (File(dir,"version").readText()==id && status=="complete"))
     val key=File(dir,if(old) "oldkey" else "key").readText()
-    val path=if(old) "original" else "copy"
-    answer.put("dek",key).put("url","https://s3.eu-central-003.backblazeb2.com/project-cloud/uploads/$path")
+    val path=if(old) "uploads/$id" else "users/$account/objects/$id"
+    answer.put("dek",key).put("url","https://s3.eu-central-003.backblazeb2.com/project-cloud/$path")
       .put("sha256",File(dir,"digest").readText())
    }
    "reserve" -> {
@@ -128,7 +128,14 @@ class Reply(u:URL,val dir:File):HttpsURLConnection(u) {
     check(body.getLong("total")==total)
     File(dir,"version").writeText(id)
     File(dir,"digest").writeText(body.getString("sha256"))
-    state.writeText("running")
+    val rejected=File(dir,"rejectedVersion")
+    if(!rejected.exists()){
+      rejected.writeText(id)
+      state.writeText("failed")
+    }else{
+      check(rejected.readText()!=id)
+      state.writeText("running")
+    }
     val key=File(dir,"key")
     if(!key.exists()) key.writeText(Base64.encodeToString(ByteArray(32).also{SecureRandom().nextBytes(it)},2))
    }
@@ -141,7 +148,7 @@ class Reply(u:URL,val dir:File):HttpsURLConnection(u) {
     val num=body.getInt("number")
     val key=Base64.decode(File(dir,"key").readText(),2)
     val expiry=System.currentTimeMillis()+180000
-    answer.put("dek",Base64.encodeToString(key,2)).put("url","https://s3.eu-central-003.backblazeb2.com/project-cloud/uploads/"+num+"?"+Base64.encodeToString(key,10)+"&"+expiry)
+    answer.put("dek",Base64.encodeToString(key,2)).put("url","https://s3.eu-central-003.backblazeb2.com/project-cloud/users/$account/objects/$id?"+Base64.encodeToString(key,10)+"&"+expiry+"&"+num)
    }
    "stage" -> {
     check(receipts.size==5)
@@ -185,6 +192,10 @@ class Smoke:Activity(){
       check(ids.isNotEmpty())
       check(Transfers.list(c,UUID.randomUUID().toString()).isEmpty())
       Log.i(TAG,"Recovered $ids")
+      return@Thread
+    }
+    if(action=="retryUpload"){
+      Transfers.command(c,File(filesDir,"uploadId").readText(),"retry")
       return@Thread
     }
     if(action=="copy"){

@@ -32,7 +32,7 @@ class SeekableStorageSource(private val owner:UUID, private val version:UUID, pr
       reader?.close()
       current=0
       val frame=part(number)
-      reader=frame.openPlainChannel(RangeChannel(frame.storedOffset,frame.storedLength,physical,sign,access))
+      reader=frame.openPlainChannel(RangeChannel(frame.storedOffset,frame.storedLength,physical,owner,version,sign,access))
       current=number
     }
     val amount=minOf(size,65536,(total-position).coerceAtMost(65536L).toInt(),partSize-(position%partSize).toInt())
@@ -50,7 +50,7 @@ class SeekableStorageSource(private val owner:UUID, private val version:UUID, pr
   @Synchronized override fun close(){closed=true;try {reader?.close()} finally {reader=null;secret.fill(0)}}
 }
 
-private class RangeChannel(val base:Long,val length:Long,val total:Long,val sign:(Boolean)->URL,val access:()->Unit):SeekableByteChannel {
+private class RangeChannel(val base:Long,val length:Long,val total:Long,val owner:UUID,val version:UUID,val sign:(Boolean)->URL,val access:()->Unit):SeekableByteChannel {
   private var pos=0L
   private var open=true
   override fun isOpen()=open
@@ -71,7 +71,8 @@ private class RangeChannel(val base:Long,val length:Long,val total:Long,val sign
     repeat(3) { attempt ->
       val url=sign(renew)
       require(url.protocol=="https" && url.host=="s3.eu-central-003.backblazeb2.com" && url.port == -1 &&
-        url.userInfo==null && url.path.startsWith("/project-cloud/uploads/"))
+        url.userInfo==null && (url.path.startsWith("/project-cloud/uploads/") ||
+          url.path == "/project-cloud/users/$owner/objects/$version"))
       val conn=url.openConnection() as HttpsURLConnection
       try {
         conn.instanceFollowRedirects=false

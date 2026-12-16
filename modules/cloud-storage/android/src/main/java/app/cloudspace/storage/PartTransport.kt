@@ -21,10 +21,11 @@ class PartTransport(private val context: android.content.Context) {
         } finally { key.fill(0) }
     }
 
-    private fun connection(signed: String): HttpsURLConnection {
+    private fun connection(signed: String, spec: PartSpec): HttpsURLConnection {
         val url = URL(signed)
         require(url.protocol == "https" && url.host == "s3.eu-central-003.backblazeb2.com"
-            && url.port == -1 && url.userInfo == null && url.path.startsWith("/project-cloud/uploads/"))
+            && url.port == -1 && url.userInfo == null && (url.path.startsWith("/project-cloud/uploads/") ||
+                url.path == "/project-cloud/users/${spec.owner}/objects/${spec.version}"))
         return (url.openConnection() as HttpsURLConnection).apply {
             active = this
             instanceFollowRedirects = false
@@ -39,7 +40,7 @@ class PartTransport(private val context: android.content.Context) {
         val frame = part(spec, dek)
         val uri = Uri.parse(source)
         require(uri.scheme == "content" || uri.scheme == "file")
-        val request = connection(signed)
+        val request = connection(signed, spec)
         try {
             request.requestMethod = "PUT"
             request.doOutput = true
@@ -63,7 +64,7 @@ class PartTransport(private val context: android.content.Context) {
             from.partSize == to.partSize && from.segment == to.segment)
         val input = part(from, source.getString("dek"))
         val output = part(to, target.getString("dek"))
-        val get = connection(source.getString("url"))
+        val get = connection(source.getString("url"), from)
         reading = get
         try {
             val last = input.storedOffset + input.storedLength - 1
@@ -71,7 +72,7 @@ class PartTransport(private val context: android.content.Context) {
             check(get.responseCode == 206)
             check(get.getHeaderField("Content-Range")?.startsWith("bytes ${input.storedOffset}-$last/") == true)
             check(get.getHeaderFieldLongCompat("Content-Length") == input.storedLength)
-            val put = connection(target.getString("url"))
+            val put = connection(target.getString("url"), to)
             try {
                 put.requestMethod = "PUT"
                 put.doOutput = true
@@ -88,7 +89,7 @@ class PartTransport(private val context: android.content.Context) {
 
     fun download(spec: PartSpec, dek: String, signed: String, stage: File) {
         val frame = part(spec, dek)
-        val request = connection(signed)
+        val request = connection(signed, spec)
         try {
             val last = frame.storedOffset + frame.storedLength - 1
             request.setRequestProperty("Range", "bytes=${frame.storedOffset}-$last")

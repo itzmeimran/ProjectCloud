@@ -7,6 +7,8 @@ declare
  destination uuid:=gen_random_uuid(); hidden uuid:=gen_random_uuid(); snap jsonb; target_child uuid;
  encrypted uuid:=gen_random_uuid(); locator text; plan jsonb; claimed record; charged bigint;
  copy_root uuid:=gen_random_uuid(); cloned uuid:=gen_random_uuid(); new_locator text;
+ foreign_request uuid:=gen_random_uuid(); collision uuid:=gen_random_uuid();
+ lost_parent uuid:=gen_random_uuid(); orphan_request uuid:=gen_random_uuid();
 begin
  update cloud_private.settings set registration_mode='open';
  insert into auth.users(id,email_confirmed_at) values(u,now()),(outsider,now());
@@ -99,9 +101,34 @@ begin
  update cloud_private.settings set uploads_enabled=true;
  set local role service_role;
  locator:=cloud_private.reserve(u,encrypted,home,'Verified.pdf','document',1024,1080);
+ assert locator='users/'||u::text||'/objects/'||encrypted::text;
+ assert cloud_private.reserve(u,encrypted,home,'Verified.pdf','document',1024,1080)=locator;
+ assert cloud_private.reserve(outsider,foreign_request,null,'Verified.pdf','document',1024,1080)
+   ='users/'||outsider::text||'/objects/'||foreign_request::text;
+ perform cloud_private.progress(outsider,foreign_request,'cancelled',0);
+ perform cloud_private.create_folder(u,lost_parent,null,'Temporary destination');
+ new_locator:=cloud_private.reserve(u,orphan_request,lost_parent,'Interrupted.pdf','document',1024,1080);
+ reset role;
+ set local role authenticated;
+ perform cloud_manage('trash',array[lost_parent]);
+ perform cloud_manage('purge',array[lost_parent]);
+ reset role;
+ set local role service_role;
+ assert not cloud_private.finish(u,orphan_request,new_locator,'orphan-receipt',1080,true);
+ assert (select cleanup_pending from cloud_private.uploads where transfer_id=orphan_request);
  insert into cloud_private.file_envelopes(version_id,part_size,segment,key_id,wrapped,source_sha256)
  values(encrypted,5242880,65536,'fixture',encode(decode(repeat('00',40),'hex'),'base64'),repeat('a',64));
+ new_locator:=cloud_private.reserve(u,collision,home,'VERIFIED.pdf','document',1024,1080);
  assert cloud_private.finish(u,encrypted,locator,'fixture-version',1080,true);
+ assert not cloud_private.finish(u,collision,new_locator,'collision-version',1080,true);
+ reset role;
+ assert (select reserved_bytes=0 from cloud_private.usage where user_id=u);
+ set local role service_role;
+ assert (select cleanup_pending from cloud_private.uploads where transfer_id=collision);
+ begin
+   perform cloud_private.reserve(u,gen_random_uuid(),home,'Verified.pdf','document',1024,1080);
+   raise exception 'Duplicate reservation accepted';
+ exception when unique_violation then null; end;
  reset role;
  set local role authenticated;
  assert not has_table_privilege('authenticated','cloud_private.file_envelopes','select');
@@ -138,7 +165,7 @@ begin
  reset role;
  set local role service_role;
  new_locator:=cloud_private.reserve(u,cloned,(plan->0->>'parent')::uuid,'Renamed.pdf','document',1024,1080);
- assert new_locator<>locator;
+ assert new_locator='users/'||u::text||'/objects/'||cloned::text and new_locator<>locator;
  insert into cloud_private.file_envelopes(version_id,part_size,segment,key_id,wrapped,source_sha256)
  values(cloned,5242880,65536,'fixture',encode(decode(repeat('01',40),'hex'),'base64'),repeat('a',64));
  assert cloud_private.finish(u,cloned,new_locator,'clone-version',1080,true);

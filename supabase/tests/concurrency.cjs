@@ -37,6 +37,19 @@ async function run(){
     for(const file of ['20261216031643_quota.sql','20261216031703_verified_storage.sql'])
       await sql('supabase/migrations/'+file)
     await sql('supabase/tests/authorization.sql')
+    await a.query(`alter table auth.users add email text, add raw_user_meta_data jsonb, add email_confirmed_at timestamptz, add banned_until timestamptz;
+      create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz);
+      create table auth.mfa_factors(user_id uuid,status text,factor_type text);
+      create function auth.jwt() returns jsonb language sql stable as $$ select current_setting('request.jwt.claims',true)::jsonb $$;`)
+    await sql('supabase/migrations/20261216035959_account_security.sql')
+    await sql('supabase/migrations/20261216061325_file_management.sql')
+    await sql('supabase/migrations/20261216061425_media_derivatives.sql')
+    await sql('supabase/migrations/20261216061733_encrypted_storage.sql')
+    await sql('supabase/migrations/20261216080335_storage_media_integration.sql')
+    await sql('supabase/migrations/20261216083929_storage_envelope_lifecycle.sql')
+    await sql('supabase/migrations/20261216110000_library_copy_purge.sql')
+    await sql('supabase/migrations/20261216110001_user_storage_namespace.sql')
+    await sql('supabase/tests/file_management.sql')
     await a.query('update cloud_private.settings set uploads_enabled=true')
     await a.query('begin; set local role service_role')
     await b.query('set role service_role')
@@ -54,18 +67,6 @@ async function run(){
     const result=(await a.query('select reserved_bytes,available_bytes from cloud_private.usage')).rows
     assert.deepEqual(result,[{reserved_bytes:'60000000000',available_bytes:'40000000000'}])
     console.log('Blocked competing connection and rejected second reservation',result)
-    await a.query(`alter table auth.users add email text, add raw_user_meta_data jsonb, add email_confirmed_at timestamptz, add banned_until timestamptz;
-      create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz);
-      create table auth.mfa_factors(user_id uuid,status text,factor_type text);
-      create function auth.jwt() returns jsonb language sql stable as $$ select current_setting('request.jwt.claims',true)::jsonb $$;`)
-    await sql('supabase/migrations/20261216035959_account_security.sql')
-    await sql('supabase/migrations/20261216061325_file_management.sql')
-    await sql('supabase/migrations/20261216061425_media_derivatives.sql')
-    await sql('supabase/migrations/20261216061733_encrypted_storage.sql')
-    await sql('supabase/migrations/20261216080335_storage_media_integration.sql')
-    await sql('supabase/migrations/20261216083929_storage_envelope_lifecycle.sql')
-    await sql('supabase/migrations/20261216110000_library_copy_purge.sql')
-    await sql('supabase/tests/file_management.sql')
     const sid=crypto.randomUUID(), left=crypto.randomUUID(),right=crypto.randomUUID()
     await a.query('update auth.users set email_confirmed_at=now() where id=$1',[owner])
     await a.query('insert into auth.sessions values($1,$2,null)',[sid,owner])

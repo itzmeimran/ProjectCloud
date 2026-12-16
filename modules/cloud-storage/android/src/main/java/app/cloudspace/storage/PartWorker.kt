@@ -113,6 +113,23 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         } catch (_: Exception) {
             if (!current()) return Result.success()
             if (runAttemptCount<8 || job.getString("state")!="running") return Result.retry()
+            // A lost response can leave a reservation or even a verified file on the server.
+            if (job.getString("direction") == "upload" && job.optBoolean("requested")) {
+                try {
+                    when (api("status").getString("status")) {
+                        "complete" -> {
+                            job.put("state","complete").put("verifying",false)
+                            Transfers.checkpoint(c,id,job)
+                            return Result.success()
+                        }
+                        "queued","running","paused" -> api("cancel")
+                        "missing","failed","cancelled" -> Unit
+                        else -> return Result.retry()
+                    }
+                } catch (_: Exception) {
+                    return Result.retry()
+                }
+            }
             job.put("state","failed")
             Transfers.checkpoint(c,id,job)
             return Result.failure()
@@ -120,6 +137,25 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
     }
 
     private fun upload() {
+        if (job.optBoolean("retryUpload")) {
+            if (job.optBoolean("requested")) {
+                when (api("status").getString("status")) {
+                    "failed","cancelled","missing" -> {
+                        job.put("version",UUID.randomUUID().toString()).put("next",1).put("done",0)
+                            .put("reserved",false).put("requested",false).put("verifying",false)
+                        job.remove("pendingPut")
+                    }
+                    "complete" -> {
+                        job.put("state","complete").put("verifying",false)
+                        return
+                    }
+                    "queued","running","paused" -> Unit
+                    else -> error("Unknown upload state")
+                }
+            }
+            job.remove("retryUpload")
+            check(Transfers.checkpoint(c,id,job))
+        }
         if (!job.optBoolean("reserved")) {
             // A pause can arrive after the server committed reserve but before its reply.
             if (job.optBoolean("requested") && api("status").getString("status")=="paused") {
@@ -181,7 +217,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         check(current() && Transfers.checkpoint(c,id,job))
         if (job.has("copyFrom")) {
             val source = api("read")
-            check(source.getString("version") == job.getString("copyFrom") && lease.getString("version") == id)
+            check(source.getString("version") == job.getString("copyFrom") && lease.getString("version") == job.getString("version"))
             transport.copyPart(source, lease, n)
         } else {
             transport.upload(job.getString("source"),spec,lease.getString("dek"),lease.getString("url"))

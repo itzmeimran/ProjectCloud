@@ -25,7 +25,7 @@ fun checkPlayerReads() {
   var received = 0
   var allowed = true
   var wrongRange = false
-  val url = URL(null,"https://s3.eu-central-003.backblazeb2.com/project-cloud/uploads/fixture",
+  val url = URL(null,"https://s3.eu-central-003.backblazeb2.com/project-cloud/users/$owner/objects/$version",
     object: URLStreamHandler() {
       override fun openConnection(url:URL) = object: HttpsURLConnection(url) {
         override fun connect() {}
