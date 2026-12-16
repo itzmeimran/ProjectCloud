@@ -211,7 +211,7 @@ export function Lightbox({
             manage({ type: "favorite", ids }, [file])
               .then(() => {
                 useWorkspace.setState({
-                  preview: { ...file, favorite: !file.favorite },
+                  preview: { ...(useWorkspace.getState().preview ?? file), favorite: !file.favorite },
                 });
                 notify(
                   file.favorite

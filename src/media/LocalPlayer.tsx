@@ -1,3 +1,4 @@
+import { GalleryThumbnail } from "./GalleryThumbnail";
 import { useWorkspace } from "../services/workspace";
 import { nativeMedia } from "./native";
 import { playbackPosition, rememberPosition } from "./playbackPosition";
@@ -46,6 +47,12 @@ function Playback({
   const identity = JSON.stringify([account, file.id, file.modified]);
   const player = useVideoPlayer(source, (p) => {
     p.timeUpdateEventInterval = 1;
+    p.bufferOptions = {
+      preferredForwardBufferDuration: file.kind === "audio" ? 30 : 12,
+      maxBufferBytes:
+        file.kind === "audio" ? 4 * 1024 * 1024 : 24 * 1024 * 1024,
+      prioritizeTimeOverSizeThreshold: false,
+    };
     p.staysActiveInBackground = file.kind === "audio";
     p.showNowPlayingNotification = file.kind === "audio";
   });
@@ -53,6 +60,9 @@ function Playback({
     status: player.status,
   });
   useEffect(() => {
+    const unplug = nativeMedia?.addListener("audioDisconnected", () =>
+      player.pause(),
+    );
     const restored = playbackPosition(identity);
     if (restored) player.currentTime = restored;
     const time = player.addListener("timeUpdate", (e) =>
@@ -62,6 +72,7 @@ function Playback({
       rememberPosition(identity, 0),
     );
     return () => {
+      unplug?.remove();
       time.remove();
       end.remove();
     };
@@ -80,11 +91,28 @@ function Playback({
       {status === "loading" && (
         <ActivityIndicator accessibilityLabel="Buffering" />
       )}
+      {file.kind === "audio" && account && (
+        <View style={{ height: 160, width: 160, alignSelf: "center" }}>
+          <GalleryThumbnail
+            owner={account}
+            file={{
+              ...file,
+              uri: file.uri?.includes(".privateMedia/") ? undefined : file.uri,
+            }}
+            edge={256}
+            icon={<Label>Audio</Label>}
+          />
+        </View>
+      )}
       <VideoView
         player={player}
         nativeControls
         fullscreenOptions={{ enable: true }}
-        style={{ height: 240, backgroundColor: "#101724", borderRadius: 14 }}
+        style={{
+          height: file.kind === "audio" ? 106 : 240,
+          backgroundColor: "#101724",
+          borderRadius: 14,
+        }}
       />
       <View style={layout.row}>
         <Action

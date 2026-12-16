@@ -1,6 +1,12 @@
 import { useImagePreview } from "./useImagePreview";
 import React, { useEffect, useRef, useState } from "react";
-import { Image, PanResponder, View, useWindowDimensions } from "react-native";
+import {
+  ActivityIndicator,
+  Image,
+  PanResponder,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import type { ImageSourcePropType, GestureResponderEvent } from "react-native";
 import { Action, Label, layout } from "../ui";
 
@@ -38,8 +44,24 @@ export function ImageStage({
   const [original, setOriginal] = useState(false);
   const uri =
     typeof source === "object" && "uri" in source ? source.uri : undefined;
-  const small = useImagePreview(owner, file, version, uri, 256, true);
-  const large = useImagePreview(owner, file, version, uri, 1024, !original);
+  const small = useImagePreview(
+    owner,
+    file,
+    version,
+    uri,
+    256,
+    !original,
+    attempt,
+  );
+  const large = useImagePreview(
+    owner,
+    file,
+    version,
+    uri,
+    1024,
+    !original,
+    attempt,
+  );
   const sourceKey = JSON.stringify(source);
   useEffect(() => {
     reset();
@@ -111,13 +133,15 @@ export function ImageStage({
         style={{ flex: 1, overflow: "hidden" }}
         {...(error ? {} : responder.panHandlers)}
       >
-        {error ? (
+        {large.pending && !small.image ? (
+          <ActivityIndicator style={{ flex: 1 }} />
+        ) : error ? (
           failure
         ) : (
           <Image
             key={attempt}
             accessibilityLabel={name}
-            source={original ? source : (large ?? small ?? source)}
+            source={original ? source : (large.image ?? small.image ?? source)}
             resizeMethod="resize"
             resizeMode="contain"
             onError={() => setError(true)}

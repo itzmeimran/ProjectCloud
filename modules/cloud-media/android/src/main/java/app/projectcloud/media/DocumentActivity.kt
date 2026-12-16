@@ -1,9 +1,12 @@
 package app.projectcloud.media
 
 import android.app.Activity
-import android.os.Bundle
-import android.graphics.Bitmap
+import android.app.AlertDialog
+import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
 import android.view.*
 import android.widget.*
 import java.util.concurrent.Executors
@@ -15,71 +18,106 @@ class DocumentActivity : Activity() {
   private var count = 0
   @Volatile private var generation = 0
   private var zoom = 1f
-  private var baseHeight = 1
+  private var aspect = 1f
   private lateinit var image: ImageView
   private lateinit var label: TextView
+  private lateinit var vertical: ScrollView
+  private lateinit var horizontal: HorizontalScrollView
+  private lateinit var detector: ScaleGestureDetector
+
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     image = ImageView(this)
-    val scroll = ScrollView(this)
-    scroll.addView(image)
-    column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-    val bar = LinearLayout(this)
-    label = TextView(this)
+    horizontal = HorizontalScrollView(this).apply { addView(image) }
+    vertical = ScrollView(this).apply { addView(horizontal) }
+    column.addView(vertical, LinearLayout.LayoutParams(-1, 0, 1f))
+    val bar = LinearLayout(this).apply { gravity=Gravity.CENTER }
+    label = TextView(this).apply { gravity=Gravity.CENTER;setOnClickListener { display(page) } }
     fun button(name: String, click: () -> Unit) {
       bar.addView(Button(this).apply { text = name; setOnClickListener { click() } })
     }
     button("Previous") { if (page > 0) display(page - 1) }
-    bar.addView(label)
+    bar.addView(label,LinearLayout.LayoutParams(0,-2,1f))
     button("Next") { if (page + 1 < count) display(page + 1) }
     column.addView(bar)
     setContentView(column)
-    val detector = ScaleGestureDetector(this, object: ScaleGestureDetector.SimpleOnScaleGestureListener() {
+    detector = ScaleGestureDetector(this, object: ScaleGestureDetector.SimpleOnScaleGestureListener() {
       override fun onScale(d: ScaleGestureDetector): Boolean {
-        image.layoutParams = image.layoutParams.apply {
-          zoom = (zoom * d.scaleFactor).coerceIn(1f,4f)
-          height = (baseHeight * zoom).toInt()
-        }
-        image.scaleType = ImageView.ScaleType.CENTER_CROP
+        resize((zoom*d.scaleFactor).coerceIn(1f,4f))
         return true
       }
     })
-    image.setOnTouchListener { _, event -> detector.onTouchEvent(event); event.pointerCount > 1 }
-    image.adjustViewBounds = true
-    display(state?.getInt("page") ?: 0)
+    vertical.post { display(state?.getInt("page") ?: 0) }
   }
-  private fun display(index: Int) {
-    page = index
-    val request = ++generation
-    label.text = "Loading…"
-    val edge = resources.displayMetrics.widthPixels.coerceIn(512,2048)
+
+  override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+    detector.onTouchEvent(event)
+    return detector.isInProgress || super.dispatchTouchEvent(event)
+  }
+  private fun resize(factor:Float) {
+    zoom=factor
+    val width=(vertical.width.coerceAtLeast(1)*zoom).toInt()
+    image.layoutParams=image.layoutParams.apply {
+      this.width=width
+      height=(width*aspect).toInt().coerceAtLeast(1)
+    }
+  }
+  private fun open(password:String?):PdfRenderer {
+    val fd=requireNotNull(contentResolver.openFileDescriptor(requireNotNull(intent.data),"r"))
+    try {
+      if(Build.VERSION.SDK_INT>=35 && password!=null)
+        return PdfRenderer(fd,LoadParams.Builder().setPassword(password).build())
+      return PdfRenderer(fd)
+    } catch(e:Exception) {fd.close();throw e}
+  }
+  private fun passwordPrompt(){
+    val field=EditText(this).apply {
+      inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+      isSaveEnabled=false
+    }
+    val dialog=AlertDialog.Builder(this).setTitle("PDF password").setView(field)
+      .setPositiveButton("Open"){_,_->display(page,field.text.toString());field.text.clear()}
+      .setNegativeButton("Cancel",null).create()
+    dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    dialog.show()
+  }
+  private fun display(index:Int,password:String?=null) {
+    if(isDestroyed || isFinishing)return
+    page=index
+    val request=++generation
+    label.text="Loading…"
+    val edge=(resources.displayMetrics.widthPixels*2).coerceIn(512,2048)
     worker.execute {
-      if (request != generation) return@execute
+      if(request!=generation)return@execute
       try {
-        val pdf = renderer ?: PdfRenderer(requireNotNull(contentResolver.openFileDescriptor(requireNotNull(intent.data), "r"))).also { renderer = it }
-        val total = pdf.pageCount
-        val bitmap = pageBitmap(pdf, index, edge)
+        val pdf=renderer ?: open(password).also {renderer=it}
+        val total=pdf.pageCount
+        val bitmap=pageBitmap(pdf,index,edge)
         runOnUiThread {
-          if (request != generation || isFinishing || isDestroyed) bitmap.recycle()
+          if(request!=generation || isFinishing || isDestroyed) bitmap.recycle()
           else {
             image.setImageBitmap(bitmap)
-            zoom = 1f
-            baseHeight = ((image.parent as ScrollView).width.coerceAtLeast(1).toLong() * bitmap.height / bitmap.width).toInt().coerceAtLeast(1)
-            image.layoutParams = image.layoutParams.apply { height = baseHeight }
-            image.scaleType = ImageView.ScaleType.FIT_CENTER
-            (image.parent as ScrollView).scrollTo(0,0)
-            count = total
-            label.text = "${index + 1} / $total"
+            aspect=bitmap.height.toFloat()/bitmap.width
+            resize(1f)
+            vertical.scrollTo(0,0)
+            horizontal.scrollTo(0,0)
+            count=total
+            label.text="${index+1} / $total"
           }
         }
-      } catch (e: Exception) {
-        runOnUiThread { if (request == generation) label.text = "Unable to render PDF. It may be locked or damaged." }
+      } catch(e:Exception) {
+        runOnUiThread {
+          if(request==generation && !isFinishing && !isDestroyed){
+            label.text="Unable to open page. Tap to retry."
+            if(e is SecurityException && Build.VERSION.SDK_INT>=35)passwordPrompt()
+          }
+        }
       }
     }
   }
-  override fun onSaveInstanceState(state: Bundle) { state.putInt("page",page); super.onSaveInstanceState(state) }
-  override fun onStop() { super.onStop(); if (!isChangingConfigurations) finish() }
-  override fun onDestroy() { generation++; worker.execute { renderer?.close() }; worker.shutdown(); super.onDestroy() }
+  override fun onSaveInstanceState(state:Bundle){state.putInt("page",page);super.onSaveInstanceState(state)}
+  override fun onStop(){super.onStop();if(!isChangingConfigurations)finish()}
+  override fun onDestroy(){generation++;worker.execute {renderer?.close()};worker.shutdown();super.onDestroy()}
 }

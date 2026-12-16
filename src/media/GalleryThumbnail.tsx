@@ -5,7 +5,10 @@ import type { Entry } from "../library/model";
 import { picture, localUri } from "../library/media";
 import { nativeMedia } from "./native";
 import { ThumbnailPool } from "./thumbnailPool";
+import { useMediaAccount } from "./session";
+import { useWorkspace } from "../services/workspace";
 const pool = new ThumbnailPool();
+
 export function GalleryThumbnail({
   file,
   owner,
@@ -19,30 +22,41 @@ export function GalleryThumbnail({
 }) {
   const [loaded, setLoaded] = useState<{ key: string; uri: string }>();
   const source = localUri(useLocalOriginal(file)?.uri);
+  const account = useMediaAccount();
+  const wifi = useWorkspace((s) => !!s.prefs["Wi-Fi only"]);
   const kind =
     file.kind === "document" && /\.pdf$/i.test(file.name) ? "pdf" : file.kind;
-  const key = JSON.stringify([owner, file.id, file.modified, source, edge]);
+  const remote =
+    !!file.owner && !file.trashed && !file.deletionPending && owner === account;
+  const key = JSON.stringify([
+    owner,
+    file.id,
+    file.modified,
+    source,
+    edge,
+    remote,
+    wifi,
+  ]);
   useEffect(() => {
     const engine = nativeMedia;
     if (
       !engine ||
-      !source ||
-      !["audio", "video", "image", "pdf"].includes(kind)
+      (!source && !remote) ||
+      (kind !== "image" &&
+        kind !== "video" &&
+        kind !== "pdf" &&
+        kind !== "audio")
     )
       return;
     let active = true;
     const lease = pool.acquire(
       { owner, file: file.id, version: key },
       edge,
-      async () =>
-        (
-          await engine.thumbnail(
-            owner,
-            source,
-            kind as "audio" | "video" | "image" | "pdf",
-            edge,
-          )
-        ).uri,
+      async () => {
+        if (source)
+          return (await engine.thumbnail(owner, source, kind, edge)).uri;
+        return engine.fetchThumbnail(owner, file.id, wifi);
+      },
       (uri) => engine.release(owner, uri),
     );
     lease.ready
@@ -54,7 +68,7 @@ export function GalleryThumbnail({
       active = false;
       lease.release();
     };
-  }, [source, kind, owner, file.id, key, edge]);
+  }, [source, kind, owner, file.id, key, edge, remote, wifi]);
   const image =
     loaded?.key === key
       ? { uri: loaded.uri }
@@ -65,11 +79,7 @@ export function GalleryThumbnail({
     <Image
       source={image}
       resizeMethod="resize"
-      style={{
-        width: "100%",
-        height: "100%",
-        borderRadius: 10,
-      }}
+      style={{ width: "100%", height: "100%", borderRadius: 10 }}
     />
   ) : (
     <View>{icon}</View>

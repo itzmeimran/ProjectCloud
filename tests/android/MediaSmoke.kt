@@ -26,6 +26,27 @@ fun main(args: Array<String>) {
   check(runCatching {decode(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(byteArrayOf(1,2,3))),128)}.isFailure)
   check(fit(16,24,128)==(16 to 24))
   println("PASS high-resolution transparent image, corrupt input and no upscaling")
+  val small=Bitmap.createBitmap(48,24,Bitmap.Config.ARGB_8888)
+  val jpeg=File(root,"rotated.jpg")
+  jpeg.outputStream().use {check(small.compress(Bitmap.CompressFormat.JPEG,95,it))}
+  // APP1 Exif, big-endian TIFF with orientation 6. No application context needed.
+  val original=jpeg.readBytes()
+  val app1=byteArrayOf(-1,-31,0,34,69,120,105,102,0,0,77,77,0,42,0,0,0,8,0,1,1,18,0,3,0,0,0,1,0,6,0,0,0,0,0,0)
+  jpeg.writeBytes(original.take(2).toByteArray()+app1+original.drop(2).toByteArray())
+  val oriented=decode(ImageDecoder.createSource(jpeg),128)
+  check(oriented.width==24 && oriented.height==48)
+  oriented.recycle()
+  val webp=File(root,"small.webp")
+  webp.outputStream().use {check(small.compress(Bitmap.CompressFormat.WEBP,80,it))}
+  check(decode(ImageDecoder.createSource(webp),128).width==48)
+  small.recycle()
+  val gif=File(root,"animated.gif")
+  val frame=byteArrayOf(33,-7,4,0,10,0,0,0,44,0,0,0,0,1,0,1,0,0,2,2,68,1,0)
+  gif.writeBytes("GIF89a".toByteArray()+byteArrayOf(1,0,1,0,-128,0,0,0,0,0,-1,-1,-1)+frame+frame+byteArrayOf(59))
+  check(decode(ImageDecoder.createSource(gif),128).width==1)
+  check(ImageDecoder.decodeDrawable(ImageDecoder.createSource(gif)) is android.graphics.drawable.AnimatedImageDrawable)
+  println("PASS JPEG orientation, WebP and animated GIF still frame")
+  println("HEIC decoder advertised="+ImageDecoder.isMimeTypeSupported("image/heic"))
   val account = UUID.randomUUID()
   val item = UUID.randomUUID()
   val objectId = UUID.randomUUID()
@@ -41,6 +62,23 @@ fun main(args: Array<String>) {
   cache.logout(account)
   println("PASS cache isolation, LRU and invalidation")
 
+  val interrupted=File(root,"media-cipher-v1/incomplete.part")
+  interrupted.parentFile?.mkdirs()
+  interrupted.writeBytes(byteArrayOf(1))
+  cache.recover()
+  check(!interrupted.exists())
+  val audio=File(root,"sample.mp3")
+  val audioReader=MediaMetadataRetriever()
+  try {
+    audioReader.setDataSource(object:android.media.MediaDataSource(){
+      val input=RandomAccessFile(audio,"r")
+      override fun getSize()=input.length()
+      override fun readAt(position:Long,buffer:ByteArray,offset:Int,size:Int):Int {input.seek(position);return input.read(buffer,offset,size)}
+      override fun close()=input.close()
+    })
+    check(requireNotNull(audioReader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)).toLong()>0)
+  } finally {audioReader.release()}
+  println("PASS process-recovery cleanup and MP3 duration")
   val large = File(root,"large.mp4")
   val total = 10L*1024*1024*1024
   val sample = File(root,"sample.mp4").readBytes()

@@ -56,7 +56,8 @@ function Shell() {
   const locked = useWorkspace((s) => s.locked);
   const mediaAccount=useWorkspace(s=>s.mediaAccount);
   useEffect(()=>()=>{clearPositions();nativeMedia?.clearTemporary().catch(report);},[mediaAccount,locked]);
-  useEffect(()=>bindMediaSession(locked?undefined:mediaAccount),[mediaAccount,locked]);
+  const wifiOnly=useWorkspace(s=>!!s.prefs["Wi-Fi only"]);
+  useEffect(()=>bindMediaSession(locked?undefined:mediaAccount,wifiOnly),[mediaAccount,locked,wifiOnly]);
   const challenge = useWorkspace((s) => s.challenge);
   if (locked)
     return (

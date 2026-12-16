@@ -8,6 +8,16 @@ const active=Deno.env.get("CLOUD_STORAGE_ACTIVE_KEY")!;
 await db`set role service_role`;
 try {
   const mode=Deno.args[0] ?? "verify";
+  if(mode==="media-cleanup"){
+    await db.begin(async tx=>{
+      await tx`delete from cloud_private.media_derivatives where status='reserved' and created_at<now()-interval '24 hours' and lease_until<now()`;
+      const [job]=await tx`select object_key from cloud_private.media_cleanup where after_time<=now() order by after_time limit 1 for update skip locked`;
+      if(job){
+        await b2.cleanup(job.object_key);
+        await tx`delete from cloud_private.media_cleanup where object_key=${job.object_key}`;
+      }
+    });
+  } else {
   const predicate=mode==="verify" ? db`t.status in ('queued','running') and e.candidate_version is not null and u.expires_at>now()`
     :mode==="expire" ? db`t.status in ('queued','running','paused') and u.expires_at<=now()`
     :mode==="cleanup" ? db`u.cleanup_pending and e.last_lease+interval '5 minutes'<now()`
@@ -46,6 +56,7 @@ try {
       await db`select cloud_private.finish(${f.owner},${f.version},${r.object_key},${r.candidate_version},
         ${f.storedBytes},${digest===r.source_sha256})`;
     }
+  }
   }
 } catch { console.error("Storage worker could not complete the job"); Deno.exitCode=1; }
 finally { await db.end(); }

@@ -1,3 +1,4 @@
+import { mediaRequest } from "./media.ts";
 import postgres from "npm:postgres@3.4.7";
 import { createClient } from "npm:@supabase/supabase-js@2.99.1";
 import { layout, encode, generate, open, seal } from "./format.mjs";
@@ -59,7 +60,7 @@ Deno.serve(async req => {
       if (action==="status" && (!r || r.user_id!==subject)) return {status:"missing"};
       if (!r) throw Error("Denied");
       const f = layoutOf(r);
-      if (action === "read") {
+      if (["read","thumbnailRead","thumbnailReserve","thumbnailFinish"].includes(action)) {
         const [access] = await tx`with recursive path as (
           select i.id,i.owner_id,i.parent_id,i.trashed_at from public.cloud_items i where id=${id}
           union all select p.id,p.owner_id,p.parent_id,p.trashed_at from public.cloud_items p
@@ -72,6 +73,7 @@ Deno.serve(async req => {
         and o.b2_version=${r.verified_version} and not exists(select from path where trashed_at is not null)`;
         const ttl = Math.floor(Number(access?.ttl));
         if (!(ttl>=1) || r.status!=="complete") throw Error("Denied");
+        if (action!=="read") return mediaRequest(tx,subject,r,data,ttl,roots,activeKey);
         return {...spec(f),sha256:r.source_sha256,dek:await keyFor(f,r),url:await b2.signRead(r.object_key,r.verified_version,ttl)};
       }
       if (r.user_id!==subject) throw Error("Denied");

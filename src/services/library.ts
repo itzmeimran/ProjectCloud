@@ -77,6 +77,9 @@ export async function manage(command: Change, selected: Entry[] = []) {
     throw Error(
       error.code === "23505" ? "That name already exists here." : error.message,
     );
+  if(command.type==="purge" || command.type==="trash"){
+    await expireMedia(command.ids,selected.some(file=>file.kind==="folder"));
+  }
   invalidateLibrary();
 }
 export async function recordAccess(id: string) {
@@ -205,8 +208,18 @@ export async function share(file: Entry) {
   return services.share(file);
 }
 
+async function expireMedia(ids:string[],all:boolean){
+  const {nativeMedia}=await import("../media/native");
+  const {useMediaAccount}=await import("../media/session");
+  const account=useMediaAccount.getState();
+  if(!account || !nativeMedia)return;
+  if(all)await nativeMedia.logout(account).catch(()=>{});
+  else await Promise.all(ids.map(id=>nativeMedia.invalidate(account,id).catch(()=>{})));
+}
+
 export async function emptyTrash() {
   const { error } = await api.rpc("cloud_empty_trash");
   if (error) throw Error(error.message);
+  await expireMedia([],true);
   invalidateLibrary();
 }

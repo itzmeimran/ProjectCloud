@@ -1,6 +1,20 @@
 import { requireOptionalNativeModule } from "expo";
 import type { Thumbnail, Variant } from "./derivatives";
 interface NativeMedia {
+  addListener(
+    event: "audioDisconnected",
+    callback: () => void,
+  ): { remove: () => void };
+  issueSource(
+    account: string,
+    item: string,
+    kind: string,
+    wifi: boolean,
+  ): string;
+  releaseSource(uri: string): void;
+  fetchThumbnail(account: string, item: string, wifi: boolean): Promise<string>;
+  invalidate(account: string, item: string): Promise<void>;
+  logout(account: string): Promise<void>;
   thumbnail(
     account: string,
     source: string,
@@ -15,6 +29,7 @@ interface NativeMedia {
     uri: string,
     width: number,
     height: number,
+    wifi: boolean,
   ): Promise<void>;
   completedDownload(
     account: string,
@@ -29,7 +44,7 @@ interface NativeMedia {
   ): void;
   clearPlaybackSession(): void;
   openStream(account: string, item: string, wifiOnly: boolean): Promise<void>;
-  openExternal(uri: string): Promise<void>;
+  openExternal(uri: string, extension: string): Promise<void>;
   openDocument(uri: string): Promise<void>;
 }
 export const nativeMedia =

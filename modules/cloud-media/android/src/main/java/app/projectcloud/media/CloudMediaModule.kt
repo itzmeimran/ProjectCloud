@@ -13,8 +13,22 @@ class CloudMediaModule : Module() {
   private val root get() = File(context.cacheDir, "cloud-media-v1")
   private fun space(account: String) = File(root, UUID.fromString(account).toString())
 
+  private val cipherCache by lazy { CipherCache(context.cacheDir,64L*1024*1024).also {it.recover()} }
+
+  private val noisy=object:android.content.BroadcastReceiver(){
+    override fun onReceive(context:android.content.Context,intent:Intent){
+      if(intent.action==android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) sendEvent("audioDisconnected")
+    }
+  }
   override fun definition() = ModuleDefinition {
     Name("CloudMedia")
+    Events("audioDisconnected")
+    OnStartObserving {
+      val filter=android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+      if(android.os.Build.VERSION.SDK_INT>=33) context.registerReceiver(noisy,filter,android.content.Context.RECEIVER_NOT_EXPORTED)
+      else context.registerReceiver(noisy,filter)
+    }
+    OnStopObserving {runCatching {context.unregisterReceiver(noisy)};Unit}
     AsyncFunction("thumbnail") { account: String, source: String, kind: String, edge: Int ->
       synchronized(this@CloudMediaModule) {
         val dir = space(account)
@@ -41,11 +55,25 @@ class CloudMediaModule : Module() {
       PrivatePlayback.epoch++
       synchronized(this@CloudMediaModule) { check(root.deleteRecursively()) }
     }
-    AsyncFunction("commitThumbnail") { ticket: String, account: String, uri: String, width: Int, height: Int ->
+    Function("issueSource") { account:String,item:String,kind:String,wifi:Boolean ->
+      MediaProvider.issue(RemoteMedia(context,account,item,wifi),kind)
+    }
+    Function("releaseSource") { uri:String -> MediaProvider.remove(uri) }
+    AsyncFunction("invalidate") { account:String,item:String ->
+      cipherCache.invalidate(UUID.fromString(account),UUID.fromString(item))
+    }
+    AsyncFunction("logout") { account:String -> cipherCache.logout(UUID.fromString(account)) }
+    AsyncFunction("fetchThumbnail") { account:String,item:String,wifi:Boolean ->
+      val dir=space(account)
+      dir.mkdirs()
+      val image=RemoteMedia(context,account,item,wifi).fetch(cipherCache,dir)
+      Uri.fromFile(image).toString()
+    }
+    AsyncFunction("commitThumbnail") { ticket: String, account: String, uri: String, width: Int, height: Int,wifi:Boolean ->
       val image = File(requireNotNull(local(uri).path)).canonicalFile
       require(image.parentFile == space(account).canonicalFile && image.isFile)
       require(width in 1..2048 && height in 1..2048)
-      requireNotNull(DerivativePublisher.commit).invoke(ticket,image,width,height)
+      RemoteMedia(context,account,ticket,wifi).publish(image,width,height)
     }
     AsyncFunction("completedDownload") { account:String, job:String, item:String ->
       val record = org.json.JSONObject(app.cloudspace.storage.Transfers.status(context,job))
@@ -58,20 +86,23 @@ class CloudMediaModule : Module() {
     Function("setPlaybackSession") { endpoint:String,owner:String,token:String,expiresAt:Double ->
       PlaybackSession.install(endpoint,owner,token,expiresAt.toLong())
     }
-    Function("clearPlaybackSession") { PlaybackSession.clear() }
-    OnDestroy { PlaybackSession.clear() }
+    Function("clearPlaybackSession") { PlaybackSession.clear();MediaProvider.clear();DocumentShareProvider.clear() }
+    OnDestroy { PlaybackSession.clear();MediaProvider.clear();DocumentShareProvider.clear() }
     AsyncFunction("openStream") { account:String,item: String,wifiOnly:Boolean ->
       val activity = requireNotNull(appContext.currentActivity)
       check(app.cloudspace.storage.Transfers.session != null || PlaybackSession.active != null)
       activity.startActivity(Intent(activity, StreamActivity::class.java).putExtra("item", item).putExtra("account",account).putExtra("wifi",wifiOnly).putExtra("epoch",PrivatePlayback.epoch))
     }
-    AsyncFunction("openExternal") { value: String ->
-      val uri = local(value)
-      require(uri.scheme == "content")
-      val activity = requireNotNull(appContext.currentActivity)
-      val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri,context.contentResolver.getType(uri) ?: "application/octet-stream")
+    AsyncFunction("openExternal") { value:String, extension:String ->
+      val source=local(value)
+      require(source.authority!=context.packageName+".privateMedia")
+      val mime=android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.lowercase())
+        ?: "application/octet-stream"
+      val uri=if(source.scheme=="file") DocumentShareProvider.issue(context,source,mime) else source
+      val activity=requireNotNull(appContext.currentActivity)
+      val view=Intent(Intent.ACTION_VIEW).setDataAndType(uri,context.contentResolver.getType(uri) ?: mime)
       view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      activity.startActivity(Intent.createChooser(view, "Open original with"))
+      activity.startActivity(Intent.createChooser(view,"Open original with"))
     }
     AsyncFunction("openDocument") { source: String ->
       val activity = requireNotNull(appContext.currentActivity)

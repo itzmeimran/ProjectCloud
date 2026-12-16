@@ -58,7 +58,7 @@ export async function complete(Key:string, UploadId:string, list:Awaited<ReturnT
 }
 // Only invoke after the database marks the exact generated locator terminal and all leases expire.
 export async function cleanup(Key:string) {
-  if (!/^uploads\/[a-f0-9-]{36}$/.test(Key)) throw Error("Invalid locator");
+  if (!/^uploads\/[a-f0-9-]{36}$/.test(Key) && !/^users\/[a-f0-9-]{36}\/thumbnails\/[a-f0-9-]{36}\.enc$/.test(Key)) throw Error("Invalid locator");
   for (const UploadId of await pending(Key))
     await client.send(new AbortMultipartUploadCommand({Bucket,Key,UploadId}));
   let KeyMarker: string | undefined, VersionIdMarker: string | undefined;
