@@ -73,6 +73,15 @@ export async function manage(command: Change, selected: Entry[] = []) {
         ? !selected.every((f) => f.favorite)
         : undefined,
   });
+  if (command.type === "copy" && error?.message === "Independent file copy requires the secure storage service") {
+    const { copyEncrypted } = await import("./workspace");
+    try {
+      await copyEncrypted(command.ids, command.parent);
+    } finally {
+      invalidateLibrary();
+    }
+    return;
+  }
   if (error)
     throw Error(
       error.code === "23505" ? "That name already exists here." : error.message,

@@ -41,6 +41,17 @@ public final class EncryptedPart {
         }
     }
 
+    /** Authenticate the source stream and bind its bytes to a fresh destination version. */
+    public void reencrypt(InputStream body, EncryptedPart destination, OutputStream target)
+            throws IOException, GeneralSecurityException {
+        if (offset != destination.offset || length != destination.length
+                || java.util.Arrays.equals(aad, destination.aad))
+            throw new IllegalArgumentException("Invalid copy layout");
+        try (OutputStream encrypted = destination.cipher.newEncryptingStream(target, destination.aad)) {
+            decrypt(body, encrypted);
+        }
+    }
+
     // Sink is private staging. Publish only after all parts pass and the final length is exact.
     public void decrypt(InputStream exactPartBody, OutputStream sink) throws IOException, GeneralSecurityException {
         try (InputStream plain = cipher.newDecryptingStream(exactPartBody, aad)) {

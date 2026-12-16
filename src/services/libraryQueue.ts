@@ -39,12 +39,36 @@ function queue() {
     );
   return engine;
 }
+export async function enqueueCopies(
+  account: string,
+  wifi: boolean,
+  ids: string[],
+  destination: string | null,
+  remember: (job: Transfer) => Promise<void>,
+) {
+  queue(); // Require native support before the server creates any folders.
+  const { data, error } = await api.rpc("cloud_prepare_copy", {
+    ids,
+    destination,
+  });
+  if (error) throw Error(error.message);
+  const files: Entry[] = data.map(
+    (
+      row: Pick<Entry, "id" | "owner" | "parent" | "name" | "size" | "kind">,
+    ) => {
+      if (row.owner !== account) throw Error("Account changed.");
+      return { ...row, favorite: false, trashed: false, modified: Date.now() };
+    },
+  );
+  await enqueue(account, wifi, "Upload", files, remember, true);
+}
 export async function enqueue(
   account: string,
   wifi: boolean,
   direction: Transfer["direction"],
   files: Entry[],
   remember: (job: Transfer) => Promise<void>,
+  copy = false,
 ) {
   const native = queue();
   const parents = new Map<string, string>();
@@ -63,13 +87,13 @@ export async function enqueue(
         parents.set(file.id, data);
         continue;
       }
-      if (direction === "Upload" && !file.uri)
+      if (direction === "Upload" && !copy && !file.uri)
         throw Error("The selected file has no readable source.");
       const details =
         direction === "Upload"
           ? {
               direction: "upload",
-              source: file.uri,
+              ...(copy ? { copyFrom: file.id } : { source: file.uri }),
               parent,
               name: file.name,
               kind: file.kind,

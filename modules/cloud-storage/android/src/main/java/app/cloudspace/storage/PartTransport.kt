@@ -10,7 +10,8 @@ import javax.net.ssl.HttpsURLConnection
 
 class PartTransport(private val context: android.content.Context) {
     @Volatile private var active: HttpsURLConnection? = null
-    fun stop() { active?.disconnect() }
+    @Volatile private var reading: HttpsURLConnection? = null
+    fun stop() { active?.disconnect(); reading?.disconnect() }
 
     private fun part(spec: PartSpec, encoded: String): EncryptedPart {
         val key = Base64.decode(encoded, Base64.NO_WRAP)
@@ -55,6 +56,36 @@ class PartTransport(private val context: android.content.Context) {
         } finally { request.disconnect()
             active = null }
     }
+    fun copyPart(source: org.json.JSONObject, target: org.json.JSONObject, number: Int) {
+        val from = PartSpec(source, number)
+        val to = PartSpec(target, number)
+        require(from.owner == to.owner && from.version != to.version && from.total == to.total &&
+            from.partSize == to.partSize && from.segment == to.segment)
+        val input = part(from, source.getString("dek"))
+        val output = part(to, target.getString("dek"))
+        val get = connection(source.getString("url"))
+        reading = get
+        try {
+            val last = input.storedOffset + input.storedLength - 1
+            get.setRequestProperty("Range", "bytes=${input.storedOffset}-$last")
+            check(get.responseCode == 206)
+            check(get.getHeaderField("Content-Range")?.startsWith("bytes ${input.storedOffset}-$last/") == true)
+            check(get.getHeaderFieldLongCompat("Content-Length") == input.storedLength)
+            val put = connection(target.getString("url"))
+            try {
+                put.requestMethod = "PUT"
+                put.doOutput = true
+                put.setFixedLengthStreamingMode(output.storedLength)
+                input.reencrypt(get.inputStream, output, put.outputStream)
+                check(put.responseCode == 200 && put.getHeaderField("ETag") != null)
+            } finally { put.disconnect() }
+        } finally {
+            get.disconnect()
+            reading = null
+            active = null
+        }
+    }
+
     fun download(spec: PartSpec, dek: String, signed: String, stage: File) {
         val frame = part(spec, dek)
         val request = connection(signed)

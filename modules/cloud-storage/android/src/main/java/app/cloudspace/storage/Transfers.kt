@@ -56,12 +56,17 @@ object Transfers {
             .put("wifi",input.optBoolean("wifi")).put("state","running").put("generation",1)
             .put("next",1).put("done",0).put("total",0)
         if (direction == "upload") {
-            val source = Uri.parse(input.getString("source"))
-            require(source.scheme == "file" || source.scheme == "content")
-            if (source.scheme == "content") {
-                c.contentResolver.takePersistableUriPermission(source, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (input.has("copyFrom")) {
+                job.put("copyFrom", UUID.fromString(input.getString("copyFrom")).toString())
+            } else {
+                val source = Uri.parse(input.getString("source"))
+                require(source.scheme == "file" || source.scheme == "content")
+                if (source.scheme == "content") {
+                    c.contentResolver.takePersistableUriPermission(source, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                job.put("source",source.toString())
             }
-            job.put("source",source.toString()).put("name",input.getString("name"))
+            job.put("name",input.getString("name"))
                 .put("kind",input.getString("kind")).put("parent",input.opt("parent") ?: JSONObject.NULL)
                 .put("partSize",input.optInt("partSize",32 * 1048576))
                 .put("segment",input.optInt("segment",1048576))
@@ -76,7 +81,13 @@ object Transfers {
 
     fun list(c: Context, account: String): List<String> =
         File(c.noBackupFilesDir,"transfers").listFiles().orEmpty().mapNotNull { dir ->
-            runCatching { read(c,dir.name) }.getOrNull()?.takeIf { it.getString("account")==account }?.let { dir.name }
+            val job = runCatching { read(c,dir.name) }.getOrNull() ?: return@mapNotNull null
+            if (job.optString("account") != account) return@mapNotNull null
+            // A crash can persist job.json before WorkManager commits the request.
+            // KEEP preserves any existing chain, including its backoff and constraints.
+            if (job.optString("state") in listOf("running", "cancelling"))
+                schedule(c, dir.name, job, ExistingWorkPolicy.KEEP)
+            dir.name
         }
 
     @Synchronized fun command(c: Context, id: String, action: String) {
