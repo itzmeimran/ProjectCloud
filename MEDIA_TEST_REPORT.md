@@ -4,7 +4,7 @@
 
 The Expo SDK 54 project targets Android 36 with minimum API 24. The thumbnail path for images, video and artwork uses API 28 or later. Earlier releases use file icons. The local PDF renderer requires a seekable file descriptor. Password-protected or malformed documents show an error. A custom native build is required. Expo Go cannot load the local modules.
 
-The merged Android media library assembled successfully against cloud-storage. A prior debug APK build stopped during Expo configuration before the authentication dependencies were installed. Full app installation remains unverified.
+TypeScript passed and the merged Android media library assembled against cloud-storage. Gradle assembled the complete x86_64 development APK in 29 min 34 s. This emulator build requires Metro. Installation and interactive UI verification of this APK remain pending.
 
 ## Executed checks
 
