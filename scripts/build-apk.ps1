@@ -10,7 +10,7 @@ New-Item -ItemType Directory -Force -Path $env:GRADLE_USER_HOME,$env:TEMP,$outpu
 
 Push-Location (Join-Path $root 'android')
 try {
-    & .\gradlew.bat :app:assembleRelease '-PreactNativeArchitectures=arm64-v8a' '-Pandroid.injected.build.abi=arm64-v8a' --project-cache-dir (Join-Path $buildRoot 'project-cache')
+    & .\gradlew.bat :app:assembleRelease '-PreactNativeArchitectures=arm64-v8a' '-Pandroid.injected.build.abi=arm64-v8a' '-Pandroid.injected.testOnly=false' --max-workers=2 --project-cache-dir (Join-Path $buildRoot 'project-cache')
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
     $redirect = Get-Item 'app/build/intermediates/apk_ide_redirect_file/release/createReleaseApkListingFileRedirect/redirect.txt'
