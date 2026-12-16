@@ -1,10 +1,11 @@
+import { Security } from "./Security";
+import { StorageCard } from "../library/Home";
 import React, { useState } from "react";
 import { FlatList, View } from "react-native";
 import {
   Check,
   CheckCircle,
   ChevronRight,
-  Clock,
   Copy,
   File,
   HardDrive,
@@ -14,7 +15,6 @@ import {
 import {
   Action,
   confirm,
-  Field,
   Label,
   layout,
   Page,
@@ -29,7 +29,6 @@ export function Utility({ route, navigation }: Props<"Utility">) {
   const { page } = route.params,
     c = useColors(),
     state = useWorkspace(),
-    [name, setName] = useState(state.name),
     [help, setHelp] = useState("");
   const prefs = (values: Parameters<typeof workspace.preferences>[0]) =>
     workspace.preferences(values).catch(report);
@@ -150,21 +149,21 @@ export function Utility({ route, navigation }: Props<"Utility">) {
   }
   return (
     <Page>
-      {page === "Profile" && (
-        <>
-          <Field hint="Display name" value={name} onChangeText={setName} />
-          <Action
-            primary
-            title="Save profile"
-            disabled={!name.trim()}
-            onPress={() =>
-              workspace
-                .preferences({ name: name.trim() })
-                .then(() => navigation.goBack())
-                .catch(report)
-            }
-          />
-        </>
+      {page === "Settings" && (
+        <Row
+          title="Animated background"
+          icon={Monitor}
+          detail={state.prefs["Animated background"] === false ? "Off" : "On"}
+          onPress={() =>
+            prefs({
+              prefs: {
+                ...state.prefs,
+                "Animated background":
+                  state.prefs["Animated background"] === false,
+              },
+            })
+          }
+        />
       )}
       {page === "Settings" &&
         (["Light", "Dark", "System"] as const).map((t) => (
@@ -176,50 +175,12 @@ export function Utility({ route, navigation }: Props<"Utility">) {
             onPress={() => prefs({ theme: t })}
           />
         ))}
-      {page === "Security" && (
-        <>
-          <Label muted>These settings simulate security on this device.</Label>
-          <Row
-            title="Two-factor authentication"
-            detail={state.twoFactor ? "Enabled" : "Disabled"}
-            icon={CheckCircle}
-            onPress={() => prefs({ twoFactor: !state.twoFactor })}
-          />
-          {toggle("Biometric unlock")}
-          <Row
-            title="Connected devices"
-            icon={Monitor}
-            onPress={() => go("Connected devices")}
-          />
-          <Row
-            title="Login activity"
-            icon={Clock}
-            onPress={() => go("Login activity")}
-          />
-        </>
-      )}
-      {page === "Connected devices" &&
-        state.devices.map((d, i) => (
-          <View key={d} style={card}>
-            <Label strong>{d}</Label>
-            {i === 0 ? (
-              <Label muted>Active now</Label>
-            ) : (
-              <Action
-                title="Disconnect"
-                onPress={() =>
-                  confirm("Disconnect device?", d, () =>
-                    prefs({ devices: state.devices.filter((x) => x !== d) }),
-                  )
-                }
-              />
-            )}
-          </View>
-        ))}
-      {page === "Login activity" && (
+      {page === "Security" && <Security />}
+      {(page === "Connected devices" || page === "Login activity") && (
         <View style={card}>
           <Label strong>Current session</Label>
-          <Label muted>This device · Local demo</Label>
+          <Label muted>This device � Signed in</Label>
+          <Action title="Manage sessions" onPress={() => go("Security")} />
         </View>
       )}
       {page === "Language" &&
@@ -318,14 +279,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
       )}
       {page === "Storage" && (
         <>
-          <View style={card}>
-            <Label strong size={30}>
-              {formatSize(used)}
-            </Label>
-            <Label muted>
-              used of {formatSize(total)} · {formatSize(total - used)} available
-            </Label>
-          </View>
+          <StorageCard label="Plans" storage={() => go("Storage plans")} />
           <Label size={18} strong>
             Storage breakdown
           </Label>
@@ -409,7 +363,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
       )}
       {page === "Terms" && (
         <Label>
-          Accounts, transfers, permissions and plans are demonstrations. No
+          Transfers, sharing and plans are demonstrations. No
           subscription or payment is processed.
         </Label>
       )}

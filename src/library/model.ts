@@ -7,12 +7,13 @@ export interface Entry {
   kind: Kind;
   size: number;
   modified: number;
+  created?: number;
   favorite: boolean;
   trashed: boolean;
   accessed?: number;
   offline?: boolean;
   shared?: string;
-  sourceId?: string;
+  aspectRatio?:number;sourceId?: string;
   access?: "Restricted" | "Anyone with the link";
   people?: { email: string; role: "Viewer" | "Editor" }[];
   uri?: string;
@@ -42,6 +43,7 @@ export function makeEntry(
     parent,
     size,
     id: newId(),
+    created: Date.now(),
     modified: Date.now(),
     favorite: false,
     trashed: false,
@@ -168,6 +170,7 @@ export function applyChange(
       id: ids.get(f.id)!,
       parent,
       name: root ? uniqueName(out, parent, f.name) : f.name,
+      created: Date.now(),
       modified: Date.now(),
     });
   }

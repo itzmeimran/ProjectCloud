@@ -44,13 +44,19 @@ export function useColors() {
     ? dark
     : light;
 }
+export const fonts = {
+  body: "Jakarta500",
+  medium: "Jakarta600",
+  bold: "Jakarta700",
+  heading: "Jakarta800",
+};
 export const layout = {
   row: {
     flexDirection: "row" as const,
     alignItems: "center" as const,
     gap: 12,
   },
-  body: { padding: 20, gap: 16 },
+  body: { paddingHorizontal: 22, paddingVertical: 14, gap: 16 },
   card: { borderRadius: 18, padding: 16, gap: 10 },
 };
 export function Label({
@@ -58,12 +64,14 @@ export function Label({
   size = 15,
   strong = false,
   muted = false,
+  center = false,
   lines,
 }: {
   children: ReactNode;
   size?: number;
   strong?: boolean;
   muted?: boolean;
+  center?: boolean;
   lines?: number;
 }) {
   const c = useColors();
@@ -71,11 +79,18 @@ export function Label({
     <Text
       numberOfLines={lines}
       style={{
-        fontFamily: "Jakarta",
+        textAlign: center ? "center" : undefined,
+        fontFamily: strong
+          ? size >= 26
+            ? fonts.heading
+            : fonts.bold
+          : fonts.body,
+        letterSpacing: size >= 26 ? -1.3 : size >= 18 ? -0.65 : -0.15,
+        includeFontPadding: false,
         color: muted ? c.muted : c.ink,
         fontSize: size,
-        fontWeight: strong ? "700" : "400",
-        lineHeight: Math.round(size * 1.35),
+
+        lineHeight: Math.round(size * (size >= 26 ? 1.22 : 1.35)),
       }}
     >
       {children}
@@ -86,17 +101,26 @@ export function Action({
   title,
   onPress,
   icon: Icon,
+  danger = false,
+  iconPosition = "start",
+  outline = false,
+  plain = false,
   primary = false,
   small = false,
   disabled = false,
 }: {
   title: string;
   onPress: () => void;
-  icon?: LucideIcon;
+  danger?: boolean;
+  outline?: boolean;
+  plain?: boolean;
   primary?: boolean;
   small?: boolean;
   disabled?: boolean;
-}) {
+} & (
+  | { icon: LucideIcon; iconPosition?: "start" | "end" }
+  | { icon?: undefined; iconPosition?: never }
+)) {
   const c = useColors();
   return (
     <Pressable
@@ -112,27 +136,60 @@ export function Action({
           paddingHorizontal: small ? 10 : 16,
           borderRadius: 14,
           justifyContent: "center",
-          backgroundColor: primary ? c.accent : c.tint,
+          borderWidth: outline ? 1 : 0,
+          borderColor: c.line,
+          backgroundColor: outline
+            ? c.card
+            : plain
+              ? "transparent"
+              : danger
+                ? c.danger
+                : primary
+                  ? c.accent
+                  : c.tint,
           opacity: disabled ? 0.45 : pressed ? 0.75 : 1,
         },
       ]}
     >
-      {Icon && <Icon size={20} color={primary ? c.bg : c.accent} />}
+      {Icon && (small || iconPosition === "start") && (
+        <Icon
+          size={plain ? 19 : 20}
+          strokeWidth={plain ? 1.7 : 2}
+          color={plain ? c.ink : primary ? c.bg : c.accent}
+        />
+      )}
       {(!small || !Icon) && (
-        <Text style={{ fontWeight: "700", color: primary ? c.bg : c.accent }}>
+        <Text
+          style={{
+            fontFamily: fonts.bold,
+            fontSize: small || plain ? 12 : 15,
+            color: outline
+              ? c.ink
+              : danger
+                ? "white"
+                : primary
+                  ? c.bg
+                  : c.accent,
+          }}
+        >
           {title}
         </Text>
+      )}
+      {Icon && !small && iconPosition === "end" && (
+        <Icon size={20} color={primary ? c.bg : c.accent} />
       )}
     </Pressable>
   );
 }
 export function Row({
+  grouped = false,
   title,
   detail,
   icon: Icon,
   onPress,
 }: {
   title: string;
+  grouped?: boolean;
   detail?: string;
   icon: LucideIcon;
   onPress: () => void;
@@ -146,16 +203,20 @@ export function Row({
         layout.row,
         {
           backgroundColor: c.card,
-          padding: 16,
-          minHeight: 58,
-          borderRadius: 14,
+          paddingVertical: 8,
+          paddingHorizontal: 16,
+          gap: 14,
+          minHeight: grouped ? 51 : 58,
+          borderRadius: grouped ? 0 : 14,
           opacity: pressed ? 0.75 : 1,
         },
       ]}
     >
-      <Icon color={c.accent} size={21} />
+      <Icon color={c.muted} size={18} strokeWidth={1.8} />
       <View style={{ flex: 1 }}>
-        <Label strong>{title}</Label>
+        <Label strong size={14}>
+          {title}
+        </Label>
         {detail && (
           <Label muted size={13}>
             {detail}
@@ -172,49 +233,78 @@ export function Field({
   hint,
   secret = false,
   email = false,
+  otp = false,
 }: {
   value: string;
   onChangeText: (s: string) => void;
   hint: string;
   secret?: boolean;
   email?: boolean;
+  otp?: boolean;
 }) {
   const c = useColors();
   return (
-    <TextInput
-      accessibilityLabel={hint}
-      placeholder={hint}
-      placeholderTextColor={c.muted}
-      secureTextEntry={secret}
-      autoCapitalize={email || secret ? "none" : "sentences"}
-      keyboardType={email ? "email-address" : "default"}
-      value={value}
-      onChangeText={onChangeText}
-      style={{
-        backgroundColor: c.card,
-        color: c.ink,
-        borderWidth: 1,
-        borderColor: c.line,
-        borderRadius: 12,
-        padding: 13,
-        minHeight: 48,
-        fontSize: 16,
-      }}
-    />
+    <View style={{ gap: 6 }}>
+      <Label size={12} strong>
+        {hint}
+      </Label>
+      <TextInput
+        accessibilityLabel={hint}
+        placeholder=""
+        placeholderTextColor={c.muted}
+        secureTextEntry={secret}
+        autoCapitalize={email || secret ? "none" : "sentences"}
+        keyboardType={otp ? "number-pad" : email ? "email-address" : "default"}
+        autoComplete={otp ? "one-time-code" : undefined}
+        autoCorrect={otp || secret ? false : undefined}
+        value={value}
+        onChangeText={onChangeText}
+        style={{
+          backgroundColor: c.bg,
+          color: c.ink,
+          borderWidth: 1,
+          borderColor: c.line,
+          borderRadius: 10,
+          padding: 10,
+          minHeight: 44,
+          fontFamily: fonts.bold,
+          fontSize: 15,
+        }}
+      />
+    </View>
   );
 }
-export function Page({ children }: { children: ReactNode }) {
+export function Page({
+  children,
+  transparent = false,
+  gap = 16,
+  inset = 22,
+  bottom = 14,
+}: {
+  children: ReactNode;
+  transparent?: boolean;
+  gap?: number;
+  inset?: number;
+  bottom?: number;
+}) {
   const c = useColors();
   return (
     <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: c.bg }}
+      style={{ flex: 1, backgroundColor: transparent ? "transparent" : c.bg }}
       behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           layout.body,
-          { width: "100%", maxWidth: 800, alignSelf: "center" },
+          {
+            gap,
+            paddingHorizontal: inset,
+            paddingBottom: bottom,
+            width: "100%",
+            maxWidth: 800,
+            alignSelf: "center",
+          },
         ]}
       >
         {children}
@@ -223,11 +313,13 @@ export function Page({ children }: { children: ReactNode }) {
   );
 }
 export function Sheet({
+  dense = false,
   title,
   close,
   children,
 }: {
   title: string;
+  dense?: boolean;
   close: () => void;
   children: ReactNode;
 }) {
@@ -239,7 +331,7 @@ export function Sheet({
         style={{
           flex: 1,
           justifyContent: "flex-end",
-          backgroundColor: "#0007",
+          backgroundColor: "#11182755",
         }}
       >
         <Pressable
@@ -251,22 +343,54 @@ export function Sheet({
           edges={["bottom"]}
           style={{
             maxHeight: "85%",
-            backgroundColor: c.bg,
-            borderTopLeftRadius: 24,
-            borderTopRightRadius: 24,
+            backgroundColor: c.card,
+            borderTopLeftRadius: 18,
+            borderTopRightRadius: 18,
           }}
         >
-          <View style={[layout.row, { padding: 16 }]}>
+          <View
+            style={{
+              alignSelf: "center",
+              width: 30,
+              height: 4,
+              borderRadius: 4,
+              backgroundColor: c.line,
+              marginTop: 7,
+            }}
+          />
+          <View
+            style={[
+              layout.row,
+              {
+                marginHorizontal: 16,
+                paddingLeft: 8,
+                minHeight: 50,
+                borderBottomWidth: 1,
+                borderColor: c.line,
+              },
+            ]}
+          >
             <View style={{ flex: 1 }}>
-              <Label size={21} strong>
+              <Label size={18} lines={1} strong>
                 {title}
               </Label>
             </View>
-            <Action title="Close" icon={X} small onPress={close} />
+            <Action plain title="Close" icon={X} small onPress={close} />
           </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={layout.body}
+            contentContainerStyle={
+              dense
+                ? { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 37 }
+                : [
+                    layout.body,
+                    {
+                      paddingHorizontal: 16,
+                      paddingTop: 10,
+                      paddingBottom: 37,
+                    },
+                  ]
+            }
           >
             {children}
           </ScrollView>
@@ -276,14 +400,79 @@ export function Sheet({
   );
 }
 export function report(error: unknown) {
+  if (Platform.OS === "web") {
+    window.alert(error instanceof Error ? error.message : "Unable to finish");
+    return;
+  }
   Alert.alert(
     "Unable to finish",
     error instanceof Error ? error.message : "Please try again.",
   );
 }
 export function confirm(title: string, message: string, run: () => void) {
+  if (Platform.OS === "web") {
+    if (window.confirm(title + "\n" + message)) run();
+    return;
+  }
   Alert.alert(title, message, [
     { text: "Cancel", style: "cancel" },
     { text: "Confirm", style: "destructive", onPress: run },
   ]);
+}
+
+export function MenuItem({
+  title,
+  icon: Icon,
+  onPress,
+  divider,
+  filled,
+  danger,
+}: {
+  title: string;
+  icon: LucideIcon;
+  onPress: () => void;
+  divider?: boolean;
+  filled?: boolean;
+  danger?: boolean;
+}) {
+  const c = useColors();
+  return (
+    <View
+      style={
+        divider
+          ? { borderTopWidth: 1, borderColor: c.line, marginTop: 4 }
+          : undefined
+      }
+    >
+      <Pressable
+        accessibilityRole="button"
+        onPress={onPress}
+        style={({ pressed }) => [
+          layout.row,
+          {
+            paddingHorizontal: 10,
+            minHeight: 44,
+            borderRadius: 8,
+            backgroundColor: pressed ? c.line : "transparent",
+          },
+        ]}
+      >
+        <Icon
+          size={16}
+          strokeWidth={1.7}
+          fill={filled ? c.danger : "none"}
+          color={danger || filled ? c.danger : c.muted}
+        />
+        <Text
+          style={{
+            fontFamily: fonts.medium,
+            fontSize: 14,
+            color: danger ? c.danger : c.ink,
+          }}
+        >
+          {title}
+        </Text>
+      </Pressable>
+    </View>
+  );
 }

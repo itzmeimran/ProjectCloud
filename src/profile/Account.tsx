@@ -1,30 +1,45 @@
+import { Avatar } from "./Avatar";
+import { AccountDialog } from "./AccountDialog";
 import React from "react";
-import { View } from "react-native";
+import { View, Pressable } from "react-native";
 import {
-  ArrowDownUp,
+  Pencil,
+  Upload,
   Bell,
   BookOpen,
   Clock,
   CloudUpload,
-  Database,
+  Cloud,
   FileText,
   Globe,
   HardDrive,
   HelpCircle,
   LogOut,
   Monitor,
-  Palette,
+  Sun,
   Shield,
   Trash2,
   UserRound,
   WifiOff,
 } from "lucide-react-native";
-import { confirm, Label, Page, report, Row } from "../ui";
+import {
+  layout,
+  confirm,
+  Label,
+  Page,
+  report,
+  Row,
+  useColors,
+} from "../ui";
 import { auth, useWorkspace } from "../services/workspace";
 import { Routes } from "../routes";
 type Destination = Routes["Utility"]["page"];
 export function Account({ go }: { go: (p: Destination) => void }) {
+  const [edit, setEdit] = React.useState(false);
+  const c = useColors();
+  const email = useWorkspace((s) => s.email ?? "");
   const name = useWorkspace((s) => s.name);
+  const avatar = useWorkspace(s => s.avatar);
   const groups = [
     {
       title: "Account",
@@ -41,13 +56,13 @@ export function Account({ go }: { go: (p: Destination) => void }) {
         ["Storage", "Storage", HardDrive],
         ["Offline files", "Offline files", WifiOff],
         ["Trash", "Trash", Trash2],
-        ["Upload queue", "Transfers", ArrowDownUp],
+        ["Upload queue", "Transfers", Upload],
       ],
     },
     {
       title: "Preferences",
       items: [
-        ["Appearance", "Settings", Palette],
+        ["Appearance", "Settings", Sun],
         ["Notification preferences", "Notification preferences", Bell],
         ["Automatic backup", "Automatic backup", CloudUpload],
         ["Language", "Language", Globe],
@@ -63,45 +78,91 @@ export function Account({ go }: { go: (p: Destination) => void }) {
     },
   ] as const;
   return (
-    <Page>
+    <Page transparent gap={14} bottom={80}>
       <Label size={28} strong>
         Profile
       </Label>
-      <Row
-        title={name}
-        detail="Local demo profile"
-        icon={UserRound}
-        onPress={() => go("Profile")}
-      />
+      <Pressable
+        accessibilityLabel="Edit profile"
+        accessibilityRole="button"
+        onPress={() => setEdit(true)}
+        style={[
+          layout.row,
+          layout.card,
+          {
+            minHeight: 78,
+            gap: 8,
+            paddingHorizontal: 16,
+            borderWidth: 1,
+            borderColor: c.line,
+            backgroundColor: c.card,
+          },
+        ]}
+      >
+        <Avatar name={name} uri={avatar} />
+        <View style={{ flex: 1 }}>
+          <Label strong lines={1}>
+            {name}
+          </Label>
+          <Label muted size={12} lines={1}>
+            {email}
+          </Label>
+        </View>
+        <Pencil color={c.muted} size={18} />
+      </Pressable>
+      {edit && (
+        <AccountDialog mode="Edit profile" close={() => setEdit(false)} />
+      )}
       {groups.map((g) => (
-        <View key={g.title} style={{ gap: 5 }}>
+        <View key={g.title} style={{ gap: 12, marginTop: 12 }}>
           <Label size={18} strong>
             {g.title}
           </Label>
-          {g.items.map(([label, page, icon]) => (
-            <Row
-              title={label}
-              icon={icon}
-              key={page}
-              onPress={() => go(page)}
-            />
-          ))}
+          <View
+            style={{
+              borderWidth: 1,
+              borderColor: c.line,
+              backgroundColor: c.line,
+              gap: 1,
+              borderRadius: 14,
+              overflow: "hidden",
+            }}
+          >
+            {g.items.map(([label, page, icon]) => (
+              <Row
+                grouped
+                title={label}
+                icon={icon}
+                key={page}
+                onPress={() => go(page)}
+              />
+            ))}
+            {g.title === "Support" && (
+              <>
+                {" "}
+                <Row
+                  grouped
+                  title="Replay onboarding"
+                  icon={Cloud}
+                  onPress={() => confirm("Replay onboarding?", "This will sign you out on this device.", () => auth.logout().catch(report))}
+                />
+                <Row
+                  grouped
+                  title="Log out"
+                  icon={LogOut}
+                  onPress={() =>
+                    confirm(
+                      "Log out?",
+                      "End the session on this device?",
+                      () => auth.logout().catch(report),
+                    )
+                  }
+                />
+              </>
+            )}{" "}
+          </View>
         </View>
       ))}
-      <Row
-        title="Replay onboarding"
-        icon={Database}
-        onPress={() => auth.logout().catch(report)}
-      />
-      <Row
-        title="Log out"
-        icon={LogOut}
-        onPress={() =>
-          confirm("Log out?", "Your demo files will stay on this device.", () =>
-            auth.logout().catch(report),
-          )
-        }
-      />
     </Page>
   );
 }

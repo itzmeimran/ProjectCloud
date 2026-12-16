@@ -6,6 +6,7 @@ export function initialFiles(): Entry[] {
     ...f,
     sourceId: f.id,
     kind: f.kind as Kind,
+    created: Date.now() - (i + 5) * 86400000,
     modified: Date.now() - i * 43200000,
     accessed: recent.includes(f.id)
       ? Date.now() - (recent.indexOf(f.id) + 1) * 3600000
