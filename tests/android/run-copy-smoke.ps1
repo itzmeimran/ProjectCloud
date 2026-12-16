@@ -43,34 +43,59 @@ android.kotlinOptions.jvmTarget = '17'
 @'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/><application android:name=".Fixture"><activity android:name=".Smoke" android:exported="true"/></application></manifest>
 '@ | Set-Content -Encoding ascii "$dir/src/main/AndroidManifest.xml"
-& "$repo/android/gradlew.bat" -p $dir --offline assembleDebug
+& "$repo/android/gradlew.bat" -p $dir --offline --max-workers=1 assembleDebug
 if ($LASTEXITCODE) { throw 'Fixture build failed' }
 Invoke-SmokeDevice install -r "$dir/build/outputs/apk/debug/StorageSmoke-debug.apk"
 # Reset the synthetic fixture only. Never access the actual application package.
 Invoke-SmokeDevice shell pm clear app.cloudspace.smoke
-function Start-SmokeStage([string]$Stage, [string]$Pattern) {
-  Invoke-SmokeDevice shell am start -S -W --user 0 -n app.cloudspace.smoke/.Smoke --es action $Stage
-  $processId = Invoke-SmokeDevice shell pidof app.cloudspace.smoke
+function Start-SmokeStage([string]$Stage) {
+  Invoke-SmokeDevice shell am start -S --user 0 -n app.cloudspace.smoke/.Smoke --es action $Stage
+}
+function Wait-SmokeFile([string]$Path) {
   for ($i=0; $i -lt 100; $i++) {
-    Start-Sleep -Seconds 3
-    $log = Invoke-SmokeDevice logcat -d "--pid=$processId" -s CloudQueueSmoke
-    if ($log -match 'FAIL') { throw ($log -join [Environment]::NewLine) }
-    if ($log -match $Pattern) { return }
+    $found = Invoke-SmokeDevice shell "run-as app.cloudspace.smoke sh -c 'if test -f $Path; then echo found; fi'"
+    if ($found -eq 'found') { return }
+    Start-Sleep -Seconds 2
   }
-  throw "Timed out waiting for $Stage"
+  throw "Timed out waiting for $Path"
 }
-Start-SmokeStage upload 'PASS sha256='
-Start-SmokeStage copy 'PASS independent copy'
-Start-SmokeStage download 'read complete'
-$id = Invoke-SmokeDevice shell run-as app.cloudspace.smoke cat files/downloadId
-if ($id -notmatch '^[a-f0-9-]{36}$') { throw 'Missing download' }
-for ($i=0; $i -lt 100; $i++) {
-  Start-Sleep -Seconds 3
-  $job = Invoke-SmokeDevice shell run-as app.cloudspace.smoke cat "no_backup/transfers/$id/job.json" | ConvertFrom-Json
-  if ($job.state -eq 'complete') { break }
-  if ($job.state -ne 'running') { throw "Download stopped: $($job.state)" }
+function Read-SmokeJob([string]$JobId) {
+  Invoke-SmokeDevice shell run-as app.cloudspace.smoke cat "no_backup/transfers/$JobId/job.json" | ConvertFrom-Json
 }
-if ($job.state -ne 'complete') { throw 'Download timeout' }
+$ids = @{}
+foreach ($stage in 'upload','copy','download') {
+  Start-SmokeStage $stage
+  $file = "files/${stage}Id"
+  Wait-SmokeFile $file
+  $id = Invoke-SmokeDevice shell run-as app.cloudspace.smoke cat $file
+  if ($id -notmatch '^[a-f0-9-]{36}$' -or $ids.Values -contains $id) { throw "Invalid job ID for $stage" }
+  $ids[$stage] = $id
+  if ($stage -ne 'upload') {
+    Wait-SmokeFile "files/hold-$stage"
+    Invoke-SmokeDevice shell am force-stop app.cloudspace.smoke
+    $job = Read-SmokeJob $id
+    if ($job.state -ne 'running' -or $job.next -ne 3 -or $job.done -ne 10485760) {
+      throw "$stage did not persist the two-part checkpoint"
+    }
+    if ($stage -eq 'copy') {
+      if (!$job.pendingPut -or $job.copyFrom -ne $ids.upload) { throw 'Missing ambiguous PUT' }
+      Invoke-SmokeDevice shell run-as app.cloudspace.smoke test -f files/receipt3
+    } else {
+      $tail = Invoke-SmokeDevice shell run-as app.cloudspace.smoke stat -c %s "no_backup/transfers/$id/content.partial"
+      if ([long]$tail -le $job.done -or $job.version -ne $ids.copy) { throw 'Missing interrupted download tail' }
+    }
+    Write-Output "PASS interrupted $stage at $($job.done) bytes"
+    Start-SmokeStage recover
+  }
+  for ($i=0; $i -lt 150; $i++) {
+    Start-Sleep -Seconds 3
+    $job = Read-SmokeJob $id
+    if ($job.state -eq 'complete') { break }
+    if ($job.state -ne 'running') { throw "$stage stopped: $($job.state)" }
+  }
+  if ($job.state -ne 'complete' -or $job.done -ne 20971643) { throw "Incomplete $stage" }
+  Write-Output "PASS $stage $id $($job.done) bytes"
+}
 $hash = Invoke-SmokeDevice shell run-as app.cloudspace.smoke sha256sum "no_backup/transfers/$id/content"
 if ($hash -notmatch '^32f0d95b0f2e8e827c59e09ae641d5fa1b4ea7be0d9b9d11ac5440440f359c5e ') { throw 'Download mismatch' }
 Write-Output "PASS independent copy and download $hash"

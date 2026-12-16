@@ -44,11 +44,24 @@ The app APK was tested separately with a disposable JS entry substituting a synt
 - The Kotlin/JVM Tink harness decrypted an independently re-encrypted part, rejected the old key and identical context, and rejected damaged input.
 - Run `tests/android/run-copy-smoke.ps1 -Serial emulator-5586` against a disposable emulator with ANDROID_HOME set and the Gradle dependencies cached. It clears only the test package and uses an in-process HTTPS fixture.
 
-The API 34 fixture completed the five-part source upload. The emulator disconnected while starting the copy, leaving the persisted job with no active WorkManager request. Queue recovery now requests KEEP for running or cancelling jobs. The full Android copy and download sequence and post-reboot resumption still need verification. The separate storage team’s hosted checks are described in storage/README.md. No hosted tests ran during this change.
+### Android interrupted transfers, 2026-12-16
+
+An API 34 x86_64 emulator ran the native WorkManager queue with synthetic HTTPS requests. The compiled transfer, worker, transport, layout and encryption sources matched the checkout byte for byte. The fixture used one stable content key per version and served the requested encrypted byte range on each read. The APK was built offline in a cached Gradle project and the PowerShell test driver ran against that APK.
+
+The earlier disconnect left a zero-byte source-ID file in the synthetic provider. Restoring the provider's source ID from its saved version allowed the existing copy job to complete without a new enqueue. The following independent run started with cleared fixture data and required no manual repairs.
+
+| Stage | Verified result |
+| --- | --- |
+| Upload | Five parts totaling 20,971,643 bytes reached verified completion. |
+| Copy | Android force-stopped the fixture after the third PUT was accepted, with the local checkpoint at 10,485,760 bytes and the response pending. After relaunch, the worker reconciled receipts 1–3 and continued at part 4. The copy had a new version, key and ciphertext. |
+| Download | The fixture was force-stopped with two parts committed and an uncommitted tail on disk. The observed GET sequence was 1, 2, 3, restart, 3, 4, 5. Only the final content and job record remained. |
+| Integrity | Independent device-side SHA-256 checks of the source and completed download both returned `32f0d95b0f2e8e827c59e09ae641d5fa1b4ea7be0d9b9d11ac5440440f359c5e`. |
+
+The controlled tests exercised process death and relaunch with a restored synthetic session. They did not exercise hosted authentication, provider credentials, a full-device reboot during a part, or app UI navigation. No production services were used for these tests.
 
 ## Remaining integration and verification
 
-- Hosted Auth, PostgREST, B2 multipart signing, cold-start token renewal, production verifier and real encrypted copies remain unverified. The memory-only session requires the app to re-establish a valid account before a cold worker can resume. Legacy cache migration and the sharing adapter remain open.
+- Hosted Auth, PostgREST, B2 multipart signing, cold-start token renewal, production verifier and live provider copies were outside this Android fixture. Separate hosted checks are documented in storage/README.md. The memory-only session requires the app to re-establish a valid account before a cold worker can resume. Legacy cache migration and the sharing adapter remain open.
 - File purge requests retain quota and locators until worker confirmation. Provider cleanup and thumbnail removal still need a staging run. Retention scheduling and the proposed 30-day setting await approval.
 - Paging was tested for correctness. Production query plans, deep-offset latency, substring index use, backfill lock time and throughput still need measurements with representative staging data. The optional trigram index is created when PostgreSQL supplies the extension.
 - Existing diagnostic, account and storage branches retain their own release gates. Production access in this session was limited to a read-only policy catalog query.
