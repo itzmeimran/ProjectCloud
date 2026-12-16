@@ -59,7 +59,7 @@ async function run(){
       create table auth.mfa_factors(user_id uuid,status text,factor_type text);
       create function auth.jwt() returns jsonb language sql stable as $$ select current_setting('request.jwt.claims',true)::jsonb $$;`)
     await sql('supabase/migrations/20261216035959_account_security.sql')
-    await sql('supabase/migrations/20261216043500_file_management.sql')
+    await sql('supabase/migrations/20261216061325_file_management.sql')
     await sql('supabase/tests/file_management.sql')
     const sid=crypto.randomUUID(), left=crypto.randomUUID(),right=crypto.randomUUID()
     await a.query('update auth.users set email_confirmed_at=now() where id=$1',[owner])

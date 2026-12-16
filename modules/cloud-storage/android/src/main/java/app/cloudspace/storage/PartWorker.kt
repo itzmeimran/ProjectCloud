@@ -103,6 +103,9 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 if (cm?.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)!=true)
                     return Result.retry()
             }
+            // WorkManager may start before Supabase restores an unlocked session.
+            if (Transfers.session?.accessTokenFor(UUID.fromString(job.getString("account")))==null)
+                return Result.retry()
             if (uploading) upload() else download()
             Transfers.next(c,id,job,if (job.optBoolean("verifying")) 30L else 0L)
             return Result.success()

@@ -11,11 +11,12 @@ export interface QueueStatus {
   total: number;
   done: number;
   speed?: number;
+  verifying?: boolean;
 }
 interface NativeQueue {
   enqueue(request: string): Promise<string>;
   status(id: string): Promise<string>;
-  command(id: string, action: "pause" | "resume" | "cancel"): Promise<void>;
+  command(id: string, action: "pause" | "resume" | "retry" | "cancel"): Promise<void>;
 }
 function queue() {
   const { requireOptionalNativeModule } =
@@ -89,7 +90,10 @@ export async function readQueue(job: Transfer): Promise<Transfer> {
   return {
     ...job,
     status: states[s.state],
-    speed: s.speed,
+    speed: s.verifying ? 0 : s.speed,
+    transferredBytes: s.done,
+    verifying: s.verifying,
+    file: s.total ? { ...job.file, size: s.total } : job.file,
     progress:
       s.state === "complete"
         ? 100
@@ -100,7 +104,7 @@ export async function readQueue(job: Transfer): Promise<Transfer> {
 }
 export async function controlQueue(
   id: string,
-  action: "pause" | "resume" | "cancel",
+  action: "pause" | "resume" | "retry" | "cancel",
 ) {
   await queue().command(id, action);
 }

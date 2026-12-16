@@ -16,6 +16,8 @@ export interface Transfer {
   group?: { id: string; name: string };
   speed?: number;
   measuredAt?: number;
+  transferredBytes?: number;
+  verifying?: boolean;
   id: string;
   file: Entry;
   direction: "Upload" | "Download";
@@ -278,7 +280,7 @@ export const workspace: WorkspaceService = {
   async pause(id) {
     const job = useWorkspace.getState().jobs.find((j) => j.id === id);
     if (!job) throw Error("Transfer unavailable.");
-    await controlQueue(id, job.status === "Paused" ? "resume" : "pause");
+    await controlQueue(id, job.status === "Failed" ? "retry" : job.status === "Paused" ? "resume" : "pause");
     const next = await readQueue(job);
     await commit((s) => ({
       jobs: s.jobs.map((j) => (j.id === id ? next : j)),

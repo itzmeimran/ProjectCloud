@@ -1,11 +1,12 @@
+import { worker } from "./jobs.ts";
 import postgres from "npm:postgres@3.4.7";
 import { createClient } from "npm:@supabase/supabase-js@2.99.1";
 import { layout, encode, generate, open, seal } from "./format.mjs";
 import * as b2 from "./b2.ts";
 
-const db = postgres(Deno.env.get("CLOUD_STORAGE_DATABASE_URL")!, { prepare:false,max:2,
+const db = postgres((Deno.env.get("CLOUD_STORAGE_DATABASE_URL") || Deno.env.get("SUPABASE_DB_URL"))!, { prepare:false,max:2,
   ssl:"verify-full", onnotice:()=>{} });
-const roots = JSON.parse(Deno.env.get("CLOUD_STORAGE_ROOTS")!);
+const roots = JSON.parse(Deno.env.get("CLOUD_STORAGE_ROOTS") || "{}");
 const activeKey = Deno.env.get("CLOUD_STORAGE_ACTIVE_KEY")!;
 const response = (status:number, data:unknown) => Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 async function actor(token:string) {
@@ -27,6 +28,9 @@ const spec = (f:ReturnType<typeof layout>) => ({owner:f.owner,version:f.version,
 Deno.serve(async req => {
   if (req.method !== "POST") return response(405,{});
   try {
+    if(!activeKey || typeof roots[activeKey]!=="string" || atob(roots[activeKey]).length!==32)
+      return response(503,{error:"Key configuration unavailable"});
+    if(req.headers.has("x-worker"))return response(200,await worker(db,roots,activeKey,req));
     const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
     if (!token) return response(401,{});
     const subject = await actor(token);
@@ -59,6 +63,17 @@ Deno.serve(async req => {
       if (action==="status" && (!r || r.user_id!==subject)) return {status:"missing"};
       if (!r) throw Error("Denied");
       const f = layoutOf(r);
+      if (action === "review") {
+        if (r.status!=="complete") throw Error("Denied");
+        const claims=JSON.parse(atob(token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")));
+        const now=Date.now()/1000;
+        if(claims.aal!=="aal2"||!claims.amr?.some((m:{method:string;timestamp:number})=>
+          m.method==="totp" && m.timestamp>=now-300 && m.timestamp<=now+15))throw Error("Denied");
+        const [available]=await tx`select 1 from public.cloud_objects where item_id=${id} and deleting_at is null and b2_version=${r.verified_version}`;
+        if(!available)throw Error("Unavailable");
+        await tx`select cloud_private.redeem_review(${subject},${data.ticket},${id},${r.verified_version})`;
+        return {review:true,row:r};
+      }
       if (action === "read") {
         const [access] = await tx`with recursive path as (
           select i.id,i.owner_id,i.parent_id,i.trashed_at from public.cloud_items i where id=${id}
@@ -67,7 +82,7 @@ Deno.serve(async req => {
         ) select case when ${subject}::uuid=${r.user_id} then 180 else (
           select max(least(180,extract(epoch from coalesce(s.expires_at,now()+interval '3 minutes')-now())))
           from public.cloud_shares s join path p on p.id=s.item_id and p.owner_id=s.owner_id
-          where s.recipient_id=${subject} and (s.expires_at is null or s.expires_at>now())
+          where s.item_id=${id} and s.recipient_id=${subject} and (s.expires_at is null or s.expires_at>now())
         ) end as ttl from public.cloud_objects o where o.item_id=${id} and o.deleting_at is null
         and o.b2_version=${r.verified_version} and not exists(select from path where trashed_at is not null)`;
         const ttl = Math.floor(Number(access?.ttl));
@@ -132,6 +147,22 @@ Deno.serve(async req => {
       await tx`update cloud_private.file_envelopes set candidate_version=${verified} where version_id=${id}`;
       return {verifying:true};
     });
+    if ("review" in result && result.review && result.row) {
+      const row=result.row;
+      let issued=false;
+      try {
+        const f=layoutOf(row);
+        const url=await b2.signRead(row.object_key,row.verified_version,60);
+        const dek=await keyFor(f,row);
+        issued=true;
+        return response(200,{...spec(f),url,dek,sha256:row.source_sha256});
+      } finally {
+        await db.begin(async tx=>{
+          await tx`set local role service_role`;
+          await tx`select cloud_private.record_review(${data.ticket},${issued})`;
+        });
+      }
+    }
     return response(200,result);
   } catch { return response(409,{error:"Storage request unavailable"}); }
 });

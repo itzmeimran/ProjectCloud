@@ -5,7 +5,7 @@ async function test() {
   const db = new PGlite();
   try {
     await db.exec("create role anon;create role authenticated;create role service_role bypassrls;create table cloud_items(owner_id uuid,id uuid,primary key(owner_id,id))");
-    await db.exec(fs.readFileSync("supabase/migrations/20261216050000_media_derivatives.sql","utf8"));
+    await db.exec(fs.readFileSync("supabase/migrations/20261216061425_media_derivatives.sql","utf8"));
     const owner="00000000-0000-4000-8000-000000000001",item="00000000-0000-4000-8000-000000000002";
     await db.query("insert into cloud_items values($1,$2)",[owner,item]);
     const insert="insert into cloud_private.media_derivatives(owner_id,item_id,source_version,edge) values($1,$2,'v1',256)";
