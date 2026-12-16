@@ -15,6 +15,7 @@ $dir='/data/local/tmp/'+$out.Name
 adb -s $Serial shell mkdir $dir
 adb -s $Serial push "$out/media.jar" "$dir/media.jar"
 adb -s $Serial push "$repo/src/assets/motion-study.mp4" "$dir/sample.mp4"
+adb -s $Serial push "$repo/src/assets/studio-tone.mp3" "$dir/sample.mp3"
 adb -s $Serial shell chmod 444 "$dir/media.jar"
 adb -s $Serial shell "CLASSPATH=$dir/media.jar app_process /system/bin app.projectcloud.media.MediaSmokeKt $dir"
 exit $LASTEXITCODE

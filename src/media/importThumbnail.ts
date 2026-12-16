@@ -1,11 +1,10 @@
 import type { Entry } from "../library/model";
-import { localUri } from "../library/media";
+
 import {
   generateThumbnail,
   ThumbnailQueue,
   type DerivativeStore,
 } from "./derivatives";
-import { nativeMedia } from "./native";
 
 const queue = new ThumbnailQueue(2);
 let binding:
@@ -28,7 +27,10 @@ export function thumbnailAfterImport(
   version: string,
   file: Entry,
 ) {
-  const engine = nativeMedia;
+  const { nativeMedia: engine } =
+    require("./native") as typeof import("./native");
+  const { localUri } =
+    require("../library/media") as typeof import("../library/media");
   const uri = localUri(file.uri);
   const kind =
     file.kind === "document" && /\.pdf$/i.test(file.name) ? "pdf" : file.kind;

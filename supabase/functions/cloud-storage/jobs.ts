@@ -40,7 +40,14 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
         (not u.cleanup_pending and e.key_id<>${active}) or
         (t.status in ('queued','running') and e.candidate_version is not null))
       order by e.next_check limit 1 for update of e skip locked`;
-    if(!row)return {idle:true};
+    if(!row){
+      await tx`delete from cloud_private.media_derivatives where status='reserved' and created_at<now()-interval '24 hours' and lease_until<now()`;
+      const [expired]=await tx`select object_key from cloud_private.media_cleanup where after_time<=now() order by after_time limit 1 for update skip locked`;
+      if(!expired)return {idle:true};
+      await b2.cleanup(expired.object_key);
+      await tx`delete from cloud_private.media_cleanup where object_key=${expired.object_key}`;
+      return {cleaned:true};
+    }
     await tx`update cloud_private.file_envelopes set next_check=now()+interval '15 minutes' where version_id=${row.version_id}`;
     return row;
   });

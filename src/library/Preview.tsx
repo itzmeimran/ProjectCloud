@@ -1,3 +1,4 @@
+import { useRemoteOriginal } from "../media/useRemoteOriginal";
 import { useLocalOriginal } from "../media/useLocalOriginal";
 import { manage } from "../services/library";
 import { Lightbox } from "./Lightbox";
@@ -22,7 +23,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
       preview?.id === route.params.id
         ? preview
         : live.find((x) => x.id === route.params.id);
-  const f = useLocalOriginal(selected);
+  const f = useRemoteOriginal(useLocalOriginal(selected));
   const [menu, setMenu] = useState(false);
   if (!f)
     return (
@@ -59,17 +60,29 @@ export function Preview({ route, navigation }: Props<"Preview">) {
               onPress={() => nativeMedia?.openDocument(f.uri!).catch(report)}
             />
           )}
-          {nativeMedia && f.uri?.startsWith("content://") && (
-            <Action
-              title="Open original with…"
-              onPress={() => nativeMedia?.openExternal(f.uri!).catch(report)}
-            />
+          {nativeMedia &&
+            f.uri &&
+            (f.uri.startsWith("content://") ||
+              (f.uri.startsWith("file://") && !!f.owner)) &&
+            !f.uri.includes(".privateMedia/") && (
+              <Action
+                title="Open original with…"
+                onPress={() =>
+                  nativeMedia
+                    ?.openExternal(f.uri!, f.name.split(".").pop() ?? "")
+                    .catch(report)
+                }
+              />
+            )}
+          {!(nativeMedia && localUri(f.uri) && /\.pdf$/i.test(f.name)) && (
+            <>
+              <FileText size={30} color={c.accent} />
+              <Label>
+                {f.excerpt ??
+                  "Content preview unavailable for this file. Its details and library actions are available below."}
+              </Label>
+            </>
           )}
-          <FileText size={30} color={c.accent} />
-          <Label>
-            {f.excerpt ??
-              "Content preview unavailable for this file. Its details and library actions are available below."}
-          </Label>
         </View>
       )}
       <View style={[layout.row, { flexWrap: "wrap" }]}>
@@ -80,7 +93,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
             manage({ type: "favorite", ids: [f.id] }, [f])
               .then(() =>
                 useWorkspace.setState({
-                  preview: { ...f, favorite: !f.favorite },
+                  preview: { ...(selected ?? f), favorite: !f.favorite },
                 }),
               )
               .catch(report)

@@ -71,7 +71,7 @@ import {
 } from "../ui";
 import { Entry, formatSize } from "./model";
 import { Home, AddMode } from "./Home";
-import { imageAspect, picture } from "./media";
+import { imageAspect } from "./media";
 import { BrandMark } from "../BrandMark";
 import { Controls } from "./Controls";
 import { Account } from "../profile/Account";
@@ -196,7 +196,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       parent:
         photo && collection === "Albums" ? album : location || folder || null,
       term: query.trim(),
-      ordering: photo || tab === "Home" ? "Created" : sort,
+      ordering: photo && collection==="Recent" ? "Accessed" : photo || tab === "Home" ? "Created" : sort,
       category:
         photo && collection === "Videos"
           ? "video"
@@ -224,6 +224,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       : photo
         ? page.entries.filter(
             (f) =>
+              (collection !== "Recent" || !!f.accessed) &&
               (collection !== "Favorites" || f.favorite) &&
               (collection !== "Videos" || f.kind === "video") &&
               (collection !== "Screenshots" || /screenshot/i.test(f.name)) &&
@@ -250,8 +251,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       });
     else {
       const index=listing.findIndex(item=>item.id===f.id);
-        const jobs=useWorkspace.getState().jobs;
-        const neighbors=listing.slice(Math.max(0,index-48),index+49).filter(item=>item.kind==="image" && (!!picture(item) || jobs.some(j=>j.direction==="Download" && j.status==="Complete" && j.file.id===item.id)));
+        const neighbors=listing.slice(Math.max(0,index-48),index+49).filter(item=>item.kind==="image" && !item.trashed && !item.deletionPending);
         useWorkspace.setState({ preview:f,mediaNeighbors:neighbors });
       if (f.shared !== "with")
         workspace.tag(f.id, { accessed: Date.now() }).catch(report);
@@ -682,6 +682,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         <FlatList
           key={mode + group}
           data={rows}
+          windowSize={5}
+          maxToRenderPerBatch={6}
+          initialNumToRender={8}
           refreshing={page.busy}
           onRefresh={page.refresh}
           ListFooterComponent={<PageNavigation page={page} />}
