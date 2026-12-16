@@ -16,6 +16,7 @@ Expo generates the Android project on first run. The debug application uses Metr
 | Command | Purpose |
 | --- | --- |
 | `npm run android` | Generate, compile, install and launch the Android development app |
+| `npm run apk` | Build the standalone ARM64 test APK locally on Windows using the generated Android project. The Gradle cache, temporary files and finished APK go under `D:\ProjectCloud-build`. |
 | `npm start` | Start Metro |
 | `npm run type-check` | Check strict TypeScript types |
 | `npm run lint` | Run Expo ESLint |

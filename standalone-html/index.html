@@ -1188,7 +1188,51 @@ function trashPage() {
   }).join('');
   return intro+(choosing?'':b('emptyTrash','Empty trash','link'))+'<div class="filecard">'+rows+'</div>';
 }
-function profile(){return '<h1>Profile</h1><div class="panel block row"><span class="avatar">'+esc(initials())+'</span><div class="grow"><strong>'+esc(db.name)+'</strong><span class="meta">'+esc(db.email)+'</span></div>'+ib('editProfile','edit','Edit profile')+'</div>'+[['Account',['Account settings','Security and privacy','Connected devices','Login activity']],['Your cloud',['Storage','Offline files','Trash','Upload queue']],['Preferences',['Appearance','Notification preferences','Automatic backup','Language']],['Support',['Help and support','Privacy policy','Terms','Replay onboarding','Log out']]].map(([group,list])=>section(group)+'<div class="filecard settings-list">'+list.map(t=>row('setting',t,({'Storage':'disk','Trash':'trash','Security and privacy':'lock','Offline files':'offline','Appearance':'sun','Upload queue':'upload','Replay onboarding':'cloud'}[t]||'settings'),t)).join('')+'</div>').join('')}
+function avatarMarkup(photo) {
+  return '<span class="avatar">'+(photo ? '<img alt="Profile picture" style="width:100%;height:100%;object-fit:cover;border-radius:50%" src="'+esc(photo)+'">' : esc(initials()))+'</span>';
+}
+function editProfile() {
+  let draft = db.avatar, pending = false;
+  const picker = '<div class="row"><div id="avatarPreview">'+avatarMarkup(draft)+'</div><label class="field grow">Upload profile picture<input id="avatarFile" type="file" accept="image/jpeg,image/png,image/webp"></label></div><p class="meta">JPG, PNG or WebP, up to 10 MB.</p>';
+  form('Edit profile', picker+field('Name','name',db.name,'text','required maxlength="50"')+field('Email address','email',db.email,'email','required'),'Save changes', d => {
+    if (pending) return 'Preparing your picture…';
+    if (!d.name.trim()) return 'Enter your name.';
+    const updated = {...db, name:d.name.trim(), email:d.email, avatar:draft};
+    if (accountAccess(0).status !== 'Active') return 'This account is unavailable.';
+    try { localStorage.setItem('cloudspace-v1', JSON.stringify(updated)); }
+    catch { return 'Could not save your changes on this device.'; }
+    db = updated;
+    closeSheet(); render(); toast('Profile updated');
+  });
+  const input = $('#avatarFile'), preview = $('#avatarPreview'), error = $('#formerr');
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file) return;
+    pending = true;
+    input.disabled = true;
+    error.textContent = '';
+    let url;
+    try {
+      if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 10*1024*1024)
+        throw Error('Choose a JPG, PNG or WebP up to 10 MB.');
+      const image = new Image();
+      image.src = url = URL.createObjectURL(file);
+      await image.decode();
+      const side = Math.min(image.width,image.height), canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 256;
+      canvas.getContext('2d').drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,256,256);
+      draft = canvas.toDataURL('image/png');
+      preview.innerHTML = avatarMarkup(draft);
+    } catch (e) {
+      input.value = '';
+      error.textContent = e instanceof DOMException ? 'Could not read this picture.' : e.message;
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+      pending = false; input.disabled = false;
+    }
+  };
+}
+function profile(){return '<h1>Profile</h1><div class="panel block row">'+avatarMarkup(db.avatar)+'<div class="grow"><strong>'+esc(db.name)+'</strong><span class="meta">'+esc(db.email)+'</span></div>'+ib('editProfile','edit','Edit profile')+'</div>'+[['Account',['Account settings','Security and privacy','Connected devices','Login activity']],['Your cloud',['Storage','Offline files','Trash','Upload queue']],['Preferences',['Appearance','Notification preferences','Automatic backup','Language']],['Support',['Help and support','Privacy policy','Terms','Replay onboarding','Log out']]].map(([group,list])=>section(group)+'<div class="filecard settings-list">'+list.map(t=>row('setting',t,({'Storage':'disk','Trash':'trash','Security and privacy':'lock','Offline files':'offline','Appearance':'sun','Upload queue':'upload','Replay onboarding':'cloud'}[t]||'settings'),t)).join('')+'</div>').join('')}
 function initials(){return db.name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()}
 const authPages=['Splash','Onboarding','Welcome','Sign up','Log in','Email verification','OTP verification','Forgot password','Reset password','Biometric setup','Account created'];
 function render(){theme();
@@ -1206,7 +1250,7 @@ if (photoOpen) return renderPhotoViewer(currentPhoto);
 let p=r.page,auth=authPages.includes(p)||p==='Session expired',top=tabs.includes(p)&&!r.folder,content=p==='Home'?home():p==='Photos'?photos():p==='Profile'?profile():p==='Preview'?preview():p==='Storage'?storage():p==='Trash'?trashPage():['Files','Search','Shared','Favorites','Offline files','Recent files','Recent uploads'].includes(p)?library():p==='Session expired'?sessionView():auth?authView():extraView();
 let nav=auth?'':'<nav class="nav" aria-label="Main navigation">'+tabs.map((t,i)=>b('tab',icon(tabIcons[i])+'<span>'+t+'</span>',(t===(tabs.includes(p)?p:navStack.findLast?.(x=>tabs.includes(x.page))?.page))?'active':'',t)).join('')+'</nav>';
 const inSelection = !auth && (r.selecting || sel.size > 0);
-const header = inSelection ? selectionBar() : (top||p==='Splash'?'<span class="brand">'+logomark+'CloudSpace</span>':ib('back','back','Go back')+'<span class="brand" style="font-size:16px">CloudSpace</span>')+(!auth?ib('go','bell','Notifications','Notifications')+(p==='Home'?'<button type="button" class="ibtn" data-act="tab" data-v="Profile" aria-label="Open profile"><span class="avatar">'+esc(initials())+'</span></button>':''):'');
+const header = inSelection ? selectionBar() : (top||p==='Splash'?'<span class="brand">'+logomark+'CloudSpace</span>':ib('back','back','Go back')+'<span class="brand" style="font-size:16px">CloudSpace</span>')+(!auth?ib('go','bell','Notifications','Notifications')+(p==='Home'?'<button type="button" class="ibtn" data-act="tab" data-v="Profile" aria-label="Open profile">'+avatarMarkup(db.avatar)+'</button>':''):'');
 $('#app').innerHTML='<header>'+header+'</header>'+(!navigator.onLine?(queue.some(q=>q.status==='Offline')&&p!=='Upload queue'?b('go',icon('offline')+'Uploads waiting for internet · View queue','notice','Upload queue'):'<div class="notice">'+icon('offline')+'Offline · Saved files are available</div>'):'')+(queue.some(q=>q.status==='Uploading')&&p!=='Upload queue'?b('go','Upload in progress · View queue','notice','Upload queue'):'')+'<div class="scroll" tabindex="-1">'+content+'</div>'+nav+(!auth&&!inSelection&&tabs.includes(p)&&p!=='Profile'?b('upload',icon('plus')+'<span class="sr">Add files or folders</span>','fab'):'');$('.nav .active')?.setAttribute('aria-current','page');$('.scroll').scrollTop=r.scroll||0;if(p==='Search'&&!query&&!inSelection)$('#q')?.focus({preventScroll:true});if(p==='Splash')setTimeout(()=>{if(r.page==='Splash')go('Onboarding',{step:0})},800)}
 
 </script><script>let authEmail='',authName='',authFlow='signup',pendingPlan=0;
@@ -1264,7 +1308,7 @@ case 'finishAuth':return completeAuth();
 case 'setting':return settingsAction(v);
 case 'theme':return setTheme(v);
 case 'language':db.lang=v;save();render();return toast('Language preference saved');
-case 'editProfile':return form('Edit profile',field('Name','name',db.name,'text','required maxlength="50"')+field('Email address','email',db.email,'email','required'),'Save changes',d=>{if(!d.name.trim())return 'Enter your name.';db.name=d.name.trim();db.email=d.email;save();closeSheet();render();toast('Profile updated')});
+case 'editProfile':return editProfile();
 case 'changePass':return form('Change demo password',field('New password','pw','','password','required minlength="8"')+field('Confirm password','repeat','','password','required'),'Change password',d=>{if(d.pw!==d.repeat)return 'Both passwords must match.';closeSheet();note('Demo password changed');toast('Demo password changed')});
 case 'deleteAccount':return confirmBox('Delete demo account?','This clears your local changes and signs you out.','Delete account',()=>{db=initial();db.logged=false;save();tab('Welcome')});
 case 'device':if(v==='This device')return toast('You are using this device');return confirmBox('Disconnect device?',v+' will be removed from connected devices.','Disconnect',()=>{db.devices=db.devices.filter(x=>x!==v);save();closeSheet();render()});

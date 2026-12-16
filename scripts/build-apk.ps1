@@ -1,0 +1,25 @@
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$buildRoot = 'D:\ProjectCloud-build'
+$env:GRADLE_USER_HOME = Join-Path $buildRoot 'gradle'
+$env:TEMP = Join-Path $buildRoot 'temp'
+$env:TMP = $env:TEMP
+$env:NODE_ENV = 'production'
+$output = Join-Path $buildRoot 'apk'
+New-Item -ItemType Directory -Force -Path $env:GRADLE_USER_HOME,$env:TEMP,$output | Out-Null
+
+Push-Location (Join-Path $root 'android')
+try {
+    & .\gradlew.bat :app:assembleRelease '-PreactNativeArchitectures=arm64-v8a' '-Pandroid.injected.build.abi=arm64-v8a' --project-cache-dir (Join-Path $buildRoot 'project-cache')
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+    $redirect = Get-Item 'app/build/intermediates/apk_ide_redirect_file/release/createReleaseApkListingFileRedirect/redirect.txt'
+    $listing = (Get-Content $redirect.FullName | Where-Object { $_ -like 'listingFile=*' }) -replace '^listingFile=', ''
+    $metadata = Get-Item (Join-Path $redirect.DirectoryName $listing)
+    $filename = (Get-Content $metadata.FullName -Raw | ConvertFrom-Json).elements[0].outputFile
+    $apk = Join-Path $output 'project-cloud-arm64.apk'
+    Copy-Item -LiteralPath (Join-Path $metadata.DirectoryName $filename) -Destination $apk
+    Write-Output $apk
+} finally {
+    Pop-Location
+}
