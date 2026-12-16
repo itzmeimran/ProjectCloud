@@ -5,6 +5,7 @@ declare
  u uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid();
  home uuid:=gen_random_uuid(); nested uuid:=gen_random_uuid(); file_id uuid:=gen_random_uuid();
  destination uuid:=gen_random_uuid(); hidden uuid:=gen_random_uuid(); snap jsonb; target_child uuid;
+ encrypted uuid:=gen_random_uuid(); locator text;
 begin
  update cloud_private.settings set registration_mode='open';
  insert into auth.users(id,email_confirmed_at) values(u,now()),(outsider,now());
@@ -93,6 +94,25 @@ begin
  perform cloud_manage('purge',array[destination]);
  assert not exists(select from public.cloud_items where id=destination);
  reset role;
+ -- Exercise the integrated storage boundary using a synthetic verifier receipt.
+ update cloud_private.settings set uploads_enabled=true;
+ set local role service_role;
+ locator:=cloud_private.reserve(u,encrypted,home,'Verified.pdf','document',1024,1080);
+ insert into cloud_private.file_envelopes(version_id,part_size,segment,key_id,wrapped,source_sha256)
+ values(encrypted,5242880,65536,'fixture',encode(decode(repeat('00',40),'hex'),'base64'),repeat('a',64));
+ assert cloud_private.finish(u,encrypted,locator,'fixture-version',1080,true);
+ reset role;
+ set local role authenticated;
+ assert not has_table_privilege('authenticated','cloud_private.file_envelopes','select');
+ perform cloud_manage('move',array[encrypted],nested);
+ perform cloud_manage('rename',array[encrypted],null,'Renamed.pdf');
+ perform cloud_manage('trash',array[encrypted]);
+ assert (select count(*)=1 from cloud_browse('trash',null,'Renamed.pdf'));
+ perform cloud_manage('restore',array[encrypted]);
+ assert (select count(*)=1 from cloud_browse('folder',nested,'Renamed.pdf'));
+ reset role;
+ assert exists(select from cloud_private.file_envelopes e join public.cloud_objects o on o.item_id=e.version_id
+   where e.version_id=encrypted and o.object_key=locator and o.b2_version='fixture-version' and e.key_id='fixture');
  delete from auth.sessions where id=sid;
  set local role authenticated;
  assert not exists(select from cloud_browse('all'));

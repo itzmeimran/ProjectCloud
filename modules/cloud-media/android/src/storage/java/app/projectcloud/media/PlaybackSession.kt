@@ -1,10 +1,11 @@
 package app.projectcloud.media
 
 import app.cloudspace.storage.StorageSession
+import app.cloudspace.storage.Transfers
 import java.net.URL
 import java.util.UUID
 
-/** In-memory fallback for playback until the transfer engine registers its own session. */
+/** The unlocked workspace supplies the same short-lived identity to transfers and playback. */
 class PlaybackSession(override val endpoint:URL, val account:UUID):StorageSession {
   @Volatile private var token:String?=null
   @Volatile private var expiry=0L
@@ -26,10 +27,13 @@ class PlaybackSession(override val endpoint:URL, val account:UUID):StorageSessio
       val session=active?.takeIf { it.account==subject && it.endpoint.toExternalForm()==endpoint }
         ?: PlaybackSession(url,subject)
       session.update(token,expiry)
+      if (active!==session) active?.token=null
       active=session
+      Transfers.session=session
     }
     @Synchronized fun clear() {
       active?.token=null
+      if (Transfers.session===active) Transfers.session=null
       active=null
       PrivatePlayback.epoch++
     }

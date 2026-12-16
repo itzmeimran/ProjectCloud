@@ -40,7 +40,7 @@ function bytes(n: number) {
   );
 }
 function sent(j: Transfer) {
-  return Math.floor((j.file.size * j.progress) / 100);
+  return j.transferredBytes ?? Math.floor((j.file.size * j.progress) / 100);
 }
 function aggregate(jobs: Transfer[]) {
   const included = jobs.filter((j) => j.status !== "Cancelled");
@@ -247,8 +247,11 @@ function Progress({
       {active && (
         <View style={{ alignItems: "flex-end" }}>
           <Label muted size={12}>
-            Simulated speed ·{" "}
-            {speed ? bytes(Math.round(speed)) + "/s" : "Measuring…"}
+            {jobs.some((job) => job.verifying) && done >= total
+              ? "Verifying upload…"
+              : speed
+                ? bytes(Math.round(speed)) + "/s · " + Math.ceil((total - done) / speed) + "s left"
+                : "Measuring…"}
           </Label>
         </View>
       )}
@@ -280,7 +283,8 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
     (j) => j.direction === "Upload" && j.file.kind !== "folder",
   );
   function item(j: Transfer) {
-    const f = files.find((f) => f.id === j.file.id && !f.trashed);
+    const f = files.find((f) => f.id === j.file.id) ??
+      (j.direction === "Download" ? j.file : undefined);
     return (
       <View style={{ gap: 10, paddingBottom: 10 }}>
         <Label strong>{j.file.name}</Label>
@@ -317,7 +321,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
               />
             </>
           )}
-          {j.status === "Complete" && f && (
+          {j.status === "Complete" && f && !f.trashed && (
             <Action
               small
               plain
@@ -331,7 +335,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
               plain
               title="Retry"
               onPress={() =>
-                workspace.transfer(j.direction, [j.file]).catch(report)
+                workspace.pause(j.id).catch(report)
               }
             />
           )}

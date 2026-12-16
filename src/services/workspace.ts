@@ -1,4 +1,4 @@
-import { enqueue, readQueue, controlQueue } from "./libraryQueue";
+import { restoreQueue, enqueue, readQueue, controlQueue } from "./libraryQueue";
 import * as library from "./library";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
 import type { Mode } from "../library/Browse";
@@ -16,6 +16,8 @@ export interface Transfer {
   group?: { id: string; name: string };
   speed?: number;
   measuredAt?: number;
+  transferredBytes?: number;
+  verifying?: boolean;
   id: string;
   file: Entry;
   direction: "Upload" | "Download";
@@ -211,6 +213,21 @@ export interface WorkspaceService {
     >,
   ): Promise<void>;
 }
+export async function recoverTransfers(account: string) {
+  const ticket = generation;
+  if (owner !== account) return;
+  const before = useWorkspace.getState().jobs;
+  const recovered = await restoreQueue(account, before);
+  if (ticket !== generation || owner !== account) return;
+  const previous = new Map(before.map(job => [job.id, job]));
+  await commit(state => {
+    // Preserve any enqueue or status changes made while native storage was read.
+    const changed = state.jobs.filter(job => previous.get(job.id) !== job);
+    const ids = new Set(changed.map(job => job.id));
+    return { jobs: [...changed, ...recovered.filter(job => !ids.has(job.id))] };
+  });
+}
+
 export const workspace: WorkspaceService = {
   load: validate,
   async change(command) {
@@ -278,7 +295,7 @@ export const workspace: WorkspaceService = {
   async pause(id) {
     const job = useWorkspace.getState().jobs.find((j) => j.id === id);
     if (!job) throw Error("Transfer unavailable.");
-    await controlQueue(id, job.status === "Paused" ? "resume" : "pause");
+    await controlQueue(id, job.status === "Failed" ? "retry" : job.status === "Paused" ? "resume" : "pause");
     const next = await readQueue(job);
     await commit((s) => ({
       jobs: s.jobs.map((j) => (j.id === id ? next : j)),

@@ -15,8 +15,30 @@ test("secure queue preserves accepted jobs and reports a later network failure",
       if (requests.length === 2) throw Error("Network unavailable");
       return "native-job-id";
     },
-    status: async () =>
-      JSON.stringify({ state: "running", done: 15, total: 100, speed: 4 }),
+    list: async () => ["native-job-id", "foreign", "download"],
+    status: async (id: string) =>
+      JSON.stringify(
+        id === "download"
+          ? {
+              account: "isolated-account",
+              version: "download-version",
+              direction: "download",
+              state: "complete",
+              done: 720,
+              total: 720,
+              path: "/private/download",
+            }
+          : {
+              account:
+                id === "foreign" ? "another-account" : "isolated-account",
+              version: "version-id",
+              direction: "upload",
+              state: "running",
+              done: 15,
+              total: 100,
+              speed: 4,
+            },
+      ),
   };
   mock.method(
     loader,
@@ -32,7 +54,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     },
   );
   try {
-    const { enqueue, readQueue } = createRequire(__filename)(
+    const { enqueue, readQueue, restoreQueue } = createRequire(__filename)(
       "../src/services/libraryQueue",
     ) as typeof import("../src/services/libraryQueue");
     const root = makeEntry("Folder", "folder", null);
@@ -58,6 +80,15 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     assert.equal(requests[0].account, "isolated-account");
     assert.equal(jobs.length, 1);
     assert.equal((await readQueue(jobs[0])).progress, 15);
+    const restored = await restoreQueue("isolated-account", jobs);
+    assert.equal(restored.length, 2);
+    assert.equal(restored[1].status, "Complete");
+    assert.equal(restored[1].file.id, "download-version");
+    assert.equal(restored[1].transferredBytes, 720);
+    // Only the media module may authorize a completed download for preview.
+    assert.equal(restored[1].file.uri, undefined);
+    assert.equal(restored[0].file.id, "version-id");
+    assert.equal(restored[0].file.name, "one.pdf");
     await enqueue("isolated-account", false, "Download", [one], async (j) => {
       jobs.push(j);
     });

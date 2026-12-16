@@ -22,6 +22,7 @@ async function run() {
   await sql('supabase/migrations/20261216035959_account_security.sql')
   await sql('supabase/tests/account_security.sql')
   await sql('supabase/migrations/20261216043500_file_management.sql')
+  await sql('storage/schema/envelopes.sql')
   await sql('supabase/tests/file_management.sql')
   console.log('File management assertions passed')
   console.log('Account initialization, registration modes, MFA, session, deletion and isolation assertions passed')
