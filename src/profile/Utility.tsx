@@ -448,13 +448,12 @@ export function Utility({ route, navigation }: Props<"Utility">) {
                   onPress={() => workspace.cancel(j.id).catch(report)}
                 />
               ) : (
-                j.status !== "Complete" &&
-                j.status !== "Paused" && (
+                j.status === "Failed" && (
                   <Action
                     title="Retry"
 
                     onPress={() =>
-                      (j.status === "Failed" ? workspace.pause(j.id) : workspace.transfer(j.direction, [j.file])).catch(report)
+                      workspace.pause(j.id).catch(report)
                     }
                   />
                 )

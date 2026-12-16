@@ -34,4 +34,4 @@ Queue restoration enumerates the active account's native job IDs. The UI maps up
 
 ## Integration checkout
 
-The disposable database tests load storage/schema/envelopes.sql after file management. Coordinate the final envelope migration with the storage release before deployment.
+The disposable database tests load supabase/migrations/20261216061733_encrypted_storage.sql after file management.

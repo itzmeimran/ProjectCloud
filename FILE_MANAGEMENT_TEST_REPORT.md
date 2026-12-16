@@ -23,9 +23,13 @@ node supabase/tests/run.cjs
 node supabase/tests/concurrency.cjs
 ```
 
+## Android and storage checks on main
+
+The Kotlin storage round-trip harness passed encrypted part reads, cross-part seeking, renewal, retry, revocation, tamper rejection, thumbnail accounting and preservation of the original. Both database harnesses also passed with the storage release worktree’s proposed file, media, encrypted storage and media integration migrations substituted locally. No hosted database was modified.
+
 ## Secure-storage integration run
 
-The emulator results below refer to the isolated integration checkout before main adopted the shared playback and transfer session. The local integration checkout includes the Android module, storage function, worker and private envelope migration. Both PostgreSQL harnesses applied the envelope schema. On main they read storage/schema/envelopes.sql directly. The file test reserves and finalizes a synthetic encrypted upload, renames, moves, trashes and restores it, and checks the same locator, version and envelope key ID. Client tests covered restoration from native jobs and filtering a foreign account. Both storage format tests passed.
+The emulator results below refer to the isolated integration checkout before main adopted the shared playback and transfer session. The local integration checkout includes the Android module, storage function, worker and private envelope migration. Both PostgreSQL harnesses applied the envelope schema. On main they read supabase/migrations/20261216061733_encrypted_storage.sql directly. The file test reserves and finalizes a synthetic encrypted upload, renames, moves, trashes and restores it, and checks the same locator, version and envelope key ID. Client tests covered restoration from native jobs and filtering a foreign account. Both storage format tests passed.
 
 The default Windows new-architecture build failed in Ninja because the generated Safe Area Context C++ object path exceeded 260 characters. Shortening the CMake object path setting did not fix this. The x86_64 debug APK compiled and installed with the one-build override `-PnewArchEnabled=false`. The checked-in app retains its existing architecture settings.
 
@@ -39,4 +43,3 @@ The app APK was tested separately with a disposable JS entry substituting a synt
 - File purge requests retain quota and locators until worker confirmation. The worker must process the private queue and reconcile provider versions, thumbnails and encryption metadata. Retention scheduling and the proposed 30-day setting await approval.
 - Paging was tested for correctness. Production query plans, deep-offset latency, substring index use, backfill lock time and throughput still need measurements with representative staging data. The optional trigram index is created when PostgreSQL supplies the extension.
 - Existing diagnostic, account and storage branches retain their own release gates. Production access in this session was limited to a read-only policy catalog query.
-

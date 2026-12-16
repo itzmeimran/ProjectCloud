@@ -1,10 +1,10 @@
 # CloudSpace storage integration
 
-The isolated branch targets the quota and verified_storage migrations and the account session's cloud_account RPC. Review storage/schema/envelopes.sql together with those changes before assigning a migration number. Keep uploads disabled until the service, verifier, scheduled cleanup and account integration are provisioned together.
+Use the hosted migration sequence in supabase/migrations. File management, media derivatives, encrypted storage and the additive thumbnail integration follow account security. The cloud-storage function authenticates user requests via cloud_account and checks signed worker requests separately.
 
 ## Android
 
-Register Transfers.session in Application startup, including cold WorkManager starts. Supply the trusted HTTPS cloud-storage function URL and a fresh access token only when the requested UUID matches the active account. On sign-out pause that account's jobs and clear the adapter. The adapter must never log tokens, file keys or signed URLs. Set Transfers.maxConcurrent between 1 and 4. Each job transfers one part at a time. Different files can run concurrently.
+The unlocked workspace installs PlaybackSession for both transfers and media. A cold worker waits for a valid account-matched session. Reopen and unlock the app after process termination or device restart to restore authorization. The transfer limit defaults to two concurrent files with one part in flight per file.
 
 Use modules/cloud-storage from the Android import flow. Enqueue one job per selected file after resolving the destination folder. Use stable seekable file URIs or ACTION_OPEN_DOCUMENT content URIs with persistable read permission. For downloads pass the committed item UUID as version. Persist the returned job ID or restore IDs with list(account). Display done and total as logical bytes, speed as bytes per second and etaSeconds as an estimate. Only open the app-private path on complete. Manual commands use pause, resume, retry and cancel. A failed or expired remote reservation needs a fresh enqueue. Pauses retain the server's existing 24 hour expiry.
 
@@ -14,13 +14,13 @@ WorkManager schedules bounded part requests, subject to OS stops, backoff and co
 
 For the initial small deployment use randomly generated 32-byte roots held as backend secrets. CLOUD_STORAGE_ROOTS maps immutable key IDs to base64 roots. CLOUD_STORAGE_ACTIVE_KEY selects the current ID. Restrict deploy and secret access to trusted operators. This approach avoids a new fixed service fee but gives the function and verifier runtime access to wrapping material. A managed KMS offers stronger independent authorization and auditing at additional cost. Obtain approval before provisioning it.
 
-Store two independently protected encrypted offline copies of all root revisions under separate custody. Back up the envelope, object version, layout, source digest and owner mapping together. Test recovery against a pinned known object in an isolated environment. For rotation install both roots, change the active ID and repeat the rotate worker until no old envelopes remain. Retain old roots for the database backup retention period. Compromised file keys require new ciphertext and a new version.
+Store two independently protected encrypted offline copies of all root revisions under separate custody. Back up the envelope, object version, layout, source digest and owner mapping together. Test recovery against a pinned known object in an isolated environment. For rotation install both roots, switch the worker and hosted active IDs together and monitor scheduled rewrapping until no old file envelopes remain. Retain old roots for the database backup retention period. Compromised file keys require new ciphertext and a new version.
 
 ## Server
 
-Provide a private TLS database connection in CLOUD_STORAGE_DATABASE_URL with the ability to assume service_role, project Auth settings and the existing B2_KEY_ID and B2_APPLICATION_KEY secrets. Use a dedicated worker host with Java 21, Tink 1.20.0 and compiled EncryptedPart and VerifyObject on CLOUD_VERIFIER_CLASSPATH. Run storage/worker/run.ts from a trusted scheduler in verify, expire and cleanup modes. Each invocation selects one job. Monitor repeated failures and pending queue age. The worker independently authenticates each stream and compares the full SHA-256 before finish. Budget for the extra B2 read. The Edge handler carries metadata and scoped leases only.
+The Edge Function uses SUPABASE_DB_URL by default and assumes service_role inside each transaction. B2 credentials stay in Supabase. The Windows task CloudSpace encrypted storage verifier runs every minute while its user is logged in. It uses the DPAPI root under %LOCALAPPDATA%/CloudSpace, Deno, Java 21 and Tink 1.20.0. Run storage/worker/Run-StorageWorker.ps1 -Check to verify key agreement and database reachability. Each invocation claims up to ten jobs. It streams the pinned B2 version, checks all Tink tags and computes SHA-256 before requesting finalization. CloudSpace charges logical bytes and the extra verification read consumes provider bandwidth. The same signed worker handles expired reservations, multipart cleanup, rewrapping and derivative cleanup. Monitor worker_requests.used_at and Windows task results. The thumbnail budget defaults to zero until CLOUD_THUMBNAIL_BUDGET_BYTES is set.
 
-Privileged access remains gated pending a separate content-review role, fresh AAL2, independently approved case and reason, exact version scope, one-use expiry and an external append-only audit sink. Require a durable authorization event before backend unwrap and a result event after viewing. Permit plaintext only in a controlled review session. Quota administration grants no content access. The current read action requires ownership or an active named share.
+Privileged access requires a separately provisioned content reviewer, an independent approver, recent TOTP and AAL2. Use cloud_content_review for the request and approval with an item UUID, ticket and justification. Redeem that ticket once through the review action within 90 seconds of approval and five minutes of request. The audit records grant issuance and its result. Service and client roles lack direct audit mutation rights. Database owners remain trusted. Keep reviewer assignments empty until a controlled viewer and independent audit retention are available.
 
 ## Focused verification
 
@@ -34,7 +34,7 @@ A disposable API 34 x86_64 emulator ran a debug app built from this module's que
 - WorkManager stopped pending work when connectivity disappeared. It retried after Wi-Fi returned. Switching from Wi-Fi to mobile data stopped part three. A second force-stop and cold launch on mobile retained 10,485,760 bytes. Restoring Wi-Fi automatically restarted part three.
 - Manual pause during part four held 15,728,640 bytes even after the fixture released the remaining parts. Resume completed the file. The final 20,971,643 bytes matched the independently computed SHA-256 of the synthetic zero-filled source, 85fc58548ad9e03d3c39a077fcae093058b4648459085554c57c5692a6119a6e.
 
-The test explicitly relaunched the app after each force-stop. Live B2 transport, device reboot and physical-device behavior remain unverified.
+The test explicitly relaunched the app after each force-stop. Device reboot and physical-device behavior remain unverified.
 
 ### Multipart upload recovery on Android 14, 16 December 2026
 
@@ -47,4 +47,4 @@ The isolated debug app used the worktree worker and native transport with a synt
 - A switch from Wi-Fi to mobile stopped part four. After loss of connectivity and Wi-Fi restoration, the worker automatically retried the missing part, sent the final 123 bytes, and reached complete after verification.
 - The four 5 MiB parts plus the tail totaled 20,971,643 bytes. SHA-256 of the source and the ordered decrypted receipts matched the independent reference 32f0d95b0f2e8e827c59e09ae641d5fa1b4ea7be0d9b9d11ac5440440f359c5e.
 
-These checks cover Android recovery with injected provider responses. Real B2 URL signing, multipart API behavior, hosted verification and quota transactions still require staging.
+These checks cover Android recovery with injected provider responses. A separate live diagnostic tested signed direct PUTs of 5,244,216 and 179 encrypted bytes to the private project-cloud bucket. The pinned version decrypted to 5,243,003 bytes and matched the source digest. Cleanup confirmed no remaining versions or unfinished uploads at the test locator. The diagnostic was retired with HTTP 410. This scoped check excluded user authentication and quota commitment.
