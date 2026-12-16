@@ -16,4 +16,3 @@ grant select,insert,update(candidate_version,last_lease,key_id,wrapped) on cloud
 grant select(uploads_enabled) on cloud_private.settings to service_role;
 grant select(user_id,over_limit) on cloud_private.usage to service_role;
 commit;
-

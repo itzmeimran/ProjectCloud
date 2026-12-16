@@ -135,5 +135,3 @@ Deno.serve(async req => {
     return response(200,result);
   } catch { return response(409,{error:"Storage request unavailable"}); }
 });
-
-

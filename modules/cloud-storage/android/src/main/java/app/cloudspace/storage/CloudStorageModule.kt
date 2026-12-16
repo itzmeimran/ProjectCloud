@@ -13,4 +13,3 @@ class CloudStorageModule : Module() {
         AsyncFunction("list") { account: String -> Transfers.list(context, account) }
     }
 }
-

@@ -74,4 +74,3 @@ export async function cleanup(Key:string) {
   if ([...check.Versions ?? [], ...check.DeleteMarkers ?? []].some(v=>v.Key===Key) ||
       (await pending(Key)).length) throw Error("Cleanup pending");
 }
-
