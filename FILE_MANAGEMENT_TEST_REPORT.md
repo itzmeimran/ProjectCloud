@@ -8,7 +8,7 @@
 | Bulk consistency and quota | Unauthorized mixed selections rolled back. A folder copy encountering a file rolled back. Two PostgreSQL 17.12 connections exercised competing opposite moves and competing 60 GB reservations against a 100 GB quota. |
 | Browse and access | Tests queried 1,500 synthetic documents, bounded page size and deep offsets, ascending and descending names, literal wildcard characters, file type, case-insensitive search, favorites, recent access, breadcrumbs and aggregate size. A named recipient grant exposed the authorized item until expiry. A revoked session lost access. |
 | Trash | Tests covered nested and independently trashed items, restoration conflicts, fallback to root, repeated permanent deletion, queued-state visibility, preserved file size and mapping, and denied restore after a purge request. |
-| Android client boundary | Eleven Node test cases passed on main. One uses a native queue double to check account and destination mapping, download UUID, progress and partial acceptance when a later enqueue fails. The existing local model and session tests also passed. |
+| Android client boundary | Twelve Node test cases passed on main. One uses a native queue double to check account and destination mapping, download UUID, progress and partial acceptance when a later enqueue fails. The existing local model and session tests also passed. |
 | Compilation | TypeScript compiled the integrated app with `--noEmit`. Both Android storage and media modules compiled on main with `-PnewArchEnabled=false` and the shared native session. |
 
 ## Reproduction
@@ -37,9 +37,18 @@ A disposable API 34 x86_64 emulator ran a separate Android fixture compiled from
 
 The app APK was tested separately with a disposable JS entry substituting a synthetic account and routing RPCs to loopback PGlite. Android launched React Native, fetched cloud_account and made three home-page cloud_browse calls. The emulator disconnected during interaction. The normal Expo entry is restored.
 
+## Independent copy and permanent deletion
+
+- Disposable SQL tests covered overlapping folder and file selections, conflicts, cycles, foreign ownership, quota rejection, independent reservations and preservation of the copy after removing the original. A wrong receipt preserved quota. A successful retry released exactly 1,024 logical bytes, removed the envelope, queued thumbnail cleanup and drained the empty parent.
+- A signed worker test with an injected storage provider rejected an invalid signature, withheld the database receipt after provider failure and submitted it on retry.
+- The Kotlin/JVM Tink harness decrypted an independently re-encrypted part, rejected the old key and identical context, and rejected damaged input.
+- Run `tests/android/run-copy-smoke.ps1 -Serial emulator-5586` against a disposable emulator with ANDROID_HOME set and the Gradle dependencies cached. It clears only the test package and uses an in-process HTTPS fixture.
+
+The API 34 fixture completed the five-part source upload. The emulator disconnected while starting the copy, leaving the persisted job with no active WorkManager request. Queue recovery now requests KEEP for running or cancelling jobs. The full Android copy and download sequence and post-reboot resumption still need verification. The separate storage team’s hosted checks are described in storage/README.md. No hosted tests ran during this change.
+
 ## Remaining integration and verification
 
-- Hosted Auth, PostgREST, B2 multipart signing, cold-start token renewal, production verifier and real encrypted copies remain unverified. The memory-only session requires the app to re-establish a valid account before a cold worker can resume. Legacy cache migration, independent copy and sharing adapters remain open.
-- File purge requests retain quota and locators until worker confirmation. The worker must process the private queue and reconcile provider versions, thumbnails and encryption metadata. Retention scheduling and the proposed 30-day setting await approval.
+- Hosted Auth, PostgREST, B2 multipart signing, cold-start token renewal, production verifier and real encrypted copies remain unverified. The memory-only session requires the app to re-establish a valid account before a cold worker can resume. Legacy cache migration and the sharing adapter remain open.
+- File purge requests retain quota and locators until worker confirmation. Provider cleanup and thumbnail removal still need a staging run. Retention scheduling and the proposed 30-day setting await approval.
 - Paging was tested for correctness. Production query plans, deep-offset latency, substring index use, backfill lock time and throughput still need measurements with representative staging data. The optional trigram index is created when PostgreSQL supplies the extension.
 - Existing diagnostic, account and storage branches retain their own release gates. Production access in this session was limited to a read-only policy catalog query.

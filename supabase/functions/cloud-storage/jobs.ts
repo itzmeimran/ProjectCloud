@@ -41,23 +41,13 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
         (t.status in ('queued','running') and e.candidate_version is not null))
       order by e.next_check limit 1 for update of e skip locked`;
     if(!row){
+      const [purge]=await tx`select * from cloud_private.claim_library_purge()`;
+      if(purge)return {...purge,task:"purge"};
       const [lock]=await tx`select pg_try_advisory_xact_lock(2140615,513) as acquired`;
       if(!lock.acquired)return {idle:true};
       await tx`delete from cloud_private.media_derivatives where status='reserved' and created_at<now()-interval '24 hours' and lease_until<now()`;
       const [expired]=await tx`select object_key from cloud_private.media_cleanup where after_time<=now() order by after_time limit 1`;
-      if(!expired){
-        const [file]=await tx`select q.owner_id,q.item_id,o.object_key,o.b2_version
-          from cloud_private.library_purges q
-          join public.cloud_items i on i.id=q.item_id and i.owner_id=q.owner_id
-          join public.cloud_objects o on o.item_id=i.id and o.provider='b2'
-          join cloud_private.uploads u on u.transfer_id=i.id and u.object_key=o.object_key
-            and u.verified_version=o.b2_version
-          where i.trashed_at is not null and o.verified_at is not null
-          order by q.requested_at limit 1`;
-        if(!file)return {idle:true};
-        await tx`select cloud_private.purge(${file.owner_id},${file.item_id})`;
-        return {...file,task:"purge"};
-      }
+      if(!expired)return {idle:true};
       await b2.cleanup(expired.object_key);
       await tx`delete from cloud_private.media_cleanup where object_key=${expired.object_key}`;
       return {cleaned:true};
@@ -68,11 +58,9 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
   const r=job as postgres.Row;
   if(!r.task)return r;
   if(r.task==="purge"){
-    await b2.purgeVersion(r.object_key,r.b2_version);
-    await transaction(async tx=>{
-      await tx`select cloud_private.purge(${r.owner_id},${r.item_id},${r.b2_version})`;
-      await tx`select cloud_private.sweep_library_trash(${r.owner_id})`;
-    });
+    // The claim commits before provider I/O. Failures leave a retryable, charged item.
+    await b2.purgeVersion(r.locator,r.receipt);
+    await transaction(tx=>tx`select cloud_private.finish_library_purge(${r.subject},${r.file_id},${r.locator},${r.receipt})`);
     return {cleaned:true};
   }
   const f=layout(r.user_id,r.version_id,Number(r.total_bytes),r.part_size,r.segment);

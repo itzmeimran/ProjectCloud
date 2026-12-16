@@ -1,4 +1,4 @@
-import { restoreQueue, enqueue, readQueue, controlQueue } from "./libraryQueue";
+import { enqueueCopies, restoreQueue, enqueue, readQueue, controlQueue } from "./libraryQueue";
 import * as library from "./library";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
 import type { Mode } from "../library/Browse";
@@ -213,6 +213,17 @@ export interface WorkspaceService {
     >,
   ): Promise<void>;
 }
+export async function copyEncrypted(ids: string[], destination: string | null) {
+  const account = owner;
+  const ticket = generation;
+  const state = useWorkspace.getState();
+  if (!account || !state.signedIn || state.locked) throw Error("Unlock your account first.");
+  await enqueueCopies(account, !!state.prefs["Wi-Fi only"], ids, destination, async job => {
+    if (account !== owner || ticket !== generation) throw Error("Account changed.");
+    await commit(s => ({ jobs: [job, ...s.jobs] }));
+  });
+}
+
 export async function recoverTransfers(account: string) {
   const ticket = generation;
   if (owner !== account) return;

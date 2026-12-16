@@ -46,7 +46,8 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             conn.connectTimeout = 20000
             conn.readTimeout = 90000
             conn.doOutput = true
-            fields.put("action",action).put("version",job.getString("version"))
+            val version = if (action == "read" && job.has("copyFrom")) "copyFrom" else "version"
+            fields.put("action",action).put("version",job.getString(version))
             conn.outputStream.use { it.write(fields.toString().toByteArray()) }
             check(conn.responseCode==200)
             return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
@@ -124,8 +125,15 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             if (job.optBoolean("requested") && api("status").getString("status")=="paused") {
                 api("resume")
             }
-            val source = Uri.parse(job.getString("source"))
-            val (total,sha) = digest(requireNotNull(c.contentResolver.openInputStream(source)))
+            val (total,sha) = if (job.has("copyFrom")) {
+                val source = api("read")
+                check(source.getString("owner") == job.getString("account"))
+                job.put("partSize", source.getInt("partSize")).put("segment", source.getInt("segment"))
+                source.getLong("total") to source.getString("sha256")
+            } else {
+                val source = Uri.parse(job.getString("source"))
+                digest(requireNotNull(c.contentResolver.openInputStream(source)))
+            }
             val fields = JSONObject().put("total",total).put("sha256",sha)
             for (k in listOf("parent","name","kind","partSize","segment")) fields.put(k,job.get(k))
             job.put("requested",true)
@@ -171,7 +179,13 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         val start = SystemClock.elapsedRealtime()
         job.put("pendingPut",true)
         check(current() && Transfers.checkpoint(c,id,job))
-        transport.upload(job.getString("source"),spec,lease.getString("dek"),lease.getString("url"))
+        if (job.has("copyFrom")) {
+            val source = api("read")
+            check(source.getString("version") == job.getString("copyFrom") && lease.getString("version") == id)
+            transport.copyPart(source, lease, n)
+        } else {
+            transport.upload(job.getString("source"),spec,lease.getString("dek"),lease.getString("url"))
+        }
         job.remove("pendingPut")
         progress(spec,start)
     }

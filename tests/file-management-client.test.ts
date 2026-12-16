@@ -48,13 +48,32 @@ test("secure queue preserves accepted jobs and reports a later network failure",
         return { requireOptionalNativeModule: () => native };
       if (name === "./supabase")
         return {
-          api: { rpc: async () => ({ data: "server-folder-id", error: null }) },
+          api: {
+            rpc: async (name: string) => ({
+              data:
+                name === "cloud_prepare_copy"
+                  ? [
+                      {
+                        id: "original",
+                        parent: "server-folder-id",
+                        owner: "isolated-account",
+                        name: "one.pdf",
+                        size: 100,
+                        kind: "document",
+                      },
+                    ]
+                  : "server-folder-id",
+              error: null,
+            }),
+          },
         };
       return previous.call(this, name, ...rest);
     },
   );
   try {
-    const { enqueue, readQueue, restoreQueue } = createRequire(__filename)(
+    const { enqueueCopies, enqueue, readQueue, restoreQueue } = createRequire(
+      __filename,
+    )(
       "../src/services/libraryQueue",
     ) as typeof import("../src/services/libraryQueue");
     const root = makeEntry("Folder", "folder", null);
@@ -98,6 +117,30 @@ test("secure queue preserves accepted jobs and reports a later network failure",
       account: "isolated-account",
       wifi: false,
     });
+    await enqueueCopies(
+      "isolated-account",
+      true,
+      ["original"],
+      null,
+      async (job) => {
+        assert.equal(job.direction, "Upload");
+        assert.equal(job.file.uri, undefined);
+      },
+    );
+    assert.deepEqual(requests[3], {
+      direction: "upload",
+      copyFrom: "original",
+      parent: "server-folder-id",
+      name: "one.pdf",
+      kind: "document",
+      account: "isolated-account",
+      wifi: true,
+    });
+    await assert.rejects(
+      enqueueCopies("wrong", true, ["original"], null, async () => {}),
+      /Account changed/,
+    );
+    assert.equal(requests.length, 4);
   } finally {
     mock.restoreAll();
   }
