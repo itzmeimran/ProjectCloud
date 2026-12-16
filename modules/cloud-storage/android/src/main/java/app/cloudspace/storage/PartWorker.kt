@@ -1,0 +1,210 @@
+package app.cloudspace.storage
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.SystemClock
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import org.json.JSONObject
+import java.io.File
+import java.io.InputStream
+import java.io.InterruptedIOException
+import java.security.MessageDigest
+import java.util.UUID
+import javax.net.ssl.HttpsURLConnection
+
+class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,params) {
+    private val id = requireNotNull(inputData.getString("id"))
+    private val generation = inputData.getInt("generation",0)
+    private val dir = Transfers.directory(c,id)
+    private lateinit var job: JSONObject
+    private val transport = PartTransport(c)
+    @Volatile private var connection: HttpsURLConnection? = null
+
+    override fun onStopped() {
+        connection?.disconnect()
+        transport.stop()
+    }
+
+    private fun current() = !isStopped && Transfers.read(c,id).getInt("generation")==generation
+
+    private fun api(action: String, fields: JSONObject = JSONObject()): JSONObject {
+        check(current())
+        val session = requireNotNull(Transfers.session)
+        val token = requireNotNull(session.accessTokenFor(UUID.fromString(job.getString("account"))))
+        val endpoint = session.endpoint
+        require(endpoint.protocol=="https")
+        val conn = endpoint.openConnection() as HttpsURLConnection
+        connection = conn
+        try {
+            conn.instanceFollowRedirects = false
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Authorization","Bearer "+token)
+            conn.setRequestProperty("Content-Type","application/json")
+            conn.connectTimeout = 20000
+            conn.readTimeout = 90000
+            conn.doOutput = true
+            fields.put("action",action).put("version",job.getString("version"))
+            conn.outputStream.use { it.write(fields.toString().toByteArray()) }
+            check(conn.responseCode==200)
+            return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            conn.disconnect()
+            connection = null
+        }
+    }
+
+    private fun digest(input: InputStream): Pair<Long,String> {
+        val sha = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(128*1024)
+        var total = 0L
+        input.use {
+            while (true) {
+                if (isStopped) throw InterruptedIOException()
+                val read = it.read(buffer)
+                if (read<0) break
+                sha.update(buffer,0,read)
+                total += read
+            }
+        }
+        buffer.fill(0)
+        return total to sha.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    override fun doWork(): Result {
+        job = Transfers.read(c,id)
+        if (!current()) return Result.success()
+        if (!Transfers.acquire(id)) return Result.retry()
+        try {
+            val uploading = job.getString("direction")=="upload"
+            val state = job.getString("state")
+            if (state=="cancelling" || state=="paused") {
+                if (uploading && job.optBoolean("requested")) {
+                    val remote = api("status").getString("status")
+                    if (remote=="complete") job.put("state","complete")
+                    else if (remote !in listOf("failed","cancelled","missing"))
+                        api(if (state=="paused") "pause" else "cancel")
+                }
+                if (job.getString("state")=="cancelling") {
+                    for (name in listOf("content.partial","content")) {
+                        val file = File(dir,name)
+                        check(!file.exists() || file.delete())
+                    }
+                    job.put("state","cancelled")
+                }
+                Transfers.checkpoint(c,id,job)
+                return Result.success()
+            }
+            if (state!="running") return Result.success()
+            if (job.getBoolean("wifi")) {
+                val cm = c.getSystemService(ConnectivityManager::class.java)
+                if (cm?.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)!=true)
+                    return Result.retry()
+            }
+            if (uploading) upload() else download()
+            Transfers.next(c,id,job,if (job.optBoolean("verifying")) 30L else 0L)
+            return Result.success()
+        } catch (_: Exception) {
+            if (!current()) return Result.success()
+            if (runAttemptCount<8 || job.getString("state")!="running") return Result.retry()
+            job.put("state","failed")
+            Transfers.checkpoint(c,id,job)
+            return Result.failure()
+        } finally { Transfers.release(id) }
+    }
+
+    private fun upload() {
+        if (!job.optBoolean("reserved")) {
+            // A pause can arrive after the server committed reserve but before its reply.
+            if (job.optBoolean("requested") && api("status").getString("status")=="paused") {
+                api("resume")
+            }
+            val source = Uri.parse(job.getString("source"))
+            val (total,sha) = digest(requireNotNull(c.contentResolver.openInputStream(source)))
+            val fields = JSONObject().put("total",total).put("sha256",sha)
+            for (k in listOf("parent","name","kind","partSize","segment")) fields.put(k,job.get(k))
+            job.put("requested",true)
+            check(Transfers.checkpoint(c,id,job))
+            val manifest = api("reserve",fields)
+            job.put("reserved",true).put("total",total).put("count",manifest.getInt("count"))
+            check(Transfers.checkpoint(c,id,job))
+        }
+        val state = api("status")
+        when (state.getString("status")) {
+            "complete" -> {
+                job.put("state","complete").put("verifying",false)
+                return
+            }
+            "paused" -> api("resume")
+            "failed","cancelled","missing" -> {
+                job.put("state","failed")
+                return
+            }
+        }
+        if (state.optBoolean("verifying")) {
+            job.put("verifying",true)
+            return
+        }
+        val n = job.getInt("next")
+        if (n>job.getInt("count")) {
+            api("stage")
+            job.put("verifying",true)
+            return
+        }
+        // A lost PUT response leaves the local cursor behind the provider.
+        if (job.optBoolean("pendingPut")) {
+            val receipts = api("list").getJSONArray("parts")
+            if ((0 until receipts.length()).any { receipts.getInt(it)==n }) {
+                job.remove("pendingPut")
+                job.put("done",minOf(job.getLong("total"),n.toLong()*job.getInt("partSize")))
+                    .put("next",n+1).put("speed",0).remove("etaSeconds")
+                return
+            }
+        }
+        val lease = api("part",JSONObject().put("number",n))
+        val spec = PartSpec(lease,n)
+        val start = SystemClock.elapsedRealtime()
+        job.put("pendingPut",true)
+        check(current() && Transfers.checkpoint(c,id,job))
+        transport.upload(job.getString("source"),spec,lease.getString("dek"),lease.getString("url"))
+        job.remove("pendingPut")
+        progress(spec,start)
+    }
+
+    private fun download() {
+        val n = job.getInt("next")
+        val lease = api("read")
+        val spec = PartSpec(lease,n)
+        val stage = File(dir,"content.partial")
+        val ready = File(dir,"content")
+        if (n>lease.getInt("count")) {
+            val candidate = if (ready.exists()) ready else stage
+            val (size,sha) = digest(candidate.inputStream())
+            if (size!=spec.total || sha!=lease.getString("sha256")) {
+                check(candidate.delete())
+                job.put("next",1).put("done",0).put("state","failed")
+                return
+            }
+            check(current())
+            if (candidate==stage) check(stage.renameTo(ready))
+            job.put("state","complete").put("path",ready.absolutePath)
+            return
+        }
+        val start = SystemClock.elapsedRealtime()
+        check(current())
+        transport.download(spec,lease.getString("dek"),lease.getString("url"),stage)
+        job.put("total",spec.total)
+        progress(spec,start)
+    }
+
+    private fun progress(spec: PartSpec, start: Long) {
+        val done = minOf(spec.total,spec.number.toLong()*spec.partSize)
+        val bytes = done-job.getLong("done")
+        val speed = bytes*1000/maxOf(1L,SystemClock.elapsedRealtime()-start)
+        job.put("done",done).put("speed",speed)
+            .put("etaSeconds",if (speed>0) (spec.total-done)/speed else JSONObject.NULL)
+            .put("next",spec.number+1)
+    }
+}
