@@ -41,8 +41,10 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
         (t.status in ('queued','running') and e.candidate_version is not null))
       order by e.next_check limit 1 for update of e skip locked`;
     if(!row){
+      const [lock]=await tx`select pg_try_advisory_xact_lock(2140615,513) as acquired`;
+      if(!lock.acquired)return {idle:true};
       await tx`delete from cloud_private.media_derivatives where status='reserved' and created_at<now()-interval '24 hours' and lease_until<now()`;
-      const [expired]=await tx`select object_key from cloud_private.media_cleanup where after_time<=now() order by after_time limit 1 for update skip locked`;
+      const [expired]=await tx`select object_key from cloud_private.media_cleanup where after_time<=now() order by after_time limit 1`;
       if(!expired)return {idle:true};
       await b2.cleanup(expired.object_key);
       await tx`delete from cloud_private.media_cleanup where object_key=${expired.object_key}`;

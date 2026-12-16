@@ -2,14 +2,20 @@ package app.cloudspace.storage
 
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.UUID
 
 class CloudStorageModule : Module() {
     private val context get() = requireNotNull(appContext.reactContext)
+    private fun requireAccount(account: String) {
+        check(Transfers.session?.accessTokenFor(UUID.fromString(account)) != null) { "Verify the active account" }
+    }
+    private fun requireJob(id: String) = requireAccount(Transfers.read(context,id).getString("account"))
+
     override fun definition() = ModuleDefinition {
         Name("CloudStorage")
-        AsyncFunction("enqueue") { request: String -> Transfers.enqueue(context, request) }
-        AsyncFunction("command") { id: String, action: String -> Transfers.command(context, id, action) }
-        AsyncFunction("status") { id: String -> Transfers.status(context, id) }
-        AsyncFunction("list") { account: String -> Transfers.list(context, account) }
+        AsyncFunction("enqueue") { request: String -> requireAccount(org.json.JSONObject(request).getString("account")); Transfers.enqueue(context, request) }
+        AsyncFunction("command") { id: String, action: String -> requireJob(id); Transfers.command(context, id, action) }
+        AsyncFunction("status") { id: String -> requireJob(id); Transfers.status(context, id) }
+        AsyncFunction("list") { account: String -> requireAccount(account); Transfers.list(context, account) }
     }
 }

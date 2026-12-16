@@ -1,3 +1,4 @@
+import { recoverTransfers } from "../services/workspace";
 import { create } from "zustand";
 import { api, storageEndpoint } from "../services/supabase";
 import { nativeMedia } from "./native";
@@ -29,6 +30,7 @@ export function bindMediaSession(account?: string, wifi = true) {
     );
     if (useMediaAccount.getState() === account) return;
     useMediaAccount.setState(account, true);
+    void recoverTransfers(account).catch(() => {});
     bindThumbnailStore(account, {
       // The native service makes the durable reservation after measuring the rendered PNG.
       async reserve(source) {

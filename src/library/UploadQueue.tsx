@@ -283,7 +283,8 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
     (j) => j.direction === "Upload" && j.file.kind !== "folder",
   );
   function item(j: Transfer) {
-    const f = files.find((f) => f.id === j.file.id && !f.trashed);
+    const f = files.find((f) => f.id === j.file.id) ??
+      (j.direction === "Download" ? j.file : undefined);
     return (
       <View style={{ gap: 10, paddingBottom: 10 }}>
         <Label strong>{j.file.name}</Label>
@@ -320,7 +321,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
               />
             </>
           )}
-          {j.status === "Complete" && f && (
+          {j.status === "Complete" && f && !f.trashed && (
             <Action
               small
               plain

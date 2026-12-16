@@ -6,22 +6,33 @@ import { api } from "./supabase";
 export interface QueueStatus {
   direction: "upload" | "download";
   version: string;
+  account: string;
+  verifying?: boolean;
+  name?: string;
+  kind?: Entry["kind"];
+  parent?: string | null;
   state:
     "running" | "paused" | "complete" | "failed" | "cancelled" | "cancelling";
   total: number;
   done: number;
   speed?: number;
-  verifying?: boolean;
 }
 interface NativeQueue {
   enqueue(request: string): Promise<string>;
   status(id: string): Promise<string>;
-  command(id: string, action: "pause" | "resume" | "retry" | "cancel"): Promise<void>;
+  list(account: string): Promise<string[]>;
+  command(
+    id: string,
+    action: "pause" | "resume" | "retry" | "cancel",
+  ): Promise<void>;
 }
-function queue() {
+function optionalQueue() {
   const { requireOptionalNativeModule } =
     require("expo-modules-core") as typeof Expo;
-  const engine = requireOptionalNativeModule<NativeQueue>("CloudStorage");
+  return requireOptionalNativeModule<NativeQueue>("CloudStorage");
+}
+function queue() {
+  const engine = optionalQueue();
   if (!engine)
     throw Error(
       "Secure transfers require an Android build with CloudStorage installed.",
@@ -79,6 +90,9 @@ export async function enqueue(
 }
 export async function readQueue(job: Transfer): Promise<Transfer> {
   const s: QueueStatus = JSON.parse(await queue().status(job.id));
+  return fromNative(job, s);
+}
+function fromNative(job: Transfer, s: QueueStatus): Transfer {
   const states = {
     running: "Running",
     paused: "Paused",
@@ -89,11 +103,17 @@ export async function readQueue(job: Transfer): Promise<Transfer> {
   } as const;
   return {
     ...job,
+    file: {
+      ...job.file,
+      id: s.version,
+      owner: job.file.owner ?? s.account,
+      size: s.total || job.file.size,
+      uri: s.direction === "download" ? undefined : job.file.uri,
+    },
     status: states[s.state],
     speed: s.verifying ? 0 : s.speed,
     transferredBytes: s.done,
     verifying: s.verifying,
-    file: s.total ? { ...job.file, size: s.total } : job.file,
     progress:
       s.state === "complete"
         ? 100
@@ -101,6 +121,40 @@ export async function readQueue(job: Transfer): Promise<Transfer> {
           ? Math.floor((100 * s.done) / s.total)
           : 0,
   };
+}
+export async function restoreQueue(account: string, cached: Transfer[]) {
+  const native = optionalQueue();
+  if (!native) return cached;
+  const jobs: Transfer[] = [];
+  const old = new Map(cached.map((job) => [job.id, job]));
+  for (const id of await native.list(account)) {
+    const state: QueueStatus = JSON.parse(await native.status(id));
+    if (state.account !== account) continue;
+    const previous = old.get(id);
+    const file = previous?.file ?? {
+      id: state.version,
+      name: state.name ?? "Downloaded file",
+      kind: state.kind ?? "other",
+      parent: state.parent ?? null,
+      size: state.total,
+      modified: 0,
+      favorite: false,
+      trashed: false,
+    };
+    jobs.push(
+      fromNative(
+        previous ?? {
+          id,
+          file,
+          direction: state.direction === "upload" ? "Upload" : "Download",
+          status: "Running",
+          progress: 0,
+        },
+        state,
+      ),
+    );
+  }
+  return jobs;
 }
 export async function controlQueue(
   id: string,

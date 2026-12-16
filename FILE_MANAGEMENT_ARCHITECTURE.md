@@ -28,9 +28,10 @@ Permanent deletion records durable item IDs in `cloud_private.library_purges`. E
 
 ## Storage integration
 
-`src/services/libraryQueue.ts` calls the Android CloudStorage module's enqueue, status and command methods. Upload requests contain the source URI, destination folder, name and kind. Downloads identify the committed item UUID. Enqueue registers accepted jobs individually and reports how many the queue accepted before a later failure. The UI reads native progress. The parallel secure-storage branch supplies the native module, active-account session provider, Edge Function and verifier. Register these together in the Android build. The library sends no object locators, signed URLs or keys. Separate extension points accept copy and sharing implementations.
+`src/services/libraryQueue.ts` calls the Android CloudStorage module's enqueue, status and command methods. Upload requests contain the source URI, destination folder, name and kind. Downloads identify the committed item UUID. Enqueue registers accepted jobs individually and reports how many the queue accepted before a later failure. The UI reads native progress. The integrated branch includes the native module, Edge Function, encrypted envelope schema and verifier. Transfers and playback share the HTTPS endpoint and in-memory identity via PlaybackSession. The JS client hands the verified session to the module in memory after account, MFA and unlock checks. Sign-out, account switches, lock and module teardown clear it. The worker retries when Android starts it before the app has supplied a valid session. Users may need to reopen the app after a process restart or token expiry.
 
-## Migration coordination
+Queue restoration enumerates the active account's native job IDs. The UI maps upload completion to the committed version UUID. A download becomes available to the preview screen only after the worker verifies size and digest and publishes its private path. Copy and sharing remain separate service adapters.
 
-This branch builds on the current account and verified-storage migrations. The file-management migration is local. The secure-storage branch's envelope schema was still a separate proposal at inspection. Recheck migration ordering against that branch before combining them. Commit `7192c9d` snapshots uncommitted app and database prerequisites from the shared checkout. Apply the subsequent implementation commit to the integrated versions of those prerequisites and reconcile overlapping UI and service edits.
+## Integration checkout
 
+The disposable database tests load storage/schema/envelopes.sql after file management. Coordinate the final envelope migration with the storage release before deployment.

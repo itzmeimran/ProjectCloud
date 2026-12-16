@@ -8,8 +8,8 @@
 | Bulk consistency and quota | Unauthorized mixed selections rolled back. A folder copy encountering a file rolled back. Two PostgreSQL 17.12 connections exercised competing opposite moves and competing 60 GB reservations against a 100 GB quota. |
 | Browse and access | Tests queried 1,500 synthetic documents, bounded page size and deep offsets, ascending and descending names, literal wildcard characters, file type, case-insensitive search, favorites, recent access, breadcrumbs and aggregate size. A named recipient grant exposed the authorized item until expiry. A revoked session lost access. |
 | Trash | Tests covered nested and independently trashed items, restoration conflicts, fallback to root, repeated permanent deletion, queued-state visibility, preserved file size and mapping, and denied restore after a purge request. |
-| Android client boundary | Five Node test cases passed. One uses a native queue double to check account and destination mapping, download UUID, progress and partial acceptance when a later enqueue fails. The existing local model and session tests also passed. |
-| Compilation | TypeScript compiled the integrated app with `--noEmit`. |
+| Android client boundary | Eleven Node test cases passed on main. One uses a native queue double to check account and destination mapping, download UUID, progress and partial acceptance when a later enqueue fails. The existing local model and session tests also passed. |
+| Compilation | TypeScript compiled the integrated app with `--noEmit`. Both Android storage and media modules compiled on main with `-PnewArchEnabled=false` and the shared native session. |
 
 ## Reproduction
 
@@ -23,10 +23,19 @@ node supabase/tests/run.cjs
 node supabase/tests/concurrency.cjs
 ```
 
+## Secure-storage integration run
+
+The emulator results below refer to the isolated integration checkout before main adopted the shared playback and transfer session. The local integration checkout includes the Android module, storage function, worker and private envelope migration. Both PostgreSQL harnesses applied the envelope schema. On main they read storage/schema/envelopes.sql directly. The file test reserves and finalizes a synthetic encrypted upload, renames, moves, trashes and restores it, and checks the same locator, version and envelope key ID. Client tests covered restoration from native jobs and filtering a foreign account. Both storage format tests passed.
+
+The default Windows new-architecture build failed in Ninja because the generated Safe Area Context C++ object path exceeded 260 characters. Shortening the CMake object path setting did not fix this. The x86_64 debug APK compiled and installed with the one-build override `-PnewArchEnabled=false`. The checked-in app retains its existing architecture settings.
+
+A disposable API 34 x86_64 emulator ran a separate Android fixture compiled from the integration checkout's worker, transport and encryption sources. Its in-process HTTPS handler captured five encrypted parts and served them back to the download worker. Both files measured 20,971,643 bytes and produced SHA-256 `32f0d95b0f2e8e827c59e09ae641d5fa1b4ea7be0d9b9d11ac5440440f359c5e`. An initial duplicate launch interfered with the fixture's sequential read counter. A clean single-download run completed and matched the source. No B2 requests or hosted verification occurred.
+
+The app APK was tested separately with a disposable JS entry substituting a synthetic account and routing RPCs to loopback PGlite. Android launched React Native, fetched cloud_account and made three home-page cloud_browse calls. The emulator disconnected during interaction. The normal Expo entry is restored.
+
 ## Remaining integration and verification
 
-- A device was unavailable for UI verification. The account and metadata RPCs, Open Design screens, persisted view modes, native queue and account-switch behavior need an integrated Android and staging PostgREST run. Legacy local-only files and incomplete jobs need a product migration decision.
-- The secure-storage branch must register its native session adapter and supply the Edge Function and verifier. Upload, download, preview thumbnails, provider cleanup, encrypted file copy, native job recovery after process death and partial failures at B2 remain unverified here. The copy and sharing services need implementations. Read-only recipient metadata follows direct grants.
+- Hosted Auth, PostgREST, B2 multipart signing, cold-start token renewal, production verifier and real encrypted copies remain unverified. The memory-only session requires the app to re-establish a valid account before a cold worker can resume. Legacy cache migration, independent copy and sharing adapters remain open.
 - File purge requests retain quota and locators until worker confirmation. The worker must process the private queue and reconcile provider versions, thumbnails and encryption metadata. Retention scheduling and the proposed 30-day setting await approval.
 - Paging was tested for correctness. Production query plans, deep-offset latency, substring index use, backfill lock time and throughput still need measurements with representative staging data. The optional trigram index is created when PostgreSQL supplies the extension.
 - Existing diagnostic, account and storage branches retain their own release gates. Production access in this session was limited to a read-only policy catalog query.
