@@ -48,3 +48,11 @@ The isolated debug app used the worktree worker and native transport with a synt
 - The four 5 MiB parts plus the tail totaled 20,971,643 bytes. SHA-256 of the source and the ordered decrypted receipts matched the independent reference 32f0d95b0f2e8e827c59e09ae641d5fa1b4ea7be0d9b9d11ac5440440f359c5e.
 
 These checks cover Android recovery with injected provider responses. A separate live diagnostic tested signed direct PUTs of 5,244,216 and 179 encrypted bytes to the private project-cloud bucket. The pinned version decrypted to 5,243,003 bytes and matched the source digest. Cleanup confirmed no remaining versions or unfinished uploads at the test locator. The diagnostic was retired with HTTP 410. This scoped check excluded user authentication and quota commitment.
+
+### Authenticated production check, 2026-12-16
+
+A temporary account signed in and reserved 5,243,003 logical bytes. A local HTTP harness used the Android Java encryptor for two direct B2 parts, paused and resumed the transfer, and reconciled receipts. Reads were blocked before verification. The Windows worker verified the pinned version and the account was charged exactly the reserved bytes. The downloaded plaintext matched the source SHA-256. This exercised the live API independently of the Android UI.
+
+Trash blocked new reads. The worker processed the permanent deletion request, checked that the exact B2 version was absent and released the quota. The envelope survived trash and was erased on confirmed purge. The test account was removed and the temporary provisioning endpoint retired with HTTP 410.
+
+Check the timestamp and contents of %LOCALAPPDATA%/CloudSpace/worker.status alongside the scheduled task result and the latest worker_requests.used_at. A stale success can indicate a stalled launcher. The worker limits each control request to 45 seconds. The separate object stream can take longer.

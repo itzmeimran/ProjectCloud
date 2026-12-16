@@ -61,6 +61,7 @@ async function run(){
     await sql('supabase/migrations/20261216035959_account_security.sql')
     await sql('supabase/migrations/20261216061325_file_management.sql')
     await sql('supabase/migrations/20261216061733_encrypted_storage.sql')
+    await sql('supabase/migrations/20261216083929_storage_envelope_lifecycle.sql')
     await sql('supabase/tests/file_management.sql')
     const sid=crypto.randomUUID(), left=crypto.randomUUID(),right=crypto.randomUUID()
     await a.query('update auth.users set email_confirmed_at=now() where id=$1',[owner])

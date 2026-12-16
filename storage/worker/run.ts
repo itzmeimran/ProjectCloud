@@ -6,7 +6,7 @@ Deno.env.delete("CLOUD_STORAGE_ROOTS");
 async function call(op:string, fields:Record<string,string>={}) {
   const body=JSON.stringify({op,...fields,time:Date.now(),nonce:crypto.randomUUID()});
   const res=await fetch("https://eoneamhdbajbgvetxdav.supabase.co/functions/v1/cloud-storage",{
-    method:"POST",redirect:"error",headers:{"Content-Type":"application/json",
+    method:"POST",redirect:"error",signal:AbortSignal.timeout(45000),headers:{"Content-Type":"application/json",
     authorization:"Bearer "+Deno.env.get("CLOUD_GATEWAY_ANON"),"x-worker":await signJob(roots[active],body)},body});
   if(!res.ok)throw Error("Storage service status "+res.status);
   return await res.json();

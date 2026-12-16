@@ -92,7 +92,7 @@ Deno.serve(async req => {
         return {...spec(f),sha256:r.source_sha256,dek:await keyFor(f,r),url:await b2.signRead(r.object_key,r.verified_version,ttl)};
       }
       if (r.user_id!==subject) throw Error("Denied");
-      if (action==="status") return {status:r.status,verifying:!!r.candidate_version};
+      if (action==="status") return {status:r.status,verifying:r.status==="running" && !!r.candidate_version};
       if (action==="cancel" || action==="pause") {
         await tx`select cloud_private.progress(${subject},${id},${action==="cancel"?"cancelled":"paused"},
           (select transferred_bytes from public.cloud_transfers where id=${id}))`;

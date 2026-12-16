@@ -113,6 +113,19 @@ begin
  reset role;
  assert exists(select from cloud_private.file_envelopes e join public.cloud_objects o on o.item_id=e.version_id
    where e.version_id=encrypted and o.object_key=locator and o.b2_version='fixture-version' and e.key_id='fixture');
+ set local role authenticated;
+ perform cloud_manage('trash',array[encrypted]);
+ perform cloud_manage('purge',array[encrypted]);
+ reset role;
+ set local role service_role;
+ perform cloud_private.purge(u,encrypted);
+ reset role;
+ assert exists(select from cloud_private.file_envelopes where version_id=encrypted);
+ set local role service_role;
+ assert cloud_private.purge(u,encrypted,'fixture-version');
+ reset role;
+ assert not exists(select from cloud_private.file_envelopes where version_id=encrypted);
+ assert not exists(select from public.cloud_objects where item_id=encrypted);
  delete from auth.sessions where id=sid;
  set local role authenticated;
  assert not exists(select from cloud_browse('all'));
