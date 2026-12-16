@@ -49,7 +49,19 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
       if(!lock.acquired)return {idle:true};
       await tx`delete from cloud_private.media_derivatives where status='reserved' and created_at<now()-interval '24 hours' and lease_until<now()`;
       const [expired]=await tx`select object_key from cloud_private.media_cleanup where after_time<=now() order by after_time limit 1`;
-      if(!expired)return {idle:true};
+      if(!expired){
+        const [file]=await tx`select q.owner_id,q.item_id,o.object_key,o.b2_version
+          from cloud_private.library_purges q
+          join public.cloud_items i on i.id=q.item_id and i.owner_id=q.owner_id
+          join public.cloud_objects o on o.item_id=i.id and o.provider='b2'
+          join cloud_private.uploads u on u.transfer_id=i.id and u.object_key=o.object_key
+            and u.verified_version=o.b2_version
+          where i.trashed_at is not null and o.verified_at is not null
+          order by q.requested_at limit 1`;
+        if(!file)return {idle:true};
+        await tx`select cloud_private.purge(${file.owner_id},${file.item_id})`;
+        return {...file,task:"purge"};
+      }
       await b2.cleanup(expired.object_key);
       await tx`delete from cloud_private.media_cleanup where object_key=${expired.object_key}`;
       return {cleaned:true};
@@ -59,6 +71,14 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
   });
   const r=job as postgres.Row;
   if(!r.task)return r;
+  if(r.task==="purge"){
+    await b2.purgeVersion(r.object_key,r.b2_version);
+    await transaction(async tx=>{
+      await tx`select cloud_private.purge(${r.owner_id},${r.item_id},${r.b2_version})`;
+      await tx`select cloud_private.sweep_library_trash(${r.owner_id})`;
+    });
+    return {cleaned:true};
+  }
   const f=layout(r.user_id,r.version_id,Number(r.total_bytes),r.part_size,r.segment);
   if(r.task==="cleanup"){
     await b2.cleanup(r.object_key);

@@ -74,3 +74,15 @@ export async function cleanup(Key:string) {
   if ([...check.Versions ?? [], ...check.DeleteMarkers ?? []].some(v=>v.Key===Key) ||
       (await pending(Key)).length) throw Error("Cleanup pending");
 }
+
+// Delete only the immutable version authorized by the permanent deletion queue.
+export async function purgeVersion(Key:string,VersionId:string) {
+  if (!/^uploads\/[a-f0-9-]{36}$/.test(Key) || !VersionId) throw Error("Invalid deletion receipt");
+  const present=async()=>{
+    const result=await client.send(new ListObjectVersionsCommand({Bucket,Prefix:Key}));
+    if(result.IsTruncated) throw Error("Ambiguous version inventory");
+    return result.Versions?.some(v=>v.Key===Key && v.VersionId===VersionId);
+  };
+  if(await present()) await client.send(new DeleteObjectCommand({Bucket,Key,VersionId}));
+  if(await present()) throw Error("Version deletion pending");
+}
