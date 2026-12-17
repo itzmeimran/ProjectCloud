@@ -330,6 +330,11 @@ export function Utility({ route, navigation }: Props<"Utility">) {
       )}
 
       {page === "Settings" && (
+        <Row title="Simultaneous transfers" detail={String(state.concurrency) + " · Tap to change (1–4)"}
+          icon={CheckCircle} onPress={() => prefs({ concurrency: state.concurrency % 4 + 1 })} />
+      )}
+
+      {page === "Settings" && (
         <Row
           title="Use mobile data for uploads and downloads"
           detail={state.prefs["Wi-Fi only"] ? "Off Â· Wi-Fi only" : "On"}

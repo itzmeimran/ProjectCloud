@@ -3,7 +3,16 @@ import type { Entry } from "../library/model";
 import type { Transfer } from "./workspace";
 import { api } from "./supabase";
 
+export interface UploadProgress {
+  id: string;
+  account: string;
+  generation: number;
+  done: number;
+  total: number;
+  speed: number;
+}
 export interface QueueStatus {
+  generation?: number;
   direction: "upload" | "download";
   version: string;
   account: string;
@@ -19,6 +28,8 @@ export interface QueueStatus {
   speed?: number;
 }
 interface NativeQueue {
+  addListener?(name: "uploadProgress", listener: (sample: UploadProgress) => void): { remove(): void };
+  setConcurrency?(account: string, limit: number): Promise<void>;
   setWifiOnly(account: string, wifi: boolean): Promise<void>;
   enqueue(request: string): Promise<string>;
   status(id: string): Promise<string | null>;
@@ -34,6 +45,10 @@ function optionalQueue() {
     require("expo-modules-core") as typeof Expo;
   return requireOptionalNativeModule<NativeQueue>("CloudStorage");
 }
+export function observeUploadProgress(listener: (sample: UploadProgress) => void) {
+  const subscription = optionalQueue()?.addListener?.("uploadProgress", listener);
+  return () => subscription?.remove();
+}
 function queue() {
   const engine = optionalQueue();
   if (!engine)
@@ -41,6 +56,11 @@ function queue() {
       "Secure transfers require an Android build with CloudStorage installed.",
     );
   return engine;
+}
+export async function setTransferConcurrency(account: string, limit: number) {
+  const native = queue();
+  if (!native.setConcurrency) throw Error("Update the Android app to change the transfer limit.");
+  await native.setConcurrency(account, limit);
 }
 export async function setTransferWifiOnly(account: string, wifi: boolean) {
   await optionalQueue()?.setWifiOnly(account, wifi);
@@ -156,6 +176,7 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
       uri: s.direction === "download" ? undefined : job.file.uri,
     },
     status: states[s.state],
+    generation: s.generation,
     error: undefined,
     speed: s.verifying || s.waitingFor ? 0 : s.speed,
     waitingFor: s.state === "running" ? s.waitingFor : undefined,

@@ -21,6 +21,7 @@ import {
   Pause,
   AlertCircle,
 } from "lucide-react-native";
+import { observeUploadProgress, type UploadProgress } from "../services/libraryQueue";
 import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../services/workspace";
 import { ButtonSurface, Label, Action, Row, layout, fonts, Sheet, report, useColors } from "../ui";
 import { chooseDocuments } from "./Controls";
@@ -96,7 +97,7 @@ function Meter({
       return;
     }
     const motion = Animated.timing(progress, {
-      duration: 320,
+      duration: 180,
       toValue: percent,
       easing: Easing.linear,
       useNativeDriver: false,
@@ -181,7 +182,7 @@ function Meter({
   );
 }
 function Progress({
-  jobs,
+  jobs: snapshots,
   detail,
   reduce,
   single,
@@ -191,6 +192,28 @@ function Progress({
   reduce: boolean;
   single?: boolean;
 }) {
+  const account = useWorkspace(state => state.mediaAccount);
+  const [samples, setSamples] = useState<Record<string, UploadProgress & { receivedAt: number }>>({});
+  useEffect(() => {
+    const activeIds = new Set(snapshots.filter(job =>
+      job.direction === "Upload" && job.status === "Running" && !job.verifying
+    ).map(job => job.id));
+    if (!account || !activeIds.size) return;
+    return observeUploadProgress(sample => {
+      if (sample.account === account && activeIds.has(sample.id)) {
+        setSamples(previous => ({ ...previous, [sample.id]: { ...sample, receivedAt: Date.now() } }));
+      }
+    });
+  }, [account, snapshots]);
+  const jobs = snapshots.map(job => {
+    const sample = samples[job.id];
+    if (!sample || Date.now() - sample.receivedAt > 3000 || sample.account !== account || job.direction !== "Upload" ||
+        job.status !== "Running" || job.verifying || job.waitingFor ||
+        sample.generation !== (job.generation ?? 1)) return job;
+    return { ...job, file: { ...job.file, size: sample.total },
+      transferredBytes: sample.done, speed: sample.speed,
+      progress: sample.total ? Math.floor(100 * sample.done / sample.total) : 0 };
+  });
   const c = useColors(),
     { total, done, status, speed, percent } = aggregate(jobs);
   const active = status === "Running",
@@ -217,6 +240,7 @@ function Progress({
         ? networkWaitLabels.wifi
         : networkWaitLabels.network
       : undefined;
+  const verifying = active && running.every(job => job.verifying);
   const Icon = waiting
     ? WifiOff
     : active
@@ -233,7 +257,7 @@ function Progress({
         <View style={[layout.row, { gap: 6 }]}>
           <Icon size={14} color={color} />
           <Text style={{ flexShrink: 1, fontSize: 12, fontFamily: fonts.bold, color }}>
-            {waiting ?? (active ? activity : status)}
+            {waiting ?? (verifying ? "Verifying" : active ? activity : status)}
           </Text>
           <View style={{ flex: 1 }}>
             <Label muted size={11} lines={1}>
@@ -253,7 +277,7 @@ function Progress({
           {pct}%
         </Label>
       </View>
-      <Meter active={active && !waiting} percent={pct} color={color} reduce={reduce} />
+      <Meter active={active && !waiting} percent={total > 0 ? Math.min(100, 100 * done / total) : pct} color={color} reduce={reduce} />
       {waiting && !detail && (
         <View style={[layout.row, { gap: 6 }]}>
           <WifiOff size={14} color={color} />
@@ -263,8 +287,8 @@ function Progress({
       {active && !waiting && (
         <View style={{ alignItems: "flex-end" }}>
           <Label muted size={12}>
-            {jobs.some((job) => job.verifying) && done >= total
-              ? "Verifying upload…"
+            {verifying
+              ? "Uploaded · Waiting for verification"
               : speed
                 ? bytes(Math.round(speed)) + "/s · " + Math.ceil((total - done) / speed) + "s left"
                 : "0 B/s"}

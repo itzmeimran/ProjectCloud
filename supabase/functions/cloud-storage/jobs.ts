@@ -25,19 +25,20 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
       return {ready:true,active,thumbnailBudget:thumbnailBudget(),thumbnailBytes:Number(usage.physical_bytes)};
     }
     if(op==="finish"){
+      if (mime) {
+        const allowed = ["image/png","image/jpeg","image/gif","image/webp","application/pdf",
+          "audio/flac","audio/wav","image/heic","image/avif","audio/mp4","video/mp4","application/mp4","application/octet-stream"];
+        if (!allowed.includes(mime)) throw Error("Invalid verifier MIME");
+        await tx`update cloud_private.uploads u set verified_mime=${mime}
+          from cloud_private.file_envelopes e, public.cloud_transfers t
+          where u.transfer_id=e.version_id and t.id=e.version_id and e.version_id=${id}
+          and e.candidate_version=${version} and e.source_sha256=${digest} and t.status in ('queued','running')`;
+      }
       const [result]=await tx`select cloud_private.finish(t.user_id,e.version_id,u.object_key,e.candidate_version,
         u.expected_stored_bytes,e.source_sha256=${digest}) as committed
         from cloud_private.file_envelopes e join cloud_private.uploads u on u.transfer_id=e.version_id
         join public.cloud_transfers t on t.id=e.version_id
         where e.version_id=${id} and e.candidate_version=${version} and t.status in ('queued','running','complete')`;
-      if (result?.committed && mime) {
-        const allowed = ["image/png","image/jpeg","image/gif","image/webp","application/pdf",
-          "audio/flac","audio/wav","application/octet-stream"];
-        if (!allowed.includes(mime)) throw Error("Invalid verifier MIME");
-        await tx`update public.cloud_items set mime_type=${mime}
-          where id=${id} and mime_type is null and exists
-          (select 1 from public.cloud_objects o where o.item_id=${id} and o.b2_version=${version})`;
-      }
       return {committed:result?.committed===true};
     }
     if(op!=="claim")throw Error("Unknown job");
@@ -73,7 +74,16 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
         const [next]=await tx`update cloud_private.path_jobs set retry_after=now()+interval '1 minute'
           where id=(select id from cloud_private.path_jobs where retry_after<=now()
           order by retry_after limit 1 for update skip locked) returning id`;
-        return next ? {task:"path",id:next.id} : {idle:true};
+        if (next) return {task:"path",id:next.id};
+        const [thumbnail] = await tx`select id, owner_id, logical_bytes, wrapped, encryption_ref
+          from cloud_private.media_derivatives where encryption_ref <> ${active} and wrapped is not null
+          order by id limit 1 for update skip locked`;
+        if (!thumbnail) return {idle:true};
+        const format = layout(thumbnail.owner_id, thumbnail.id, Number(thumbnail.logical_bytes), 5242880, 65536);
+        const wrapped = await rotate(roots, thumbnail.encryption_ref, active, format, thumbnail.wrapped);
+        await tx`update cloud_private.media_derivatives set wrapped=${wrapped},encryption_ref=${active}
+          where id=${thumbnail.id} and encryption_ref=${thumbnail.encryption_ref}`;
+        return {rotated:true};
       }
       await b2.cleanup(expired.object_key);
       await tx`delete from cloud_private.media_cleanup where object_key=${expired.object_key}`;

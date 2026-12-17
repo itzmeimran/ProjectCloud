@@ -53,17 +53,16 @@ export function thumbnailAfterImport(
       await engine.release(owner, image.uri);
     },
   };
-  void queue
-    .schedule(source, 512, async () => {
-      for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
-        try {
-          await generateThumbnail(source, 512, renderer, service.store, signal);
-          return;
-        } catch {
-          if (attempt === 0)
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-        }
+  return queue.schedule(source, 512, async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (signal.aborted) throw Error("Cancelled");
+      try {
+        await generateThumbnail(source, 512, renderer, service.store, signal);
+        return;
+      } catch (error) {
+        if (attempt === 1 || signal.aborted) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
       }
-    })
-    .catch(() => {});
+    }
+  });
 }

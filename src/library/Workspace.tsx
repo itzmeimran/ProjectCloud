@@ -103,7 +103,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         : (s.fileMode ?? (s.grid ? "Medium grid" : "Detailed list")),
     );
   const [group, setGroup] = useState<(typeof groups)[number]>("Month");
-  const [panel, show] = useState<"view" | "sort" | "filters" | "group" | null>(
+  const [panel, show] = useState<"view" | "sort" | "filters" | "group" | "selection" | null>(
     null,
   );
   const [criteria, update] = useState<Criteria>({
@@ -546,38 +546,20 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             layout.row,
             {
               gap: 0,
-              flexWrap: "wrap",
-              marginHorizontal: 22,
+              marginHorizontal: 12,
               minHeight: 48,
               borderBottomWidth: 1,
               borderColor: c.line,
             },
           ]}
         >
-          <Tool
-            icon={ListChecks}
-            title="Select all"
-            onPress={() =>
-              page
-                .selectAll()
-                .then((items) => {
-                  setBulk(items);
-                  setIds(items.map((f) => f.id));
-                })
-                .catch(report)
-            }
-          />
-          <Tool
-            icon={ListChecks}
-            title="Select page"
-            onPress={() => setIds(listing.map((f) => f.id))}
-          />
           <Action plain title="Exit selection" iconOnly icon={X} onPress={clear} />
           <View style={{ flex: 1 }}>
-            <Label strong size={15}>
+            <Label strong size={15} lines={1}>
               {ids.length ? ids.length + " selected" : "Select items"}
             </Label>
           </View>
+          <Action plain iconOnly icon={ListChecks} title="Selection options" onPress={() => show("selection")} />
           {!!ids.length && (
             <>
               {ids.length === 1 && (
@@ -757,6 +739,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                         right: 0,
                         top: 0,
                         bottom: 0,
+                        backgroundColor: selected ? c.accent : "transparent",
+                        opacity: selected ? 0.35 : 1,
                         borderRightWidth: StyleSheet.hairlineWidth,
                         borderBottomWidth: StyleSheet.hairlineWidth,
                         borderColor: c.line,
@@ -1084,7 +1068,22 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           close={() => show(null)}
         />
       )}
-      {panel && panel !== "filters" && (
+      {panel === "selection" && (
+        <Sheet dense title="Selection options" close={() => show(null)}>
+          <Tool title="Select page" icon={ListChecks} onPress={() => {
+            setIds(listing.map(file => file.id));
+            show(null);
+          }} />
+          <Tool title="Select all" icon={ListChecks} onPress={() => {
+            page.selectAll().then(items => {
+              setBulk(items);
+              setIds(items.map(file => file.id));
+              show(null);
+            }).catch(report);
+          }} />
+        </Sheet>
+      )}
+      {panel && panel !== "filters" && panel !== "selection" && (
         <Sheet
           dense
           title={

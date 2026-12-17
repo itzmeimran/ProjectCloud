@@ -47,6 +47,22 @@ public final class VerifyObject {
             if (hex.startsWith("664c6143")) return "audio/flac";
             if (hex.startsWith("52494646") && hex.startsWith("57454250", 16)) return "image/webp";
             if (hex.startsWith("52494646") && hex.startsWith("57415645", 16)) return "audio/wav";
+            if (size == prefix.length && hex.startsWith("66747970", 8)) {
+                long boxSize = Integer.toUnsignedLong(java.nio.ByteBuffer.wrap(prefix).getInt());
+                if (boxSize >= 16) {
+                    String brand = new String(prefix, 8, 4, java.nio.charset.StandardCharsets.US_ASCII);
+                    switch (brand) {
+                        case "heic": case "heix": return "image/heic";
+                        case "avif": return "image/avif";
+                        case "M4A ": return "audio/mp4";
+                        case "M4V ": return "video/mp4";
+                        case "isom": case "iso2": case "mp41": case "mp42":
+                            // These container brands can represent audio-only or video content.
+                            return "application/mp4";
+                        default: break;
+                    }
+                }
+            }
             return "application/octet-stream";
         }
     }

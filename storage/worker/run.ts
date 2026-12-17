@@ -11,6 +11,7 @@ async function call(op:string, fields:Record<string,string>={}) {
   if(!res.ok)throw Error("Storage service status "+res.status);
   return await res.json();
 }
+const stopping = new AbortController();
 async function drain() {
   if(Deno.args.includes("--check")){
     const proof=await call("check");
@@ -19,7 +20,7 @@ async function drain() {
     if(Number.isSafeInteger(proof.thumbnailBudget)) console.log("Thumbnail bytes reserved or stored: "+proof.thumbnailBytes+" / "+proof.thumbnailBudget);
     return;
   }
-  for(let i=0;i<10;i++){
+  for(let i=0;i<10 && !stopping.signal.aborted;i++){
     const r=await call("claim");
     if(r.idle)return true;
     if(r.task!=="verify")continue;
@@ -49,8 +50,12 @@ async function drain() {
 try {
   if (Deno.args.includes("--watch")) {
     const { watchVerifier } = await import("./watch.ts");
-    await watchVerifier("wss://eoneamhdbajbgvetxdav.supabase.co/realtime/v1",
-      Deno.env.get("CLOUD_GATEWAY_ANON")!, await verifierTopic(roots[active]), drain);
+    const stop = () => stopping.abort();
+    Deno.addSignalListener("SIGINT", stop);
+    try {
+      await watchVerifier("wss://eoneamhdbajbgvetxdav.supabase.co/realtime/v1",
+      Deno.env.get("CLOUD_GATEWAY_ANON")!, await verifierTopic(roots[active]), drain, stopping.signal);
+    } finally { Deno.removeSignalListener("SIGINT", stop); }
   }
   else await drain();
 } catch(e) {

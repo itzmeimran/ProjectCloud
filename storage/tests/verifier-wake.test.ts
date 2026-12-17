@@ -3,7 +3,7 @@ import { watchVerifier } from "../worker/watch.ts";
 
 Deno.test("a staging broadcast wakes an idle verifier before the fallback scan", async () => {
   const fixture = new AbortController();
-  const finished = new Error("fixture completed");
+  const stop = new AbortController();
   let signalledAt = 0;
   let latency = 0;
   let socket: WebSocket | undefined;
@@ -21,13 +21,13 @@ Deno.test("a staging broadcast wakes an idle verifier before the fallback scan",
     return upgrade.response;
   });
   try {
-    await assert.rejects(watchVerifier("ws://127.0.0.1:" + server.addr.port, "fixture-key", "fixture-topic", async () => {
+    await watchVerifier("ws://127.0.0.1:" + server.addr.port, "fixture-key", "fixture-topic", async () => {
       if (signalledAt) {
         latency = performance.now() - signalledAt;
-        throw finished;
+        stop.abort();
       }
       return true;
-    }), e => e === finished);
+    }, stop.signal);
     assert.ok(latency < 1000, "signal delivery to claim took " + latency + " ms");
     console.log("Local signal-to-claim latency:", Math.round(latency), "ms");
   } finally {

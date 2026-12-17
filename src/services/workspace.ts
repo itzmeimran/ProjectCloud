@@ -1,5 +1,5 @@
 import { withPlaybackPosition } from "../media/playbackPosition";
-import { setTransferWifiOnly, enqueueCopies, restoreQueue, enqueue, readQueue, controlQueue } from "./libraryQueue";
+import { setTransferConcurrency, setTransferWifiOnly, enqueueCopies, restoreQueue, enqueue, readQueue, controlQueue } from "./libraryQueue";
 import * as library from "./library";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
 import type { Mode } from "../library/Browse";
@@ -12,12 +12,15 @@ import * as LocalAuthentication from "expo-local-authentication";
 import { api, checked } from "./supabase";
 
 export type Appearance = "System" | "Light" | "Dark";
-export const tickMs = 1500;
+// Reconcile terminal states, connectivity and background transfers.
+export const tickMs = 3000;
 export const networkWaitLabels = {
   wifi: "Waiting for unmetered Wi-Fi",
   network: "Waiting for a connection",
 };
 export interface Transfer {
+  thumbnailVersion?: string;
+  generation?: number;
   session?: string;
   group?: { id: string; name: string };
   speed?: number;
@@ -33,6 +36,7 @@ export interface Transfer {
   error?: string;
 }
 interface Snapshot {
+  concurrency: number;
   positions: Record<string, number>;
   searches: string[];
   prefs: Record<string, boolean>;
@@ -54,6 +58,7 @@ interface Snapshot {
 }
 function initial(): Snapshot {
   return {
+    concurrency: 2,
     positions: {},
     searches: [],
     consumed: 0,
@@ -143,6 +148,7 @@ function localData(snapshot: Snapshot, endingSession = false) {
     fileMode,
     photoMode,
     jobs,
+    concurrency: snapshot.concurrency,
     positions: endingSession ? {} : snapshot.positions,
     searches: endingSession ? [] : snapshot.searches,
     notices: endingSession ? [] : snapshot.notices,
@@ -209,6 +215,7 @@ export interface WorkspaceService {
         | "theme"
         | "grid"
         | "fileMode"
+        | "concurrency"
         | "photoMode"
         | "name"
         | "avatar"
@@ -241,6 +248,23 @@ export async function copyEncrypted(ids: string[], destination: string | null) {
   });
 }
 
+function publishCompletedThumbnail(account: string, job: Transfer) {
+  if (job.direction !== "Upload" || job.status !== "Complete" || job.thumbnailVersion === job.file.id) return;
+  const ticket = generation;
+  const version = job.file.id;
+  const publication = thumbnailAfterImport(account, version, job.file);
+  if (!publication) return;
+  void publication.then(() => {
+    if (account !== owner || ticket !== generation) return;
+    return commit(state => ({
+      jobs: state.jobs.map(current => current.id === job.id && current.file.id === version
+        ? { ...current, thumbnailVersion: version } : current),
+    }));
+  }).catch(() => {
+    // The persisted completed transfer is the retry record until publication succeeds.
+  });
+}
+
 export async function recoverTransfers(account: string) {
   const ticket = generation;
   if (owner !== account) return;
@@ -255,6 +279,9 @@ export async function recoverTransfers(account: string) {
     const ids = new Set(changed.map(job => job.id));
     return { jobs: [...changed, ...recovered.filter(job => !ids.has(job.id))] };
   });
+  if (ticket === generation && owner === account) {
+    for (const job of useWorkspace.getState().jobs) publishCompletedThumbnail(account, job);
+  }
 }
 
 export const workspace: WorkspaceService = {
@@ -280,6 +307,11 @@ export const workspace: WorkspaceService = {
   },
   clearSearches: () => commit(() => ({ searches: [] })),
   preferences: async (values) => {
+    const account = owner;
+    if (values.concurrency !== undefined) {
+      await setTransferConcurrency(account, values.concurrency);
+      if (owner !== account) throw Error("Account changed.");
+    }
     if (values.fileMode || values.photoMode) {
       const { error } = await api
         .from("cloud_preferences")
@@ -331,7 +363,7 @@ export const workspace: WorkspaceService = {
     if (account === owner) {
       for (const job of updates.values()) {
         if (job.direction === "Upload" && job.status === "Complete") {
-          thumbnailAfterImport(account,job.file.id,job.file);
+          publishCompletedThumbnail(account, job);
         }
       }
     }
@@ -425,6 +457,7 @@ async function validate() {
     }
     let saved: Partial<Snapshot> = {};
     if (owner !== user.id) {
+      saved.concurrency = 2;
       saved.positions = {};
       saved.searches = [];
       await queue;

@@ -1,14 +1,26 @@
 import { api } from "../services/supabase";
 import { useLibraryPage, usePath } from "../services/library";
 import { PageNavigation } from "./PageNavigation";
-import { Choice } from "./Browse";
-import React, { useState } from "react";
+import { Choice, Options } from "./Browse";
+import React, { useEffect, useState } from "react";
 import {
-  Upload, Check, Folder, X } from "lucide-react-native";
+  Upload, X } from "lucide-react-native";
 import { Entry, formatSize } from "./model";
 import { View } from "react-native";
-import { Action, Label, layout, report, Row } from "../ui";
+import { Action, Label, layout, report } from "../ui";
 import { useWorkspace, workspace } from "../services/workspace";
+async function findExisting(parent: string | null, names: string[]) {
+  const found = new Set<string>();
+  for (let offset = 0; offset < names.length; offset += 500) {
+    const { data, error } = await api.rpc("cloud_existing_names", {
+      parent, names: names.slice(offset, offset + 500),
+    });
+    if (error) throw Error(error.message);
+    for (const name of data as string[]) found.add(name.toLowerCase());
+  }
+  return found;
+}
+
 export function Import({
   entries,
   parent,
@@ -31,24 +43,24 @@ export function Import({
     ordering: "Name",
   });
   const path = usePath(target ?? undefined);
-  async function findExisting(names: string[]) {
-    const found = new Set<string>();
-    for (let offset = 0; offset < names.length; offset += 500) {
-      const { data, error } = await api.rpc("cloud_existing_names", {
-        parent: target,
-        names: names.slice(offset, offset + 500),
-      });
-      if (error) throw Error(error.message);
-      for (const name of data as string[]) found.add(name.toLowerCase());
-    }
-    return found;
-  }
+  const [conflict, setConflict] = useState<{ target: string | null; entries: Entry[] } | null>(null);
+  useEffect(() => {
+    let current = true;
+    findExisting(target, entries.map(file => file.name)).then(found => {
+      if (current) setConflict(found.size ? { target, entries } : null);
+    }).catch(() => { /* Submit retries the destination lookup. */ });
+    return () => { current = false; };
+  }, [entries, target]);
   async function submit() {
     setBusy(true);
     try {
       const existing = reservedNames();
-      for (const name of await findExisting(entries.map((e) => e.name)))
-        existing.add(name);
+      const found = await findExisting(target, entries.map(file => file.name));
+      if (found.size && !duplicate) {
+        setConflict({ target, entries });
+        return;
+      }
+      for (const name of found) existing.add(name);
       const batch: Entry[] = [];
       for (const file of entries) {
         let name = file.name;
@@ -59,7 +71,7 @@ export function Import({
         const ext = dot > 0 ? name.slice(dot) : "";
         while (
           existing.has(name.toLowerCase()) ||
-          (n > 1 && (await findExisting([name])).size > 0)
+          (n > 1 && (await findExisting(target, [name])).size > 0)
         )
           name = base + " (" + ++n + ")" + ext;
         existing.add(name.toLowerCase());
@@ -94,7 +106,7 @@ export function Import({
   }
   const existing = reservedNames();
   const totalBytes = entries.reduce((s, e) => s + e.size, 0);
-  const duplicate = entries.some((f) => {
+  const duplicate = (conflict?.target === target && conflict.entries === entries) || entries.some((f) => {
     const key = f.name.toLowerCase();
     if (existing.has(key)) return true;
     existing.add(key);
@@ -108,43 +120,36 @@ export function Import({
           ? Math.round(totalBytes / 1000) + " KB"
           : formatSize(totalBytes)}
       </Label>
-      <Choice
-        title={
-          "Destination · " +
-          ["My files", ...path.map((p) => p.name)].join(" / ")
-        }
-        value={target ?? ""}
-        change={(id) => setTarget(id || null)}
-        options={[
-          { id: "", label: "All files" },
-          ...(target
-            ? [
-                {
-                  id: target,
-                  label: path[path.length - 1]?.name ?? "Current folder",
-                },
-              ]
-            : []),
-          ...destinations.entries.map((f) => ({ id: f.id, label: f.name })),
-        ]}
-      />
-      <PageNavigation page={destinations} />
-      {!!entries.length && (
-        <>
-          <Label strong>
-            {duplicate ? "Duplicate names" : "When a name already exists"}
-          </Label>
-          <Row
-            title="Keep both"
-            icon={policy === "rename" ? Check : Folder}
-            onPress={() => setPolicy("rename")}
-          />
-          <Row
-            title="Skip duplicates"
-            icon={policy === "skip" ? Check : Folder}
-            onPress={() => setPolicy("skip")}
-          />
-        </>
+      <View pointerEvents={busy ? "none" : "auto"}>
+        <Choice
+          title={
+            "Destination · " +
+            ["My files", ...path.map((p) => p.name)].join(" / ")
+          }
+          value={target ?? ""}
+          change={(id) => setTarget(id || null)}
+          options={[
+            { id: "", label: "All files" },
+            ...(target
+              ? [
+                  {
+                    id: target,
+                    label: path[path.length - 1]?.name ?? "Current folder",
+                  },
+                ]
+              : []),
+            ...destinations.entries.map((f) => ({ id: f.id, label: f.name })),
+          ]}
+        />
+        <PageNavigation page={destinations} />
+      </View>
+      {duplicate && (
+        <View pointerEvents={busy ? "none" : "auto"}>
+          <Label strong>Duplicate names</Label>
+          <Options items={["Keep both", "Skip duplicates"]}
+            selected={policy === "rename" ? "Keep both" : "Skip duplicates"}
+            choose={value => setPolicy(value === "Keep both" ? "rename" : "skip")} />
+        </View>
       )}
       <View style={layout.row}>
         <Action outline icon={X} title="Cancel" style={{ flex: 1 }} disabled={busy} onPress={cancel} />

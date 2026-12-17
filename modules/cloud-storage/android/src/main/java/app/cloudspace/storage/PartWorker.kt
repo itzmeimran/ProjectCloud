@@ -77,7 +77,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
     override fun doWork(): Result {
         job = Transfers.read(c,id)
         if (!current()) return Result.success()
-        if (!Transfers.acquire(id)) return Result.retry()
+        if (!Transfers.acquire(c, id, job.getString("account"))) return Result.retry()
         try {
             val uploading = job.getString("direction")=="upload"
             val state = job.getString("state")
@@ -222,15 +222,33 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         val start = SystemClock.elapsedRealtime()
         job.put("pendingPut",true)
         check(current() && Transfers.checkpoint(c,id,job))
-        if (job.has("copyFrom")) {
-            val source = api("read")
-            check(source.getString("version") == job.getString("copyFrom") && lease.getString("version") == job.getString("version"))
-            transport.copyPart(source, lease, n)
-        } else {
-            transport.upload(job.getString("source"),spec,lease.getString("dek"),lease.getString("url"))
+        val confirmed = job.getLong("done")
+        var lastEvent = 0L
+        val onProgress: (Long) -> Unit = { bytes ->
+            val elapsed = maxOf(1L, SystemClock.elapsedRealtime() - start)
+            val speed = (bytes - confirmed) * 1000 / elapsed
+            Transfers.reportProgress(id, generation, bytes, speed)
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastEvent >= 200 || bytes == spec.total) {
+                lastEvent = now
+                Transfers.publishProgress(id, job, bytes, speed)
+            }
+        }
+        try {
+            if (job.has("copyFrom")) {
+                val source = api("read")
+                check(source.getString("version") == job.getString("copyFrom") && lease.getString("version") == job.getString("version"))
+                transport.copyPart(source, lease, n, onProgress)
+            } else {
+                transport.upload(job.getString("source"),spec,lease.getString("dek"),lease.getString("url"),onProgress)
+            }
+        } catch (failure: Exception) {
+            Transfers.publishProgress(id, job, confirmed, 0)
+            throw failure
         }
         job.remove("pendingPut")
         progress(spec,start)
+        Transfers.publishProgress(id, job, job.getLong("done"), job.getLong("speed"))
         if (n == job.getInt("count") && Transfers.checkpoint(c,id,job)) {
             api("stage")
             job.put("verifying",true)
