@@ -10,9 +10,9 @@ import {
   ChevronLeft, ExternalLink, Download, Ellipsis, FileText, Star } from "lucide-react-native";
 import { Props } from "../routes";
 import { Action, Label, layout, Page, report, useColors } from "../ui";
-import { activeFiles, formatSize } from "./model";
+import { activeFiles, formatSize, isPdf } from "./model";
 import { Controls } from "./Controls";
-import { picture, localUri } from "./media";
+import { localUri } from "./media";
 import { useWorkspace, workspace } from "../services/workspace";
 export function Preview({ route, navigation }: Props<"Preview">) {
   const c = useColors(),
@@ -23,7 +23,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     selected =
       preview?.id === route.params.id
         ? preview
-        : live.find((x) => x.id === route.params.id);
+        : neighbors?.find((x) => x.id === route.params.id) ?? live.find((x) => x.id === route.params.id);
   const f = useRemoteOriginal(useLocalOriginal(selected));
   const [menu, setMenu] = useState(false);
   if (!f)
@@ -33,7 +33,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         <Action icon={ChevronLeft} title="Back to library" onPress={() => navigation.goBack()} />
       </Page>
     );
-  if (f.kind === "image" && picture(f))
+  if (f.kind === "image")
     return (
       <Lightbox
         file={f}
@@ -55,7 +55,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         <View
           style={[layout.card, { backgroundColor: c.card, minHeight: 140 }]}
         >
-          {nativeMedia && localUri(f.uri) && /\.pdf$/i.test(f.name) && (
+          {nativeMedia && localUri(f.uri) && isPdf(f) && (
             <Action
               icon={FileText}
               title="Open PDF"
@@ -77,7 +77,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
                 }
               />
             )}
-          {!(nativeMedia && localUri(f.uri) && /\.pdf$/i.test(f.name)) && (
+          {!(nativeMedia && localUri(f.uri) && isPdf(f)) && (
             <>
               <FileText size={30} color={c.accent} />
               <Label>

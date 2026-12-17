@@ -16,7 +16,14 @@ class CloudStorageModule : Module() {
         AsyncFunction("enqueue") { request: String -> requireAccount(org.json.JSONObject(request).getString("account")); Transfers.enqueue(context, request) }
         AsyncFunction("setWifiOnly") { account: String, wifi: Boolean -> requireAccount(account); Transfers.setWifiOnly(context, account, wifi) }
         AsyncFunction("command") { id: String, action: String -> requireJob(id); Transfers.command(context, id, action) }
-        AsyncFunction("status") { id: String -> requireJob(id); Transfers.status(context, id) }
+        AsyncFunction("status") { id: String ->
+            val job = Transfers.read(context, id)
+            val account = UUID.fromString(job.getString("account"))
+            // The polling timer can overlap token refresh or workspace lock.
+            // Disclose no job data until this account has an active credential.
+            if (Transfers.session?.accessTokenFor(account) == null) null
+            else Transfers.describeStatus(context, job)
+        }
         AsyncFunction("list") { account: String -> requireAccount(account); Transfers.list(context, account) }
     }
 }

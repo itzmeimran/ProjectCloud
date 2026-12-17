@@ -108,7 +108,10 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             if (Transfers.session?.accessTokenFor(UUID.fromString(job.getString("account")))==null)
                 return Result.retry()
             if (uploading) upload() else download()
-            Transfers.next(c,id,job,if (job.optBoolean("verifying")) 30L else 0L)
+            val delay = if (job.optBoolean("verifying") && job.getString("state") == "running") {
+                minOf(30L, maxOf(1L, 2 * job.optLong("verifyDelay"))).also { job.put("verifyDelay", it) }
+            } else 0L
+            Transfers.next(c,id,job,delay)
             return Result.success()
         } catch (_: Exception) {
             if (!current()) return Result.success()
@@ -144,6 +147,8 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                         job.put("version",UUID.randomUUID().toString()).put("next",1).put("done",0)
                             .put("reserved",false).put("requested",false).put("verifying",false)
                         job.remove("pendingPut")
+                        job.remove("sourceDigest")
+                        job.remove("verifyDelay")
                     }
                     "complete" -> {
                         job.put("state","complete").put("verifying",false)
@@ -161,7 +166,9 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             if (job.optBoolean("requested") && api("status").getString("status")=="paused") {
                 api("resume")
             }
-            val (total,sha) = if (job.has("copyFrom")) {
+            val (total,sha) = if (job.has("sourceDigest")) {
+                job.getLong("total") to job.getString("sourceDigest")
+            } else if (job.has("copyFrom")) {
                 val source = api("read")
                 check(source.getString("owner") == job.getString("account"))
                 job.put("partSize", source.getInt("partSize")).put("segment", source.getInt("segment"))
@@ -172,7 +179,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             }
             val fields = JSONObject().put("total",total).put("sha256",sha)
             for (k in listOf("parent","name","kind","partSize","segment")) fields.put(k,job.get(k))
-            job.put("requested",true)
+            job.put("requested",true).put("total",total).put("sourceDigest",sha)
             check(Transfers.checkpoint(c,id,job))
             val manifest = api("reserve",fields)
             job.put("reserved",true).put("total",total).put("count",manifest.getInt("count"))
@@ -224,6 +231,10 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         }
         job.remove("pendingPut")
         progress(spec,start)
+        if (n == job.getInt("count") && Transfers.checkpoint(c,id,job)) {
+            api("stage")
+            job.put("verifying",true)
+        }
     }
 
     private fun download() {

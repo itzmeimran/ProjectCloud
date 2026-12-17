@@ -1,6 +1,7 @@
 package app.projectcloud.media
 
 import android.media.MediaDataSource
+import app.cloudspace.storage.BucketUrl
 import app.cloudspace.storage.EncryptedPart
 import java.io.EOFException
 import java.io.IOException
@@ -70,9 +71,7 @@ private class RangeChannel(val base:Long,val length:Long,val total:Long,val owne
     var renew=false
     repeat(3) { attempt ->
       val url=sign(renew)
-      require(url.protocol=="https" && url.host=="s3.eu-central-003.backblazeb2.com" && url.port == -1 &&
-        url.userInfo==null && (url.path.startsWith("/project-cloud/uploads/") ||
-          url.path == "/project-cloud/users/$owner/objects/$version"))
+      BucketUrl.requireFile(url, owner, version)
       val conn=url.openConnection() as HttpsURLConnection
       try {
         conn.instanceFollowRedirects=false
@@ -96,3 +95,4 @@ private class RangeChannel(val base:Long,val length:Long,val total:Long,val owne
     throw IOException("Range unavailable")
   }
 }
+

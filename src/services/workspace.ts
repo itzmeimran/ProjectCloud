@@ -1,3 +1,4 @@
+import { withPlaybackPosition } from "../media/playbackPosition";
 import { setTransferWifiOnly, enqueueCopies, restoreQueue, enqueue, readQueue, controlQueue } from "./libraryQueue";
 import * as library from "./library";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
@@ -17,6 +18,7 @@ export const networkWaitLabels = {
   network: "Waiting for a connection",
 };
 export interface Transfer {
+  session?: string;
   group?: { id: string; name: string };
   speed?: number;
   measuredAt?: number;
@@ -31,6 +33,8 @@ export interface Transfer {
   error?: string;
 }
 interface Snapshot {
+  positions: Record<string, number>;
+  searches: string[];
   prefs: Record<string, boolean>;
   language: string;
   plan: number;
@@ -50,6 +54,8 @@ interface Snapshot {
 }
 function initial(): Snapshot {
   return {
+    positions: {},
+    searches: [],
     consumed: 0,
     available: 0,
     prefs: { "Upload notifications": true, "Wi-Fi only": true },
@@ -74,6 +80,7 @@ let backgroundAt = 0;
 const cacheKey = (id: string) => "cloudspace.workspace." + id;
 const lockKey = (id: string) => "cloudspace.lock." + id;
 function clear() {
+  library.setLibraryOwner("");
   clearThumbnailStore();
   owner = "";
   generation++;
@@ -136,6 +143,8 @@ function localData(snapshot: Snapshot, endingSession = false) {
     fileMode,
     photoMode,
     jobs,
+    positions: endingSession ? {} : snapshot.positions,
+    searches: endingSession ? [] : snapshot.searches,
     notices: endingSession ? [] : snapshot.notices,
   };
 }
@@ -188,6 +197,9 @@ function commit(update: (current: Snapshot) => Partial<Snapshot>) {
   return task;
 }
 export interface WorkspaceService {
+  savePosition(account: string, id: string, seconds: number): Promise<void>;
+  saveSearch(term: string): Promise<void>;
+  clearSearches(): Promise<void>;
   load(): Promise<void>;
   change(command: Change): Promise<void>;
   preferences(
@@ -255,6 +267,18 @@ export const workspace: WorkspaceService = {
         .files.filter((f) => "ids" in command && command.ids.includes(f.id)),
     );
   },
+  savePosition: (account, id, seconds) => {
+    if (owner !== account || !Number.isFinite(seconds) || seconds < 0) return Promise.resolve();
+    return commit(({ positions }) => ({ positions: withPlaybackPosition(positions, id, seconds) }));
+  },
+  saveSearch: (term) => {
+    const query = term.trim().slice(0, 256);
+    if (!query) return Promise.resolve();
+    return commit(({ searches }) => ({
+      searches: [query, ...searches.filter((q) => q.toLowerCase() !== query.toLowerCase())].slice(0, 8),
+    }));
+  },
+  clearSearches: () => commit(() => ({ searches: [] })),
   preferences: async (values) => {
     if (values.fileMode || values.photoMode) {
       const { error } = await api
@@ -272,6 +296,7 @@ export const workspace: WorkspaceService = {
     const account = owner;
     if (!account || !useWorkspace.getState().signedIn)
       throw Error("Sign in again.");
+    const session = files[0]?.id + ":" + Date.now();
     await enqueue(
       account,
       !!useWorkspace.getState().prefs["Wi-Fi only"],
@@ -279,7 +304,7 @@ export const workspace: WorkspaceService = {
       files,
       async (job) => {
         if (owner !== account) throw Error("Account changed.");
-        await commit((s) => ({ jobs: [job, ...s.jobs] }));
+        await commit((s) => ({ jobs: [{ ...job, session }, ...s.jobs] }));
       },
     );
     library.invalidateLibrary();
@@ -292,8 +317,11 @@ export const workspace: WorkspaceService = {
       .getState()
       .jobs.filter((j) => j.status === "Running" || j.status === "Cancelling")) {
       try {
-        polled.set(job.id, job);
-        updates.set(job.id, await readQueue(job));
+        const next = await readQueue(job);
+        if (next !== job) {
+          polled.set(job.id, job);
+          updates.set(job.id, next);
+        }
       } catch {
         // A temporarily unavailable session or status read does not fail the native job.
       }
@@ -303,7 +331,7 @@ export const workspace: WorkspaceService = {
     if (account === owner) {
       for (const job of updates.values()) {
         if (job.direction === "Upload" && job.status === "Complete") {
-          thumbnailAfterImport(account,job.id,job.file);
+          thumbnailAfterImport(account,job.file.id,job.file);
         }
       }
     }
@@ -316,12 +344,14 @@ export const workspace: WorkspaceService = {
     const account = owner;
     await controlQueue(id, action);
     // Acknowledged retries and resumes must remain eligible for the next poll.
-    const next = await readQueue(job).catch((): Transfer => ({
+    const acknowledged: Transfer = {
       ...job,
+      session: action === "retry" ? job.id + ":" + Date.now() : job.session,
       status: action === "pause" ? "Paused" : "Running",
       waitingFor: undefined,
       error: undefined,
-    }));
+    };
+    const next = await readQueue(acknowledged).catch(() => acknowledged);
     if (owner !== account) return;
     await commit((s) => ({
       jobs: s.jobs.map((j) => j.id === id && j.status !== "Cancelling" &&
@@ -395,6 +425,8 @@ async function validate() {
     }
     let saved: Partial<Snapshot> = {};
     if (owner !== user.id) {
+      saved.positions = {};
+      saved.searches = [];
       await queue;
       const raw = await AsyncStorage.getItem(cacheKey(user.id));
       if (raw) saved = localData({ ...initial(), ...JSON.parse(raw) });
@@ -410,6 +442,7 @@ async function validate() {
     }
     if (ticket !== validation) return;
     owner = user.id;
+    library.setLibraryOwner(owner);
     useWorkspace.setState({
       ...saved,
       name: row.display_name,

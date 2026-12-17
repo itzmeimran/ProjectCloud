@@ -12,7 +12,7 @@ A recursive breadcrumb query and a separate, on-demand folder-size query each us
 
 ## Mutations
 
-`cloud_manage` binds the actor to the authenticated, allowed session, locks the owner's profile using the existing quota lock, and validates the entire selection and destination. The existing tree trigger and composite parent constraint enforce ownership, folder type, live ancestry and cycle prevention. A bulk RPC commits as one transaction. Move walks selected items' ancestry to avoid moving a selected descendant twice. Rename and move write item metadata only.
+`cloud_manage` binds the actor to the authenticated, allowed session, locks the owner's profile using the existing quota lock, and validates the entire selection and destination. The existing tree trigger and composite parent constraint enforce ownership, folder type, live ancestry and cycle prevention. A bulk RPC commits as one transaction. Move walks selected items' ancestry to avoid moving a selected descendant twice. Rename and move commit the app tree immediately. The storage worker mirrors the resulting paths in B2.
 
 Live siblings share one case-insensitive name namespace across files and folders. Create, move, copy and rename reject collisions. Restore preserves the original name when available and appends a numbered “restored” suffix when needed. A restore into an unavailable original parent goes to the account root.
 
@@ -22,7 +22,7 @@ Each file uses a new upload job and quota reservation. The worker obtains an aut
 
 ## Trash, quota and deletion
 
-Trash assigns a group UUID and timestamp to each newly affected live item, children first. Restore processes the matching group parent first. An older, separately trashed child stays in trash. Trash removes issued sharing grants. Quota, object locators and encryption metadata remain intact. The migration normalizes legacy folder-only trash timestamps before enabling the new readers. Review the backfill size and lock duration in staging.
+Trash assigns a group UUID and timestamp to each newly affected live item, children first. Restore processes the matching group parent first. An older, separately trashed child stays in trash. Trash removes issued sharing grants. Trashed files stay charged and keep their encryption envelopes. The migration normalizes legacy folder-only trash timestamps before enabling the new readers. Review the backfill size and lock duration in staging.
 
 Permanent deletion records durable item IDs in `cloud_private.library_purges`. Empty trash uses the same authorization and queue in one transaction. Repeated requests coalesce. The UI displays queued deletion and the backend rejects restoration once queued. Empty folders drain only when they have no children or object mappings. File metadata and quota remain until the trusted storage worker verifies removal. The signed worker claims an explicitly queued, trashed file with a matching verified version and envelope after the upload lease has expired. It marks the mapping as deleting and commits the claim before removing only the pinned version at the verified locator. Other versions remain untouched. A failed cleanup leaves the charge and mapping in place for retry after five minutes. On confirmation, the database rechecks the locator and version, removes the object, item and envelope, updates usage and drains empty queued folders. The derivative trigger queues thumbnails for separate cleanup after outstanding leases expire. Legacy objects without a verified mapping and envelope require separate reconciliation.
 
@@ -34,18 +34,12 @@ Permanent deletion records durable item IDs in `cloud_private.library_purges`. E
 
 Queue restoration enumerates the active account's native job IDs and uses WorkManager KEEP to reschedule missing active work without replacing existing chains. The UI maps upload completion to the committed version UUID. A download becomes available to the preview screen only after the worker verifies size and digest and publishes its private path. Sharing remains a separate service adapter.
 
-## Integration checkout
+## Bucket folder layout
 
-### User storage namespace
+Verified files use `<auth-uid>/<app-folder-path>/<filename>` in the project-cloud bucket. The path comes from the stored owner and parent chain. A signed worker compares the committed object mappings with the current tree on each claim. A folder rename or move changes the desired path for every descendant. Empty folders use B2's `.bzEmpty` marker.
 
-Migration `20261216110001_user_storage_namespace.sql` assigns new uploads and independent copies the key `users/{auth_user_uuid}/objects/{file_uuid}`. The insert trigger reads the owner from the reserved transfer. Verification commits that transfer UUID as the file UUID. Android upload, download and playback accept the scoped path for the owner and version in the lease. Folder IDs, display names, emails and usernames play no role in the locator. Thumbnails keep their existing `users/{owner}/thumbnails/{derivative}.enc` format.
+Each account's `.projectcloud/` prefix holds multipart uploads, encrypted thumbnails and trashed files. The allocator reserves this root name and the folder-marker filename. Interrupted uploads retain their original staging keys. Root files live directly below the UID.
 
-Reads, verification, resume, cancellation and purge use the persisted locator. A retry of an active reservation returns the same key. A user retry after a terminal upload creates a new file UUID and keeps the local queue job ID. Renames, moves, trash and restoration update the database tree. Trash remains charged until confirmed purge. Filename collisions during verification release the losing reservation and queue cleanup for its own key.
+The worker persists a destination intent before copying the pinned B2 version. It checks the destination's job metadata, stored length and provider version, then switches the object mapping, upload receipt, envelope candidate and thumbnail source references together. Outstanding read URLs have five minutes to expire before the worker removes the old version. Large files advance one server-side multipart copy range per worker claim.
 
-Release the compatible Android reader, transfer client and server cleanup worker before enabling the SQL allocator. Older Android builds reject the new path. Coordinate the cutover with the minimum supported client version. The JSON API and the encryption format retain their current contracts. Verification requires the existing authenticated session, envelope and background verifier.
-
-### Legacy inventory and migration
-
-Leave every existing locator, provider version and envelope in place, including unfinished uploads. Resume and finish them using their recorded keys. A read-only inventory should compare B2's paginated object versions, delete markers and incomplete multipart uploads to both the upload ledger and the committed mappings. Match exact keys and versions, and account for retained transfer receipts and pending cleanup. Investigate unmatched records individually before scheduling any data change.
-
-No physical migration is required for compatibility. If relocation is later approved, pilot it with a disposable file. Copy to a fresh destination, verify ciphertext, version, envelope binding and decrypted digest, then atomically switch all relevant references under the owner lock. Keep the old version available for rollback and outstanding leases. Any eventual deletion requires separate authorization and a verified inventory. Reverting allocation alone leaves previously issued scoped keys in use.
+The `cloud_private.path_changes` view shows differences between B2 mappings and the app tree. The `path_jobs` table tracks in-progress copies and `retired_versions` tracks old versions awaiting removal. Permanent deletion continues to target the exact stored version. Android builds that support the UID layout also accept existing legacy locations during migration.

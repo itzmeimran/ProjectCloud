@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Base64
+import app.cloudspace.storage.BucketUrl
 import app.cloudspace.storage.EncryptedPart
 import java.io.*
 import java.net.URL
@@ -48,8 +49,7 @@ class RemoteMedia(val context:Context, account:String, item:String, val wifiOnly
     val url=URL(grant.getString("url"))
     val owner=UUID.fromString(grant.getString("owner"))
     val version=UUID.fromString(grant.getString("version"))
-    require(url.protocol=="https" && url.host=="s3.eu-central-003.backblazeb2.com" &&
-      url.userInfo==null && url.port == -1 && url.path=="/project-cloud/users/$owner/thumbnails/$version.enc")
+    BucketUrl.requireThumbnail(url, owner, version)
     access()
     return (url.openConnection() as HttpsURLConnection).apply {
       instanceFollowRedirects=false
@@ -124,3 +124,4 @@ class RemoteMedia(val context:Context, account:String, item:String, val wifiOnly
     }
   }
 }
+

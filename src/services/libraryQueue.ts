@@ -21,7 +21,7 @@ export interface QueueStatus {
 interface NativeQueue {
   setWifiOnly(account: string, wifi: boolean): Promise<void>;
   enqueue(request: string): Promise<string>;
-  status(id: string): Promise<string>;
+  status(id: string): Promise<string | null>;
   list(account: string): Promise<string[]>;
   command(
     id: string,
@@ -30,6 +30,7 @@ interface NativeQueue {
 }
 function optionalQueue() {
   const { requireOptionalNativeModule } =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- load native bindings only when invoked
     require("expo-modules-core") as typeof Expo;
   return requireOptionalNativeModule<NativeQueue>("CloudStorage");
 }
@@ -117,9 +118,24 @@ export async function enqueue(
     );
   }
 }
+async function statusFor(native: NativeQueue, id: string): Promise<QueueStatus | null> {
+  const value = await native.status(id);
+  return value === null ? null : JSON.parse(value);
+}
+
 export async function readQueue(job: Transfer): Promise<Transfer> {
-  const s: QueueStatus = JSON.parse(await queue().status(job.id));
-  return fromNative(job, s);
+  const status = await statusFor(queue(), job.id);
+  const next = status ? fromNative(job, status) : job;
+  if (next.direction !== "Upload" || next.status !== "Running" || !next.verifying ||
+      next.waitingFor || Date.now() - (job.measuredAt ?? 0) < 1500) return next;
+  const measuredAt = Date.now();
+  const { data } = await api.from("cloud_transfers").select("status")
+    .eq("user_id", next.file.owner).eq("id", next.file.id).maybeSingle();
+  if (data?.status === "complete")
+    return { ...next, status: "Complete", verifying: false, transferredBytes: next.file.size, progress: 100 };
+  if (data?.status === "failed" || data?.status === "cancelled")
+    return { ...next, status: data.status === "failed" ? "Failed" : "Cancelled", verifying: false };
+  return { ...next, measuredAt };
 }
 function fromNative(job: Transfer, s: QueueStatus): Transfer {
   const states = {
@@ -159,10 +175,8 @@ export async function restoreQueue(account: string, cached: Transfer[]) {
   const jobs: Transfer[] = [];
   const old = new Map(cached.map((job) => [job.id, job]));
   for (const id of await native.list(account)) {
-    let state: QueueStatus;
-    try {
-      state = JSON.parse(await native.status(id));
-    } catch {
+    const state = await statusFor(native, id).catch(() => null);
+    if (!state) {
       // One unreadable status must not prevent the other jobs from recovering.
       const previous = old.get(id);
       if (previous) jobs.push(previous);
@@ -170,6 +184,11 @@ export async function restoreQueue(account: string, cached: Transfer[]) {
     }
     if (state.account !== account) continue;
     const previous = old.get(id);
+    if (previous?.status === "Complete" && previous.file.id === state.version &&
+        previous.direction === "Upload" && state.verifying && state.state === "running") {
+      jobs.push(previous);
+      continue;
+    }
     const file = previous?.file ?? {
       id: state.version,
       name: state.name ?? "Downloaded file",

@@ -8,3 +8,9 @@ export async function signJob(root:string, message:string) {
     {name:"HMAC",hash:"SHA-256",length:256},false,["sign"]);
   return encode(await crypto.subtle.sign("HMAC",key,utf.encode(message)));
 }
+
+// The channel carries an empty wake-up signal. Job details still require a signed claim.
+export async function verifierTopic(root: string) {
+  const tag = await signJob(root, "cloudspace/verifier/wake/v1");
+  return "verify-" + tag.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}

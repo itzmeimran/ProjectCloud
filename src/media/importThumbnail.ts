@@ -1,3 +1,4 @@
+import { isPdf } from "../library/model";
 import type { Entry } from "../library/model";
 
 import {
@@ -28,12 +29,14 @@ export function thumbnailAfterImport(
   file: Entry,
 ) {
   const { nativeMedia: engine } =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- load native bindings only when invoked
     require("./native") as typeof import("./native");
   const { localUri } =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- load native bindings only when invoked
     require("../library/media") as typeof import("../library/media");
   const uri = localUri(file.uri);
   const kind =
-    file.kind === "document" && /\.pdf$/i.test(file.name) ? "pdf" : file.kind;
+    file.kind === "document" && isPdf(file) ? "pdf" : file.kind;
   if (
     !engine ||
     !uri ||

@@ -11,7 +11,7 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
   const expected=await signJob(roots[active],raw);
   if(mac.length!==expected.length || !timingSafeEqual(new TextEncoder().encode(mac),new TextEncoder().encode(expected)))
     throw Error("Denied");
-  const {time,nonce,op,id,version,digest}=JSON.parse(raw);
+  const {time,nonce,op,id,version,digest,mime}=JSON.parse(raw);
   if(!Number.isSafeInteger(time)||Math.abs(Date.now()-time)>90000) throw Error("Expired");
   const transaction=<T>(run:(tx:postgres.TransactionSql)=>Promise<T>)=>db.begin(async tx=>{
     await tx`set local role service_role`;
@@ -30,6 +30,14 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
         from cloud_private.file_envelopes e join cloud_private.uploads u on u.transfer_id=e.version_id
         join public.cloud_transfers t on t.id=e.version_id
         where e.version_id=${id} and e.candidate_version=${version} and t.status in ('queued','running','complete')`;
+      if (result?.committed && mime) {
+        const allowed = ["image/png","image/jpeg","image/gif","image/webp","application/pdf",
+          "audio/flac","audio/wav","application/octet-stream"];
+        if (!allowed.includes(mime)) throw Error("Invalid verifier MIME");
+        await tx`update public.cloud_items set mime_type=${mime}
+          where id=${id} and mime_type is null and exists
+          (select 1 from public.cloud_objects o where o.item_id=${id} and o.b2_version=${version})`;
+      }
       return {committed:result?.committed===true};
     }
     if(op!=="claim")throw Error("Unknown job");
@@ -43,7 +51,9 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
         (t.status in ('queued','running','paused') and u.expires_at<=now()) or
         (not u.cleanup_pending and e.key_id<>${active}) or
         (t.status in ('queued','running') and e.candidate_version is not null))
-      order by e.next_check limit 1 for update of e skip locked`;
+      order by (t.status in ('queued','running') and e.candidate_version is not null
+        and not u.cleanup_pending and u.expires_at>now()) desc, e.next_check
+      limit 1 for update of e skip locked`;
     if(!row){
       const [purge]=await tx`select * from cloud_private.claim_library_purge()`;
       if(purge)return {...purge,task:"purge"};
@@ -51,7 +61,20 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
       if(!lock.acquired)return {idle:true};
       await tx`delete from cloud_private.media_derivatives where status='reserved' and created_at<now()-interval '24 hours' and lease_until<now()`;
       const [expired]=await tx`select object_key from cloud_private.media_cleanup where after_time<=now() order by after_time limit 1`;
-      if(!expired)return {idle:true};
+      if(!expired){
+        const [old]=await tx`select object_key,receipt from cloud_private.retired_versions
+          where after_time<=now() order by after_time limit 1`;
+        if(old){
+          await b2.retireVersion(old.object_key,old.receipt);
+          await tx`delete from cloud_private.retired_versions where object_key=${old.object_key} and receipt=${old.receipt}`;
+          return {cleaned:true};
+        }
+        await tx`select cloud_private.queue_path_change()`;
+        const [next]=await tx`update cloud_private.path_jobs set retry_after=now()+interval '1 minute'
+          where id=(select id from cloud_private.path_jobs where retry_after<=now()
+          order by retry_after limit 1 for update skip locked) returning id`;
+        return next ? {task:"path",id:next.id} : {idle:true};
+      }
       await b2.cleanup(expired.object_key);
       await tx`delete from cloud_private.media_cleanup where object_key=${expired.object_key}`;
       return {cleaned:true};
@@ -61,6 +84,25 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
   });
   const r=job as postgres.Row;
   if(!r.task)return r;
+  if(r.task==="path"){
+    return await transaction(async tx=>{
+      const [j]=await tx`select * from cloud_private.path_jobs where id=${r.id} for update`;
+      if(!j)return {idle:false};
+      await tx`select pg_advisory_xact_lock(hashtextextended(${j.item_id},341))`;
+      const [source]=j.kind==="folder" ? [true] : j.kind==="thumbnail" ? await tx`select 1
+        from cloud_private.media_derivatives where id=${j.item_id} and object_key=${j.source} and provider_version=${j.receipt}` : await tx`select 1 from public.cloud_objects
+        where item_id=${j.item_id} and object_key=${j.source} and b2_version=${j.receipt} and deleting_at is null`;
+      const copy=await b2.copyPath(j as b2.PathJob,!source);
+      if(!copy.done){
+        await tx`update cloud_private.path_jobs set retry_after=now() where id=${j.id}`;
+      } else if(!source && !copy.version){
+        await tx`delete from cloud_private.path_jobs where id=${j.id}`;
+      } else {
+        await tx`select cloud_private.publish_path(${j.id},${copy.version})`;
+      }
+      return {task:"path"};
+    });
+  }
   if(r.task==="purge"){
     // The claim commits before provider I/O. Failures leave a retryable, charged item.
     await b2.purgeVersion(r.locator,r.receipt);
@@ -83,3 +125,6 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
   }
   return {task:r.task};
 }
+
+
+

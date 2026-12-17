@@ -11,7 +11,7 @@ if ((Invoke-SmokeDevice shell getprop sys.boot_completed) -ne '1') { throw 'Wait
 $dir = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("cloud-copy-"+[guid]::NewGuid()))).FullName
 $src = New-Item -ItemType Directory -Path "$dir/src/main/java" -Force
 $storage = "$repo/modules/cloud-storage/android/src/main/java/app/cloudspace/storage"
-foreach ($file in 'PartWorker.kt','Transfers.kt','EncryptedPart.java','PartSpec.kt','PartTransport.kt') {
+foreach ($file in 'PartWorker.kt','Transfers.kt','EncryptedPart.java','PartSpec.kt','PartTransport.kt','BucketUrl.kt') {
   Copy-Item "$storage/$file" $src.FullName
 }
 Copy-Item "$PSScriptRoot/CopySmoke.kt" $src.FullName
@@ -79,6 +79,7 @@ foreach ($stage in 'upload','copy','download') {
     }
     if ($job.state -ne 'failed' -or $job.version -ne $id) { throw 'Expected initial reservation failure' }
     Start-SmokeStage retryUpload
+    Wait-SmokeFile 'files/retryStarted'
   }
   if ($stage -ne 'upload') {
     Wait-SmokeFile "files/hold-$stage"

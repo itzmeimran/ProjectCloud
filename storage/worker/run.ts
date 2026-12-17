@@ -1,5 +1,5 @@
 import { layout, open } from "../../supabase/functions/cloud-storage/format.mjs";
-import { signJob } from "../../supabase/functions/cloud-storage/workerAuth.ts";
+import { signJob, verifierTopic } from "../../supabase/functions/cloud-storage/workerAuth.ts";
 const roots=JSON.parse(Deno.env.get("CLOUD_STORAGE_ROOTS")!);
 const active=Deno.env.get("CLOUD_STORAGE_ACTIVE_KEY")!;
 Deno.env.delete("CLOUD_STORAGE_ROOTS");
@@ -11,7 +11,7 @@ async function call(op:string, fields:Record<string,string>={}) {
   if(!res.ok)throw Error("Storage service status "+res.status);
   return await res.json();
 }
-async function run() {
+async function drain() {
   if(Deno.args.includes("--check")){
     const proof=await call("check");
     if(!proof.ready||proof.active!==active)throw Error("Worker authorization failed");
@@ -21,7 +21,7 @@ async function run() {
   }
   for(let i=0;i<10;i++){
     const r=await call("claim");
-    if(r.idle)return;
+    if(r.idle)return true;
     if(r.task!=="verify")continue;
     const f=layout(r.owner,r.id,r.total,r.partSize,r.segment);
     const key=await open(roots[r.keyId],r.keyId,f,r.wrapped);
@@ -31,7 +31,7 @@ async function run() {
     const res=await fetch(url,{redirect:"error"});
     if(!res.ok||!res.body||Number(res.headers.get("content-length"))!==f.storedBytes)throw Error("Length mismatch");
     const child=new Deno.Command("java",{args:["-Xmx96m","-cp",Deno.env.get("CLOUD_VERIFIER_CLASSPATH")!,
-      "app.cloudspace.storage.VerifyObject",f.owner,f.version,String(f.total),String(f.partSize),String(f.segment)],
+      "app.cloudspace.storage.VerifyObject",f.owner,f.version,String(f.total),String(f.partSize),String(f.segment),"--mime"],
       stdin:"piped",stdout:"piped",stderr:"null"}).spawn();
     const output=child.output();
     const raw=new Uint8Array(await crypto.subtle.exportKey("raw",key));
@@ -39,13 +39,21 @@ async function run() {
     try { await writer.write(raw); } finally { raw.fill(0); writer.releaseLock(); }
     await res.body.pipeTo(child.stdin);
     const proof=await output;
-    const digest=new TextDecoder().decode(proof.stdout).trim();
+    const [digest,mime]=new TextDecoder().decode(proof.stdout).trim().split(" ");
     if(!proof.success||!/^[a-f0-9]{64}$/.test(digest))throw Error("Verification failed");
-    const result=await call("finish",{id:r.id,version:r.version,digest});
+    const result=await call("finish",{id:r.id,version:r.version,digest,...(mime ? {mime} : {})});
     if(!result.committed)throw Error("Commit rejected");
   }
 }
-try { await run(); } catch(e) {
+
+try {
+  if (Deno.args.includes("--watch")) {
+    const { watchVerifier } = await import("./watch.ts");
+    await watchVerifier("wss://eoneamhdbajbgvetxdav.supabase.co/realtime/v1",
+      Deno.env.get("CLOUD_GATEWAY_ANON")!, await verifierTopic(roots[active]), drain);
+  }
+  else await drain();
+} catch(e) {
   console.error(e instanceof Error && e.message.startsWith("Storage service status ") ? e.message : "Storage worker failed");
   Deno.exitCode=1;
 }

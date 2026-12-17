@@ -21,6 +21,16 @@ public class StreamCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        String[][] signatures = {
+            {"89504e470d0a1a0a","image/png"}, {"ffd8ff","image/jpeg"}, {"474946383961","image/gif"},
+            {"255044462d","application/pdf"}, {"664c6143","audio/flac"}, {"524946460000000057454250","image/webp"},
+            {"524946460000000057415645","audio/wav"}, {"","application/octet-stream"}
+        };
+        for (String[] example : signatures) {
+            VerifyObject.Header header = new VerifyObject.Header();
+            for (byte value : HexFormat.of().parseHex(example[0])) header.write(value);
+            if (!example[1].equals(header.mime())) throw new AssertionError("Invalid MIME classification");
+        }
         new SecureRandom().nextBytes(key);
         for (int n : new int[]{0,1,1048520,1048521}) {
             var part = frame(n, 1);

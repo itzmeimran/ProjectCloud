@@ -154,7 +154,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     });
     return () => listener.remove();
   }, [ids.length, search, navigation, selecting]);
-  const [history, setHistory] = useState<string[]>([]);
+  const history = useWorkspace((s) => s.searches);
   const recent = useLibraryPage(
     { scope: "recent", ordering: "Accessed" },
     tab === "Home",
@@ -217,7 +217,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   );
   const path = usePath(folder);
   const mediaAccount=useWorkspace(s=>s.mediaAccount);
-  const listing =
+  const listing = useMemo(() =>
     tab === "Home"
       ? []
       : photo
@@ -229,7 +229,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               (collection !== "Screenshots" || /screenshot/i.test(f.name)) &&
               (collection !== "Albums" || f.parent === album),
           )
-        : page.entries;
+        : page.entries, [tab, photo, page.entries, collection, album]);
   const utility = (page: Props<"Utility">["route"]["params"]["page"]) =>
     page === "Profile"
       ? navigation.push("Workspace", { tab: "Profile", account: true })
@@ -254,7 +254,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         useWorkspace.setState({ preview:f,mediaNeighbors:neighbors });
       if (f.shared !== "with")
         workspace.tag(f.id, { accessed: Date.now() }).catch(report);
-      navigation.navigate("Preview", { id: f.id });
+      navigation.navigate("Preview", { id: f.id, kind: f.kind });
     }
   }
   const compact = mode === "Compact list",
@@ -262,7 +262,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     masonry = mode === "Masonry";
   const { width } = useWindowDimensions();
   const columns = mini
-    ? Math.max(1, Math.floor((Math.min(width, 800) - 44) / 40))
+    ? Math.max(1, Math.floor((Math.min(width, 800) - 44) / 75))
     : mode === "Small grid"
       ? 4
       : mode === "Medium grid"
@@ -403,6 +403,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 }
                 placeholderTextColor={c.muted}
                 value={query}
+                onSubmitEditing={({ nativeEvent }) => workspace.saveSearch(nativeEvent.text).catch(report)}
+                returnKeyType="search"
                 onChangeText={setQuery}
                 style={{
                   flex: 1,
@@ -415,7 +417,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             </View>
           )}
           {route.params.search && !query && (
-            <View style={layout.row}>
+            <View style={[layout.row, { flexWrap: "wrap" }]}>
+              {!!history.length && <Action icon={X} title="Clear history" onPress={() => workspace.clearSearches().catch(report)} />}
               {history.map((q) => (
                 <Action key={q} icon={Search} title={q} onPress={() => setQuery(q)} />
               ))}
@@ -739,13 +742,13 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                     }}
                     onPress={() => open(f)}
                     style={{
-                      width: 40,
-                      height: 40,
+                      width: 75,
+                      height: 75,
                       backgroundColor: c.line,
                       overflow: "hidden",
                     }}
                   >
-                    {mediaAccount && <GalleryThumbnail file={f} owner={mediaAccount} edge={128} icon={<Icon color={c.accent} size={28}/>}/>}
+                    {mediaAccount && <GalleryThumbnail square file={f} owner={mediaAccount} edge={128} icon={<Icon color={c.accent} size={28}/>}/>}
                     <View
                       pointerEvents="none"
                       style={{
@@ -756,7 +759,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                         bottom: 0,
                         borderRightWidth: StyleSheet.hairlineWidth,
                         borderBottomWidth: StyleSheet.hairlineWidth,
-                        borderColor: "#fff",
+                        borderColor: c.line,
                       }}
                     />
                     {(f.kind === "video" || selected) && (
@@ -952,7 +955,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                   {Array.from({ length: columns }, (_, i) => (
                     <View
                       key={i}
-                      style={mini ? { width: 40 } : { flex: 1, gap }}
+                      style={mini ? { width: 75 } : { flex: 1, gap }}
                     >
                       {row.items.map((f, k) =>
                         (masonry

@@ -21,11 +21,9 @@ class PartTransport(private val context: android.content.Context) {
         } finally { key.fill(0) }
     }
 
-    private fun connection(signed: String, spec: PartSpec): HttpsURLConnection {
+    private fun connection(signed: String, spec: PartSpec, writing: Boolean = false): HttpsURLConnection {
         val url = URL(signed)
-        require(url.protocol == "https" && url.host == "s3.eu-central-003.backblazeb2.com"
-            && url.port == -1 && url.userInfo == null && (url.path.startsWith("/project-cloud/uploads/") ||
-                url.path == "/project-cloud/users/${spec.owner}/objects/${spec.version}"))
+        BucketUrl.requireFile(url, UUID.fromString(spec.owner), UUID.fromString(spec.version), writing)
         return (url.openConnection() as HttpsURLConnection).apply {
             active = this
             instanceFollowRedirects = false
@@ -40,7 +38,7 @@ class PartTransport(private val context: android.content.Context) {
         val frame = part(spec, dek)
         val uri = Uri.parse(source)
         require(uri.scheme == "content" || uri.scheme == "file")
-        val request = connection(signed, spec)
+        val request = connection(signed, spec, writing = true)
         try {
             request.requestMethod = "PUT"
             request.doOutput = true
@@ -72,7 +70,7 @@ class PartTransport(private val context: android.content.Context) {
             check(get.responseCode == 206)
             check(get.getHeaderField("Content-Range")?.startsWith("bytes ${input.storedOffset}-$last/") == true)
             check(get.getHeaderFieldLongCompat("Content-Length") == input.storedLength)
-            val put = connection(target.getString("url"), to)
+            val put = connection(target.getString("url"), to, writing = true)
             try {
                 put.requestMethod = "PUT"
                 put.doOutput = true
@@ -111,3 +109,4 @@ class PartTransport(private val context: android.content.Context) {
 }
 
 private fun HttpsURLConnection.getHeaderFieldLongCompat(name: String) = getHeaderField(name)?.toLongOrNull()
+

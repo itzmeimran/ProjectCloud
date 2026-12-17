@@ -1,7 +1,6 @@
 import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
-import { bindMediaSession } from "./src/media/session";
+import { bindMediaSession, useMediaAccount } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
-import { clearPositions } from "./src/media/playbackPosition";
 import React, { useEffect } from "react";
 import { ActivityIndicator, StatusBar, View } from "react-native";
 import { useFonts } from "expo-font";
@@ -10,6 +9,7 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Access } from "./src/access/Access";
 import { Workspace } from "./src/library/Workspace";
+import { useReducedMotion } from "./src/library/StorageRain";
 import { Preview } from "./src/library/Preview";
 import { Billing } from "./src/profile/Billing";
 import { Utility } from "./src/profile/Utility";
@@ -24,6 +24,9 @@ import {
 import { Action, brand, Label, layout, report, useColors } from "./src/ui";
 const Stack = createNativeStackNavigator<Routes>();
 function Shell() {
+  const reduceMotion = useReducedMotion();
+  const nativeAccount = useMediaAccount();
+  const mediaAccount = useWorkspace(s => s.mediaAccount);
   const c = useColors(),
     ready = useWorkspace((s) => s.ready),
     error = useWorkspace((s) => s.failure),
@@ -40,7 +43,7 @@ function Shell() {
     return observeSession();
   }, []);
   useEffect(() => {
-    if (!ready || !running || !signed) return;
+    if (!ready || !running || !signed || !nativeAccount || nativeAccount !== mediaAccount) return;
     let pending = false;
     const timer = setInterval(() => {
       if (pending) return;
@@ -53,10 +56,9 @@ function Shell() {
         });
     }, tickMs);
     return () => clearInterval(timer);
-  }, [ready, running, signed]);
+  }, [ready, running, signed, nativeAccount, mediaAccount]);
   const locked = useWorkspace((s) => s.locked);
-  const mediaAccount=useWorkspace(s=>s.mediaAccount);
-  useEffect(()=>()=>{clearPositions();nativeMedia?.clearTemporary().catch(report);},[mediaAccount,locked]);
+  useEffect(()=>()=>{nativeMedia?.clearTemporary().catch(report);},[mediaAccount,locked]);
   useEffect(() => bindMediaSession(locked ? undefined : mediaAccount), [mediaAccount, locked]);
   const challenge = useWorkspace((s) => s.challenge);
   if (locked)
@@ -124,7 +126,7 @@ function Shell() {
           headerTintColor: c.ink,
           headerTitleStyle: { fontFamily: "Jakarta800", fontSize: 18 },
           contentStyle: { backgroundColor: c.bg },
-          animation: "slide_from_right",
+          animation: reduceMotion ? "none" : "ios_from_right",
         }}
       >
         {signed ? (
@@ -161,11 +163,7 @@ function Shell() {
               component={Preview}
               options={({ route }) => ({
                 title: "File preview",
-                headerShown:
-                  useWorkspace
-                    .getState()
-                    .files.find((f) => f.id === route.params.id)?.kind !==
-                  "image",
+                headerShown: route.params.kind !== "image",
               })}
             />
           </>

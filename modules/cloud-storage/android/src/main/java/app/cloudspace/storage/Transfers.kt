@@ -95,8 +95,9 @@ object Transfers {
         return id
     }
 
-    fun status(c: Context, id: String): String {
-        val job = read(c,id)
+    fun status(c: Context, id: String): String = describeStatus(c, read(c,id))
+
+    internal fun describeStatus(c: Context, job: JSONObject): String {
         // Report current constraints without persisting stale connectivity across restarts.
         if (job.getString("state") == "running") {
             val manager = c.getSystemService(ConnectivityManager::class.java)

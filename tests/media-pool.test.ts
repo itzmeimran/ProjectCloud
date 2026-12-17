@@ -65,3 +65,33 @@ test("a 100,000-item synthetic catalog only creates one page at a time", async (
   assert.equal(calls, Math.ceil(count / 48));
   pager.close();
 });
+
+
+test("recent photos reuse an idle source and release it on invalidation or eviction", async () => {
+  const { createRequire, default: Module } = await import("node:module");
+  const { mock } = await import("node:test");
+  const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
+  const original = loader._load;
+  const released: string[] = [];
+  const stub = mock.method(loader, "_load", function (this: unknown, name: string, ...args: unknown[]) {
+    if (name === "./native") return { nativeMedia: { releaseSource: (uri: string) => released.push(uri) } };
+    return original.call(this, name, ...args);
+  });
+  try {
+    const { rememberPhotoSource, takePhotoSource, clearPhotoSources } =
+      createRequire(__filename)("../src/media/recentPhotoSources") as typeof import("../src/media/recentPhotoSources");
+    rememberPhotoSource("one", "owner", "photo", "uri");
+    assert.equal(takePhotoSource("one"), "uri");
+    assert.deepEqual(released, []);
+    rememberPhotoSource("one", "owner", "photo", "uri");
+    clearPhotoSources("owner", ["photo"]);
+    assert.equal(takePhotoSource("one"), undefined);
+    for (let i = 0; i < 9; i++) rememberPhotoSource(String(i), "owner", String(i), String(i));
+    assert.equal(takePhotoSource("0"), undefined);
+    assert.deepEqual(released, ["uri", "0"]);
+    clearPhotoSources("owner");
+    assert.equal(released.length, 10);
+  } finally {
+    stub.mock.restore();
+  }
+});

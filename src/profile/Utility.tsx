@@ -1,4 +1,5 @@
 import { useLibraryPage, manage, emptyTrash } from "../services/library";
+import { UploadQueue } from "../library/UploadQueue";
 import { PageNavigation } from "../library/PageNavigation";
 import { Security } from "./Security";
 
@@ -9,7 +10,7 @@ import React, { useState } from "react";
 import { FlatList, View } from "react-native";
 
 import {
-  ListChecks, ArchiveRestore, SquareCheck, Square, Clock, MailCheck, Pause, Play, X, RotateCcw, CreditCard,
+  ListChecks, ArchiveRestore, SquareCheck, Square, Clock, MailCheck, CreditCard,
   Check,
   CheckCircle,
   ChevronRight,
@@ -18,7 +19,6 @@ import {
   HardDrive,
   Monitor,
   Trash2,
-  WifiOff,
 } from "lucide-react-native";
 
 import {
@@ -36,7 +36,7 @@ import { Props } from "../routes";
 
 import { activeFiles, Entry, formatSize } from "../library/model";
 
-import { networkWaitLabels, useWorkspace, workspace } from "../services/workspace";
+import { useWorkspace, workspace } from "../services/workspace";
 
 export function Utility({ route, navigation }: Props<"Utility">) {
   const { page } = route.params,
@@ -95,6 +95,19 @@ export function Utility({ route, navigation }: Props<"Utility">) {
     }, {}),
   );
 
+  const open = (f: Entry) => {
+    if (f.kind === "folder")
+      navigation.push("Workspace", { tab: "Files", folder: f.id });
+    else {
+      useWorkspace.setState({ preview: f });
+      workspace.tag(f.id, { accessed: Date.now() }).catch(report);
+
+      navigation.navigate("Preview", { id: f.id, kind: f.kind });
+    }
+  };
+
+  if (page === "Transfers") return <UploadQueue open={open} />;
+
   if (
     [
       "Recent",
@@ -136,17 +149,6 @@ export function Utility({ route, navigation }: Props<"Utility">) {
                   .filter((f) => f.kind !== "folder")
 
                   .sort((a, b) => b.modified - a.modified);
-
-    const open = (f: Entry) => {
-      if (f.kind === "folder")
-        navigation.push("Workspace", { tab: "Files", folder: f.id });
-      else {
-        useWorkspace.setState({ preview: f });
-        workspace.tag(f.id, { accessed: Date.now() }).catch(report);
-
-        navigation.navigate("Preview", { id: f.id });
-      }
-    };
 
     return (
       <FlatList
@@ -327,7 +329,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
         />
       )}
 
-      {(page === "Settings" || page === "Transfers") && (
+      {page === "Settings" && (
         <Row
           title="Use mobile data for uploads and downloads"
           detail={state.prefs["Wi-Fi only"] ? "Off · Wi-Fi only" : "On"}
@@ -423,73 +425,6 @@ export function Utility({ route, navigation }: Props<"Utility">) {
         </>
       )}
 
-      {page === "Transfers" && (
-        <>
-          <Label muted>
-            Transfers resume when the required network is available.
-          </Label>
-
-          {!state.jobs.length && <Label>No transfers yet.</Label>}
-
-          {state.jobs.map((j) => (
-            <View key={j.id} style={card}>
-              <Label strong>{j.file.name}</Label>
-
-              <View style={[layout.row, { gap: 6 }]}>
-                {j.waitingFor && <WifiOff size={14} color={c.accent} />}
-                <View style={{ flex: 1 }}>
-                  <Label muted>
-                    {j.direction} · {j.waitingFor ? networkWaitLabels[j.waitingFor] : j.status} · {j.progress}%
-                  </Label>
-                </View>
-              </View>
-
-              <View style={{ backgroundColor: c.line, height: 5 }}>
-                <View
-                  style={{
-                    backgroundColor: c.accent,
-
-                    height: 5,
-
-                    width: `${j.progress}%`,
-                  }}
-                />
-              </View>
-
-              {j.error && <Label>{j.error}</Label>}
-
-              {(j.status === "Running" || j.status === "Paused") && (
-                <Action
-                  icon={j.status === "Running" ? Pause : Play}
-                  title={j.status === "Running" ? "Pause" : "Resume"}
-
-                  onPress={() => workspace.control(j.id, j.status === "Running" ? "pause" : "resume").catch(report)}
-                />
-              )}
-
-              {["Running", "Paused", "Failed"].includes(j.status) && (
-                <Action
-                  icon={X}
-                  title="Cancel transfer"
-
-                  onPress={() => workspace.cancel(j.id).catch(report)}
-                />
-              )}
-              {j.status === "Failed" && (
-                  <Action
-                    icon={RotateCcw}
-                    title="Retry"
-
-                    onPress={() =>
-                      workspace.control(j.id, "retry").catch(report)
-                    }
-                  />
-              )}
-            </View>
-          ))}
-        </>
-      )}
-
       {page === "Storage" && (
         <>
           <StorageCard label="Plans" storage={() => go("Storage plans")} />
@@ -573,7 +508,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           [
             "How do I upload files?",
 
-            "Tap the plus button, then choose files. Follow progress in the upload queue.",
+            "Tap the plus button, then choose files. Follow progress in Transfer.",
           ],
 
           [

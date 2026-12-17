@@ -1,4 +1,5 @@
 import { mediaRequest } from "./media.ts";
+import { verifierTopic } from "./workerAuth.ts";
 import { worker } from "./jobs.ts";
 import postgres from "npm:postgres@3.4.7";
 import { createClient } from "npm:@supabase/supabase-js@2.99.1";
@@ -164,6 +165,19 @@ Deno.serve(async req => {
           await tx`select cloud_private.record_review(${data.ticket},${issued})`;
         });
       }
+    }
+    if (action === "stage" && "verifying" in result) {
+      // Only wake after the transaction publishes the candidate. Missed events
+      // are recovered by the worker's periodic claim.
+      try {
+        const topic = await verifierTopic(roots[activeKey]);
+        const wake = await fetch(Deno.env.get("SUPABASE_URL") + "/realtime/v1/api/broadcast", {
+          method: "POST", signal: AbortSignal.timeout(1200),
+          headers: { apikey: Deno.env.get("SUPABASE_ANON_KEY")!, "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: [{ topic, event: "staged", payload: {} }] }),
+        });
+        await wake.body?.cancel();
+      } catch { /* The staged upload is durable. */ }
     }
     return response(200,result);
   } catch { return response(409,{error:"Storage request unavailable"}); }

@@ -1,3 +1,4 @@
+import { isPdf } from "../library/model";
 import { useLocalOriginal } from "./useLocalOriginal";
 import React, { useEffect, useState } from "react";
 import { Image, View } from "react-native";
@@ -14,18 +15,22 @@ export function GalleryThumbnail({
   owner,
   edge,
   icon,
+  square = false,
+  contain = false,
 }: {
   file: Entry;
   owner: string;
   edge: 128 | 256 | 512;
   icon: React.ReactNode;
+  square?: boolean;
+  contain?: boolean;
 }) {
   const [loaded, setLoaded] = useState<{ key: string; uri: string }>();
   const source = localUri(useLocalOriginal(file)?.uri);
   const account = useMediaAccount();
   const wifi = useWorkspace((s) => !!s.prefs["Wi-Fi only"]);
   const kind =
-    file.kind === "document" && /\.pdf$/i.test(file.name) ? "pdf" : file.kind;
+    file.kind === "document" && isPdf(file) ? "pdf" : file.kind;
   const remote =
     !!file.owner && !file.trashed && !file.deletionPending && owner === account;
   const key = JSON.stringify([
@@ -78,8 +83,9 @@ export function GalleryThumbnail({
   return image ? (
     <Image
       source={image}
+      resizeMode={contain ? "contain" : "cover"}
       resizeMethod="resize"
-      style={{ width: "100%", height: "100%", borderRadius: 10 }}
+      style={{ width: "100%", height: "100%", borderRadius: square ? 0 : 10 }}
     />
   ) : (
     <View>{icon}</View>

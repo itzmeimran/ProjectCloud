@@ -4,18 +4,21 @@ import { PageNavigation } from "./PageNavigation";
 import { Choice } from "./Browse";
 import React, { useState } from "react";
 import {
-  Upload, Check, Folder } from "lucide-react-native";
+  Upload, Check, Folder, X } from "lucide-react-native";
 import { Entry, formatSize } from "./model";
-import { Action, Label, report, Row } from "../ui";
+import { View } from "react-native";
+import { Action, Label, layout, report, Row } from "../ui";
 import { useWorkspace, workspace } from "../services/workspace";
 export function Import({
   entries,
   parent,
   finish,
+  cancel,
 }: {
   entries: Entry[];
   parent: string | null;
   finish: () => void;
+  cancel: () => void;
 }) {
   const state = useWorkspace(),
     [target, setTarget] = useState(parent),
@@ -143,7 +146,10 @@ export function Import({
           />
         </>
       )}
-      <Action primary icon={Upload} title="Start upload" disabled={busy} onPress={submit} />
+      <View style={layout.row}>
+        <Action outline icon={X} title="Cancel" style={{ flex: 1 }} disabled={busy} onPress={cancel} />
+        <Action primary icon={Upload} title="Upload" style={{ flex: 1 }} disabled={busy} onPress={submit} />
+      </View>
     </>
   );
 }

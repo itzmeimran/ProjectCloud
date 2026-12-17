@@ -1,8 +1,7 @@
 import { Play, RotateCcw, Gauge, Volume2 } from "lucide-react-native";
 import { GalleryThumbnail } from "./GalleryThumbnail";
-import { useWorkspace } from "../services/workspace";
+import { useWorkspace, workspace } from "../services/workspace";
 import { nativeMedia } from "./native";
-import { playbackPosition, rememberPosition } from "./playbackPosition";
 import React, { useState, useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { useEvent } from "expo";
@@ -65,20 +64,28 @@ function Playback({
     const unplug = nativeMedia?.addListener("audioDisconnected", () =>
       player.pause(),
     );
-    const restored = playbackPosition(identity);
+    const restored = useWorkspace.getState().positions[identity];
     if (restored) player.currentTime = restored;
-    const time = player.addListener("timeUpdate", (e) =>
-      rememberPosition(identity, e.currentTime),
-    );
-    const end = player.addListener("playToEnd", () =>
-      rememberPosition(identity, 0),
-    );
+    let position = restored ?? 0;
+    let savedAt = Date.now();
+    function save() {
+      if (account) void workspace.savePosition(account, identity, position).catch(() => {});
+    }
+    const time = player.addListener("timeUpdate", (e) => {
+      position = e.currentTime;
+      if (Date.now() - savedAt >= 10000) {
+        save();
+        savedAt = Date.now();
+      }
+    });
+    const end = player.addListener("playToEnd", () => { position = 0; save(); });
     return () => {
       unplug?.remove();
       time.remove();
       end.remove();
+      save();
     };
-  }, [identity, player]);
+  }, [account, identity, player]);
   const [speed, setSpeed] = useState(1),
     [volume, setVolume] = useState(1);
   if (status === "error")

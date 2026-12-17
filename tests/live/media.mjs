@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -78,14 +79,12 @@ function validate(g, thumb = false) {
   const u = new URL(g.url);
   assert.equal(u.origin, "https://s3.eu-central-003.backblazeb2.com");
   assert(!u.username && !u.password);
-  if (thumb)
-    assert.equal(
-      u.pathname,
-      "/project-cloud/users/" + subject + "/thumbnails/" + g.version + ".enc",
-    );
-  else {
+  const root = "/project-cloud/" + subject + "/";
+  if (thumb) {
+    assert.equal(u.pathname, root + ".projectcloud/thumbnails/" + g.version + ".enc");
+  } else {
     assert.equal(g.version, version);
-    assert.equal(u.pathname, "/project-cloud/users/" + g.owner + "/objects/" + version);
+    assert([root + ".projectcloud/uploads/" + version, root + "media-qa-" + version + ".mp4"].includes(u.pathname));
   }
 }
 async function put(g, path, thumb = false) {
@@ -167,8 +166,9 @@ try {
       await call("purge");
       console.log("Requested purge for synthetic test ID", version);
     } else if (reserved) await call("cancel");
-  } catch (e) {
+  } catch {
     console.error("Check cleanup for synthetic ID", version, phase);
     process.exitCode = 1;
   }
 }
+
