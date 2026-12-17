@@ -17,6 +17,7 @@ async function drain() {
     const proof=await call("check");
     if(!proof.ready||proof.active!==active)throw Error("Worker authorization failed");
     console.log("Verified Windows and Supabase key match, active revision "+active);
+    if (Number.isSafeInteger(proof.pending)) console.log("Pending verification",proof.pending,"pending upload cleanup",proof.cleanup);
     if(Number.isSafeInteger(proof.thumbnailBudget)) console.log("Thumbnail bytes reserved or stored: "+proof.thumbnailBytes+" / "+proof.thumbnailBudget);
     return;
   }

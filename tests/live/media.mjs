@@ -95,6 +95,38 @@ async function put(g, path, thumb = false) {
   assert.equal(r.status, 200);
   console.log("PASS B2 PUT", body.length, "ciphertext bytes");
 }
+async function playback(grant, serial) {
+  assert(/^emulator-\d+$/.test(serial));
+  const pkg = "app.cloudspace.playtest";
+  const adb = (args, input) => {
+    const r = spawnSync("adb", ["-s", serial, "shell", ...args], {
+      input, encoding: "utf8", timeout: 15000,
+    });
+    if (r.status !== 0) throw Error("player fixture unavailable");
+    return r.stdout.trim();
+  };
+  phase = "Android playback";
+  const privateShell = (cmd, input) =>
+    adb([`run-as ${pkg} sh -c '${cmd}'`], input);
+  adb(["am", "force-stop", pkg]);
+  try {
+    privateShell("mkdir -p files && rm -f files/result && cat > files/grant",
+      JSON.stringify(grant));
+    adb(["am", "start", "-n", pkg + "/.Playback"]);
+    for (let i = 0; i < 100; i++) {
+      await delay(1000);
+      const result = privateShell("if test -s files/result; then cat files/result; fi");
+      if (!result) continue;
+      const metrics = JSON.parse(result);
+      assert.equal(metrics.status, "PASS");
+      console.log("PASS Android MediaPlayer", metrics);
+      return;
+    }
+    throw Error("player timeout");
+  } finally {
+    privateShell("rm -f files/grant");
+  }
+}
 async function run() {
   console.log("Synthetic test ID", version);
   await call("reserve", {
@@ -144,6 +176,11 @@ async function run() {
   const anon = await request(unsigned);
   assert([401, 403, 404].includes(anon.status));
   console.log("PASS unsigned read denied", anon.status);
+  if (process.argv[3]) {
+    const grant = await call("read");
+    validate(grant);
+    await playback(grant, process.argv[3]);
+  }
 }
 try {
   await run();

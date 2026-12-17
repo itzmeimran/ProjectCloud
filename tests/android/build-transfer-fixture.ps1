@@ -7,6 +7,9 @@ $storage = "$repo/modules/cloud-storage/android/src/main/java/app/cloudspace/sto
 foreach ($file in 'PartWorker.kt','Transfers.kt','EncryptedPart.java','PartSpec.kt','PartTransport.kt','BucketUrl.kt') {
   Copy-Item "$storage/$file" $src.FullName
 }
+if ($Package -in 'app.cloudspace.live','app.cloudspace.playtest') {
+  Copy-Item "$repo/modules/cloud-media/android/src/storage/java/app/projectcloud/media/SeekableStorageSource.kt" $src.FullName
+}
 Copy-Item -LiteralPath $Source -Destination $src.FullName
 @'
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }

@@ -22,7 +22,13 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
     await tx`insert into cloud_private.worker_requests(nonce) values(${nonce})`;
     if(op==="check"){
       const [usage]=await tx`select physical_bytes from cloud_private.media_usage`;
-      return {ready:true,active,thumbnailBudget:thumbnailBudget(),thumbnailBytes:Number(usage.physical_bytes)};
+      const [queue] = await tx`select
+        count(*) filter (where e.candidate_version is not null and t.status in ('queued','running')) as pending,
+        count(*) filter (where u.cleanup_pending) as cleanup
+        from cloud_private.file_envelopes e join cloud_private.uploads u on u.transfer_id=e.version_id
+        join public.cloud_transfers t on t.id=e.version_id`;
+      return {ready:true,active,pending:Number(queue.pending),cleanup:Number(queue.cleanup),
+        thumbnailBudget:thumbnailBudget(),thumbnailBytes:Number(usage.physical_bytes)};
     }
     if(op==="finish"){
       if (mime) {

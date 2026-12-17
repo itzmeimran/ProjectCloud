@@ -36,3 +36,19 @@ Deno.test("a staging broadcast wakes an idle verifier before the fallback scan",
     await server.finished;
   }
 });
+
+Deno.test("a failed drain backs off and shutdown prevents further claims", async () => {
+  const stop = new AbortController();
+  const server = Deno.serve({ hostname: "127.0.0.1", port: 0, signal: stop.signal, onListen() {} },
+    () => new Response(null, {status: 503}));
+  let attempts = 0;
+  const start = performance.now();
+  await watchVerifier("ws://127.0.0.1:" + server.addr.port, "fixture", "fixture", async () => {
+    if (++attempts === 1) throw Error("offline");
+    stop.abort();
+    return true;
+  }, stop.signal);
+  await server.finished;
+  assert.equal(attempts, 2);
+  assert.ok(performance.now() - start >= 1900);
+});
