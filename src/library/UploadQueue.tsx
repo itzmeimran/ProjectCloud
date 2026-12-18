@@ -216,7 +216,11 @@ function Progress({
         ? networkWaitLabels.wifi
         : networkWaitLabels.network
       : undefined;
-  const Icon = waiting
+  const verifying = active && running.every((job) => job.verifying);
+  const transferring = active && !verifying && !waiting;
+  const Icon = verifying
+    ? Check
+    : waiting
     ? WifiOff
     : active
       ? Upload
@@ -232,7 +236,7 @@ function Progress({
         <View style={[layout.row, { gap: 6 }]}>
           <Icon size={14} color={color} />
           <Text style={{ flexShrink: 1, fontSize: 12, fontFamily: fonts.bold, color }}>
-            {waiting ?? (active ? activity : status)}
+            {verifying ? "Upload sent" : waiting ?? (active ? activity : status)}
           </Text>
           <View style={{ flex: 1 }}>
             <Label muted size={11} lines={1}>
@@ -252,18 +256,18 @@ function Progress({
           {pct}%
         </Label>
       </View>
-      <Meter active={active && !waiting} percent={pct} color={color} reduce={reduce} />
-      {waiting && !detail && (
+      <Meter active={transferring} percent={pct} color={color} reduce={reduce} />
+      {waiting && !verifying && !detail && (
         <View style={[layout.row, { gap: 6 }]}>
           <WifiOff size={14} color={color} />
           <Label muted size={12}>{waiting}</Label>
         </View>
       )}
-      {active && !waiting && (
+      {(verifying || transferring) && (
         <View style={{ alignItems: "flex-end" }}>
           <Label muted size={12}>
-            {jobs.some((job) => job.verifying) && done >= total
-              ? "Verifying upload…"
+            {verifying
+              ? "Verifying in the background. Files appear when ready."
               : speed
                 ? bytes(Math.round(speed)) + "/s · " + Math.ceil((total - done) / speed) + "s left"
                 : "0 B/s"}

@@ -1,4 +1,4 @@
-param([switch]$Check)
+param([switch]$Check, [switch]$Once)
 $ErrorActionPreference='Stop'
 $dir=Join-Path $env:LOCALAPPDATA 'CloudSpace'
 [IO.File]::WriteAllText("$dir/worker.status", "starting")
@@ -9,7 +9,7 @@ $env:CLOUD_GATEWAY_ANON='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYm
 $env:CLOUD_VERIFIER_CLASSPATH="$dir/classes;$dir/tink.jar"
 try {
     $options=@()
-    if ($Check) { $options+='--check' }
+    if ($Check) { $options+='--check' } elseif (-not $Once) { $options+='--watch' }
     [IO.File]::WriteAllText("$dir/worker.status", "running")
     & "$dir/deno.exe" run --no-prompt --no-config --no-lock --allow-run=java --allow-env=CLOUD_STORAGE_ROOTS,CLOUD_STORAGE_ACTIVE_KEY,CLOUD_GATEWAY_ANON,CLOUD_VERIFIER_CLASSPATH --allow-net=eoneamhdbajbgvetxdav.supabase.co,s3.eu-central-003.backblazeb2.com "$PSScriptRoot/run.ts" @options
     if ($LASTEXITCODE -ne 0) { throw 'Storage worker failed' }

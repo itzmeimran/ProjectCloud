@@ -182,7 +182,7 @@ export function Controls({
         );
       await workspace.transfer("Upload", entries);
       done();
-      transfers();
+      notify?.("Upload started. You can keep using CloudSpace.");
     } catch (error) {
       report(error);
     } finally {
@@ -290,7 +290,7 @@ export function Controls({
           parent={parent}
           finish={() => {
             done();
-            transfers();
+            notify?.("Upload started. You can keep using CloudSpace.");
           }}
         />
       )}

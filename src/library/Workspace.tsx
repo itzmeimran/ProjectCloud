@@ -131,6 +131,12 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     [album, setAlbum] = useState<string | null>(null),
     [selecting, setSelecting] = useState(false);
   const [bulk, setBulk] = useState<Entry[]>([]);
+  const [toast, notify] = useState("");
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => notify(""), 3000);
+    return () => clearTimeout(timer);
+  }, [toast]);
   function clear() {
     setBulk([]);
     setIds([]);
@@ -1050,6 +1056,18 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           );
         })}
       </View>
+      {!!toast && (
+        <View pointerEvents="none" style={{
+          position: "absolute", left: 18, right: 18, bottom: 72 + insets.bottom,
+          backgroundColor: c.card, borderColor: c.line, borderWidth: 1, padding: 13, borderRadius: 12,
+        }}>
+          <Text accessibilityLiveRegion="polite" style={{
+            color: c.ink, textAlign: "center", fontFamily: fonts.bold, fontSize: 13,
+          }}>
+            {toast}
+          </Text>
+        </View>
+      )}
       {sheet && (
         <Controls
           select={(id) => {
@@ -1067,6 +1085,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           parent={folder ?? null}
           close={clear}
           done={clear}
+          notify={notify}
           transfers={() => utility("Transfers")}
         />
       )}

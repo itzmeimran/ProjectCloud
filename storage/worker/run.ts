@@ -1,5 +1,5 @@
 import { layout, open } from "../../supabase/functions/cloud-storage/format.mjs";
-import { signJob } from "../../supabase/functions/cloud-storage/workerAuth.ts";
+import { signJob, verifierTopic } from "../../supabase/functions/cloud-storage/workerAuth.ts";
 const roots=JSON.parse(Deno.env.get("CLOUD_STORAGE_ROOTS")!);
 const active=Deno.env.get("CLOUD_STORAGE_ACTIVE_KEY")!;
 Deno.env.delete("CLOUD_STORAGE_ROOTS");
@@ -11,41 +11,69 @@ async function call(op:string, fields:Record<string,string>={}) {
   if(!res.ok)throw Error("Storage service status "+res.status);
   return await res.json();
 }
-async function run() {
+const stopping = new AbortController();
+const inFlight = new Set<string>();
+async function verify(r: { owner: string; id: string; total: number; partSize: number; segment: number;
+  keyId: string; wrapped: string; url: string; version: string }) {
+  const f=layout(r.owner,r.id,r.total,r.partSize,r.segment);
+  const key=await open(roots[r.keyId],r.keyId,f,r.wrapped);
+  const url=new URL(r.url);
+  if(url.origin!=="https://s3.eu-central-003.backblazeb2.com" || url.searchParams.get("versionId")!==r.version)
+    throw Error("Invalid object binding");
+  const res=await fetch(url,{redirect:"error"});
+  if(!res.ok||!res.body||Number(res.headers.get("content-length"))!==f.storedBytes)throw Error("Length mismatch");
+  const child=new Deno.Command("java",{args:["-Xmx96m","-cp",Deno.env.get("CLOUD_VERIFIER_CLASSPATH")!,
+    "app.cloudspace.storage.VerifyObject",f.owner,f.version,String(f.total),String(f.partSize),String(f.segment),"--mime"],
+    stdin:"piped",stdout:"piped",stderr:"null"}).spawn();
+  const output=child.output();
+  const raw=new Uint8Array(await crypto.subtle.exportKey("raw",key));
+  const writer=child.stdin.getWriter();
+  try { await writer.write(raw); } finally { raw.fill(0); writer.releaseLock(); }
+  await res.body.pipeTo(child.stdin);
+  const proof=await output;
+  const [digest,mime]=new TextDecoder().decode(proof.stdout).trim().split(" ");
+  if(!proof.success||!/^[a-f0-9]{64}$/.test(digest))throw Error("Verification failed");
+  const result=await call("finish",{id:r.id,version:r.version,digest,...(mime ? {mime} : {})});
+  if(!result.committed)throw Error("Commit rejected");
+}
+async function drain() {
   if(Deno.args.includes("--check")){
     const proof=await call("check");
     if(!proof.ready||proof.active!==active)throw Error("Worker authorization failed");
     console.log("Verified Windows and Supabase key match, active revision "+active);
+    if (Number.isSafeInteger(proof.pending)) console.log("Pending verification",proof.pending,"pending upload cleanup",proof.cleanup);
     if(Number.isSafeInteger(proof.thumbnailBudget)) console.log("Thumbnail bytes reserved or stored: "+proof.thumbnailBytes+" / "+proof.thumbnailBudget);
     return;
   }
-  for(let i=0;i<10;i++){
+  for(let i=0;i<10 && !stopping.signal.aborted;i++){
     const r=await call("claim");
-    if(r.idle)return;
-    if(r.task!=="verify")continue;
-    const f=layout(r.owner,r.id,r.total,r.partSize,r.segment);
-    const key=await open(roots[r.keyId],r.keyId,f,r.wrapped);
-    const url=new URL(r.url);
-    if(url.origin!=="https://s3.eu-central-003.backblazeb2.com" || url.searchParams.get("versionId")!==r.version)
-      throw Error("Invalid object binding");
-    const res=await fetch(url,{redirect:"error"});
-    if(!res.ok||!res.body||Number(res.headers.get("content-length"))!==f.storedBytes)throw Error("Length mismatch");
-    const child=new Deno.Command("java",{args:["-Xmx96m","-cp",Deno.env.get("CLOUD_VERIFIER_CLASSPATH")!,
-      "app.cloudspace.storage.VerifyObject",f.owner,f.version,String(f.total),String(f.partSize),String(f.segment)],
-      stdin:"piped",stdout:"piped",stderr:"null"}).spawn();
-    const output=child.output();
-    const raw=new Uint8Array(await crypto.subtle.exportKey("raw",key));
-    const writer=child.stdin.getWriter();
-    try { await writer.write(raw); } finally { raw.fill(0); writer.releaseLock(); }
-    await res.body.pipeTo(child.stdin);
-    const proof=await output;
-    const digest=new TextDecoder().decode(proof.stdout).trim();
-    if(!proof.success||!/^[a-f0-9]{64}$/.test(digest))throw Error("Verification failed");
-    const result=await call("finish",{id:r.id,version:r.version,digest});
-    if(!result.committed)throw Error("Commit rejected");
+    if(r.idle)return true;
+    if(r.task!=="verify" || inFlight.has(r.id))continue;
+    inFlight.add(r.id);
+    try { await verify(r); } finally { inFlight.delete(r.id); }
   }
 }
-try { await run(); } catch(e) {
+
+try {
+  if (Deno.args.includes("--watch")) {
+    const { watchVerifier } = await import("./watch.ts");
+    const stop = () => stopping.abort();
+    Deno.addSignalListener("SIGINT", stop);
+    try {
+      const endpoint = "wss://eoneamhdbajbgvetxdav.supabase.co/realtime/v1";
+      const apiKey = Deno.env.get("CLOUD_GATEWAY_ANON")!;
+      const topic = await verifierTopic(roots[active]);
+      // Keep a second slot available while one verifier streams a large object.
+      const watch = () => watchVerifier(endpoint, apiKey, topic, drain, stopping.signal)
+        .catch(error => { stopping.abort(); throw error; });
+      const results = await Promise.allSettled([watch(), watch()]);
+      for (const result of results) {
+        if (result.status === "rejected") throw result.reason;
+      }
+    } finally { Deno.removeSignalListener("SIGINT", stop); }
+  }
+  else await drain();
+} catch(e) {
   console.error(e instanceof Error && e.message.startsWith("Storage service status ") ? e.message : "Storage worker failed");
   Deno.exitCode=1;
 }
