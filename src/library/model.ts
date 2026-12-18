@@ -205,3 +205,14 @@ export function isPdf(file: Pick<Entry, "mime" | "name">) {
   if (file.mime && file.mime !== "application/octet-stream") return file.mime.toLowerCase() === "application/pdf";
   return /\.pdf$/i.test(file.name);
 }
+
+export function kindFromName(name: string): Kind {
+  const extension = name.split(".").pop()?.toLowerCase() ?? "";
+  if (["jpg", "jpeg", "png", "webp", "heic", "gif"].includes(extension))
+    return "image";
+  if (["mp4", "mov", "mkv", "webm"].includes(extension)) return "video";
+  if (["mp3", "wav", "ogg", "m4a"].includes(extension)) return "audio";
+  if (["pdf", "txt", "csv", "doc", "docx", "pptx", "xlsx"].includes(extension))
+    return "document";
+  return "other";
+}

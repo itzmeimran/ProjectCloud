@@ -44,6 +44,7 @@ import {
   Change,
   Entry,
   Kind,
+  kindFromName,
   makeEntry,
   subtree,
 } from "./model";
@@ -523,7 +524,7 @@ export async function chooseDocuments() {
           ? "audio"
           : mime.startsWith("text/") || /pdf|document/.test(mime)
             ? "document"
-            : "other";
+            : kindFromName(a.name);
     return { ...makeEntry(a.name, kind, null, a.size ?? 0), uri: a.uri };
   });
   return incoming;

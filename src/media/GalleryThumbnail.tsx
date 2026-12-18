@@ -1,7 +1,7 @@
 import { isPdf } from "../library/model";
 import { useLocalOriginal } from "./useLocalOriginal";
 import React, { useEffect, useState } from "react";
-import { Image, View } from "react-native";
+import { Image, StyleSheet, View } from "react-native";
 import type { Entry } from "../library/model";
 import { picture, localUri } from "../library/media";
 import { nativeMedia } from "./native";
@@ -30,7 +30,7 @@ export function GalleryThumbnail({
   const account = useMediaAccount();
   const wifi = useWorkspace((s) => !!s.prefs["Wi-Fi only"]);
   const kind =
-    file.kind === "document" && isPdf(file) ? "pdf" : file.kind;
+    isPdf(file) ? "pdf" : file.kind;
   const remote =
     !!file.owner && !file.trashed && !file.deletionPending && owner === account;
   const key = JSON.stringify([
@@ -88,6 +88,14 @@ export function GalleryThumbnail({
       style={{ width: "100%", height: "100%", borderRadius: square ? 0 : 10 }}
     />
   ) : (
-    <View>{icon}</View>
+    <View pointerEvents="none" style={styles.placeholder}>{icon}</View>
   );
 }
+
+const styles = StyleSheet.create({
+  placeholder: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+});

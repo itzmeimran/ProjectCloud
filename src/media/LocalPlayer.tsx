@@ -10,7 +10,7 @@ import type { Entry } from "../library/model";
 import { playback } from "../library/media";
 import { Action, Label, layout, report } from "../ui";
 
-export function LocalPlayer({ file }: { file: Entry }) {
+export function LocalPlayer({ file, videoRef }: { file: Entry; videoRef?: React.RefObject<VideoView | null> }) {
   const account = useWorkspace((s) => s.mediaAccount);
   const wifiOnly = useWorkspace((s) => s.prefs["Wi-Fi only"]);
   const source = playback(file);
@@ -30,6 +30,7 @@ export function LocalPlayer({ file }: { file: Entry }) {
     <Playback
       key={attempt}
       file={file}
+      videoRef={videoRef}
       source={source}
       retry={() => retry(attempt + 1)}
     />
@@ -39,10 +40,12 @@ function Playback({
   file,
   source,
   retry,
+  videoRef,
 }: {
   file: Entry;
   source: NonNullable<ReturnType<typeof playback>>;
   retry: () => void;
+  videoRef?: React.RefObject<VideoView | null>;
 }) {
   const account = useWorkspace((s) => s.mediaAccount);
   const identity = JSON.stringify([account, file.id, file.modified]);
@@ -114,6 +117,7 @@ function Playback({
         </View>
       )}
       <VideoView
+        ref={videoRef}
         player={player}
         nativeControls
         fullscreenOptions={{ enable: true }}

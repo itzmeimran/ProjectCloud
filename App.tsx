@@ -45,7 +45,7 @@ function Shell() {
   useEffect(() => {
     if (!ready || !running || !signed || !nativeAccount || nativeAccount !== mediaAccount) return;
     let pending = false;
-    const timer = setInterval(() => {
+    const poll = () => {
       if (pending) return;
       pending = true;
       workspace
@@ -54,7 +54,9 @@ function Shell() {
         .finally(() => {
           pending = false;
         });
-    }, tickMs);
+    };
+    poll();
+    const timer = setInterval(poll, tickMs);
     return () => clearInterval(timer);
   }, [ready, running, signed, nativeAccount, mediaAccount]);
   const locked = useWorkspace((s) => s.locked);

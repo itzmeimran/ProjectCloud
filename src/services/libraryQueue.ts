@@ -144,17 +144,23 @@ async function statusFor(native: NativeQueue, id: string): Promise<QueueStatus |
 }
 
 export async function readQueue(job: Transfer): Promise<Transfer> {
-  const status = await statusFor(queue(), job.id);
+  const status = await statusFor(queue(), job.id).catch(error => {
+    if (!job.verifying) throw error;
+    return null;
+  });
   const next = status ? fromNative(job, status) : job;
   if (next.direction !== "Upload" || next.status !== "Running" || !next.verifying ||
-      next.waitingFor || Date.now() - (job.measuredAt ?? 0) < 1500) return next;
+      next.waitingFor === "network" || Date.now() - (job.measuredAt ?? 0) < 1500) return next;
   const measuredAt = Date.now();
-  const { data } = await api.from("cloud_transfers").select("status")
-    .eq("user_id", next.file.owner).eq("id", next.file.id).maybeSingle();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  const { data } = await Promise.resolve(api.from("cloud_transfers").select("status")
+    .eq("user_id", next.file.owner).eq("id", next.file.id).abortSignal(controller.signal).maybeSingle())
+    .finally(() => clearTimeout(timeout));
   if (data?.status === "complete")
-    return { ...next, status: "Complete", verifying: false, transferredBytes: next.file.size, progress: 100 };
+    return { ...next, status: "Complete", verifying: false, waitingFor: undefined, transferredBytes: next.file.size, progress: 100 };
   if (data?.status === "failed" || data?.status === "cancelled")
-    return { ...next, status: data.status === "failed" ? "Failed" : "Cancelled", verifying: false };
+    return { ...next, status: data.status === "failed" ? "Failed" : "Cancelled", waitingFor: undefined, verifying: false };
   return { ...next, measuredAt };
 }
 function fromNative(job: Transfer, s: QueueStatus): Transfer {
@@ -171,7 +177,7 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
     file: {
       ...job.file,
       id: s.version,
-      owner: job.file.owner ?? s.account,
+      owner: s.direction === "upload" ? s.account : job.file.owner ?? s.account,
       size: s.total || job.file.size,
       uri: s.direction === "download" ? undefined : job.file.uri,
     },

@@ -280,7 +280,12 @@ export async function recoverTransfers(account: string) {
     return { jobs: [...changed, ...recovered.filter(job => !ids.has(job.id))] };
   });
   if (ticket === generation && owner === account) {
-    for (const job of useWorkspace.getState().jobs) publishCompletedThumbnail(account, job);
+    const jobs = useWorkspace.getState().jobs;
+    for (const job of jobs) publishCompletedThumbnail(account, job);
+    if (jobs.some(job =>
+      job.direction === "Upload" && job.status === "Complete" && previous.get(job.id)?.status !== "Complete")) {
+      library.invalidateLibrary();
+    }
   }
 }
 

@@ -46,6 +46,7 @@ interface NativeMedia {
   openStream(account: string, item: string, wifiOnly: boolean): Promise<void>;
   openExternal(uri: string, extension: string): Promise<void>;
   openDocument(uri: string): Promise<void>;
+  pdfPage(uri: string, index: number): Promise<{ count: number; uri: string }>;
 }
 export const nativeMedia =
   requireOptionalNativeModule<NativeMedia>("CloudMedia");

@@ -35,8 +35,7 @@ export function thumbnailAfterImport(
     // eslint-disable-next-line @typescript-eslint/no-require-imports -- load native bindings only when invoked
     require("../library/media") as typeof import("../library/media");
   const uri = localUri(file.uri);
-  const kind =
-    file.kind === "document" && isPdf(file) ? "pdf" : file.kind;
+  const kind = isPdf(file) ? "pdf" : file.kind;
   if (
     !engine ||
     !uri ||

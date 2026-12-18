@@ -1,3 +1,4 @@
+import { LibraryTabs } from "./LibraryTabs";
 import { useLibraryPage, usePath } from "../services/library";
 import { PageNavigation } from "./PageNavigation";
 import { Avatar } from "../profile/Avatar";
@@ -68,7 +69,7 @@ import { ButtonSurface,
   Sheet,
   useColors,
 } from "../ui";
-import { Entry, formatSize } from "./model";
+import { Entry, formatSize, isPdf } from "./model";
 import { Home, AddMode } from "./Home";
 import { imageAspect } from "./media";
 import { BrandMark } from "../BrandMark";
@@ -84,14 +85,6 @@ export const kindIcons = {
   video: Video,
   other: File,
 };
-const tabs = {
-  Home: House,
-  Files: Folder,
-  Photos: ImageIcon,
-  Shared: Users,
-  Profile: UserRound,
-};
-
 export function Workspace({ route, navigation }: Props<"Workspace">) {
   const { tab, folder, queue, account } = route.params;
   const c = useColors(),
@@ -777,7 +770,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 );
               }
               const visual =
-                (image || f.kind==="video" || f.kind==="audio" || f.mime==="application/pdf") && mediaAccount ? (
+                (image || f.kind==="video" || f.kind==="audio" || isPdf(f)) && mediaAccount ? (
                   <GalleryThumbnail file={f} owner={mediaAccount} edge={mode==="Small grid"?128:mode==="Large grid"?512:256} icon={<Icon color={c.accent} size={28}/>}/>
                 ) : (
                   <Icon
@@ -987,62 +980,19 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           />
         </View>
       )}
-      <View
-        style={{
-          flexDirection: "row",
-          borderTopWidth: 1,
-          paddingHorizontal: 4,
-          paddingTop: 5,
-          paddingBottom: 1,
-          borderColor: c.line,
-          backgroundColor: c.card,
+      <LibraryTabs
+        tab={tab}
+        onSelect={(tab) => {
+          clear();
+          setQuery("");
+          setSearch(false);
+          update(empty);
+          navigation.reset({
+            index: 0,
+            routes: [{ name: "Workspace", params: { tab } }],
+          });
         }}
-      >
-        {(Object.keys(tabs) as (keyof typeof tabs)[]).map((t) => {
-          const Icon = tabs[t];
-          return (
-            <ButtonSurface
-              key={t}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: tab === t }}
-              onPress={() => {
-                clear();
-                setQuery("");
-                setSearch(false);
-                update(empty);
-                navigation.reset({
-                  index: 0,
-                  routes: [{ name: "Workspace", params: { tab: t } }],
-                });
-              }}
-              style={{
-                flex: 1,
-                minHeight: 48,
-                justifyContent: "center",
-                borderRadius: 12,
-                backgroundColor: tab === t ? c.tint : "transparent",
-                gap: 3,
-                alignItems: "center",
-              }}
-            >
-              <Icon
-                size={20}
-                strokeWidth={tab === t ? 2.5 : 1.7}
-                color={tab === t ? c.accent : c.muted}
-              />
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: tab === t ? c.accent : c.muted,
-                  fontFamily: fonts.medium,
-                }}
-              >
-                {t}
-              </Text>
-            </ButtonSurface>
-          );
-        })}
-      </View>
+      />
       {!!toast && (
         <View pointerEvents="none" style={{
           position: "absolute", left: 18, right: 18, bottom: 72 + insets.bottom,

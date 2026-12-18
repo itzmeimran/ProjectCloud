@@ -11,8 +11,7 @@ import { takePhotoSource, rememberPhotoSource } from "./recentPhotoSources";
 export function useRemoteOriginal(file?: Entry) {
   const account = useMediaAccount();
   const wifi = useWorkspace((s) => !!s.prefs["Wi-Fi only"]);
-  const kind =
-    file?.kind === "document" && isPdf(file) ? "pdf" : file?.kind;
+  const kind = file && isPdf(file) ? "pdf" : file?.kind;
   const id =
     file?.owner && !file.uri && !file.trashed && !file.deletionPending
       ? file.id
