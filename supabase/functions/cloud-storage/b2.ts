@@ -1,6 +1,6 @@
 import { S3Client, CreateMultipartUploadCommand, UploadPartCommand, ListPartsCommand,
   CompleteMultipartUploadCommand, AbortMultipartUploadCommand, GetObjectCommand,
-  HeadObjectCommand, ListMultipartUploadsCommand, DeleteObjectCommand, ListObjectVersionsCommand
+  HeadObjectCommand, CopyObjectCommand, UploadPartCopyCommand, PutObjectCommand, ListMultipartUploadsCommand, DeleteObjectCommand, ListObjectVersionsCommand
 } from "npm:@aws-sdk/client-s3@3.922.0";
 import { getSignedUrl } from "npm:@aws-sdk/s3-request-presigner@3.922.0";
 const Bucket = "project-cloud";
@@ -57,11 +57,11 @@ export async function complete(Key:string, UploadId:string, list:Awaited<ReturnT
     Parts:list.map(({PartNumber,ETag})=>({PartNumber,ETag}))}}));
 }
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const fileKey = new RegExp(`^(?:uploads/${uuid}|users/${uuid}/objects/${uuid})$`);
+const fileKey = new RegExp(`^(?:uploads/${uuid}|users/${uuid}/objects/${uuid}|users/${uuid}/files/${uuid}\\.enc)$`);
 const thumbnailKey = new RegExp(`^users/${uuid}/thumbnails/${uuid}\\.enc$`);
 // Only invoke after the database marks the exact generated locator terminal and all leases expire.
 export async function cleanup(Key:string) {
-  if (!fileKey.test(Key) && !thumbnailKey.test(Key)) throw Error("Invalid locator");
+  if (!fileKey.test(Key) && !thumbnailKey.test(Key) && !internalKey.test(Key)) throw Error("Invalid locator");
   for (const UploadId of await pending(Key))
     await client.send(new AbortMultipartUploadCommand({Bucket,Key,UploadId}));
   let KeyMarker: string | undefined, VersionIdMarker: string | undefined;
@@ -80,12 +80,103 @@ export async function cleanup(Key:string) {
 
 // Delete only the immutable version authorized by the permanent deletion queue.
 export async function purgeVersion(Key:string,VersionId:string) {
-  if (!fileKey.test(Key) || !VersionId) throw Error("Invalid deletion receipt");
+  if (!(fileKey.test(Key) || mirrorKey(Key)) || !VersionId) throw Error("Invalid deletion receipt");
+  await retireVersion(Key, VersionId);
+}
+
+export async function retireVersion(Key:string,VersionId:string) {
+  if (!(fileKey.test(Key) || mirrorKey(Key) || thumbnailKey.test(Key)) || !VersionId) throw Error("Invalid deletion receipt");
   const present=async()=>{
-    const result=await client.send(new ListObjectVersionsCommand({Bucket,Prefix:Key}));
-    if(result.IsTruncated) throw Error("Ambiguous version inventory");
-    return result.Versions?.some(v=>v.Key===Key && v.VersionId===VersionId);
+    let KeyMarker: string | undefined, VersionIdMarker: string | undefined;
+    for (;;) {
+      const result=await client.send(new ListObjectVersionsCommand({Bucket,Prefix:Key,KeyMarker,VersionIdMarker}));
+      if(result.Versions?.some(v=>v.Key===Key && v.VersionId===VersionId)) return true;
+      if(!result.IsTruncated || result.NextKeyMarker !== Key) return false;
+      KeyMarker=result.NextKeyMarker;
+      VersionIdMarker=result.NextVersionIdMarker;
+      if(!VersionIdMarker) throw Error("Incomplete version inventory");
+    }
   };
   if(await present()) await client.send(new DeleteObjectCommand({Bucket,Key,VersionId}));
   if(await present()) throw Error("Version deletion pending");
+}
+
+
+const ownerRoot = new RegExp(`^${uuid}$`);
+const internalKey = new RegExp(`^${uuid}/\\.projectcloud/(?:uploads/${uuid}|thumbnails/${uuid}\\.enc)$`);
+function mirrorKey(key: string) {
+  const [owner, ...names] = key.split("/");
+  return (ownerRoot.test(owner) && names.length > 0 &&
+    new TextEncoder().encode(key).length <= 1024 &&
+    names.every(name => name && name !== "." && name !== ".." && !/[\\\x00-\x1f\x7f]/.test(name)));
+}
+
+export type PathJob = {
+  id: string; owner_id: string; item_id: string; kind: "file" | "folder" | "thumbnail";
+  source: string | null; receipt: string | null; destination: string | null; bytes: number;
+};
+
+async function copiedVersion(Key: string, job: PathJob) {
+  try {
+    const head = await client.send(new HeadObjectCommand({Bucket, Key}));
+    if (head.Metadata?.["path-job"] !== job.id) return null;
+    if (!head.VersionId || head.ContentLength !== Number(job.bytes)) throw Error("Invalid path copy");
+    return head.VersionId;
+  } catch (e) {
+    if ((e as {$metadata?:{httpStatusCode:number}}).$metadata?.httpStatusCode === 404) return null;
+    throw e;
+  }
+}
+
+// A durable job owns its destination until publication. Advance large copies
+// one server-side part per claim so a retry never restarts a whole large file.
+export async function copyPath(job: PathJob, abandoned: boolean) {
+  const Key = job.destination;
+  if (job.source) {
+    const source = job.source;
+    const ownedMirror = source.startsWith(job.owner_id + "/") && mirrorKey(source);
+    const legacy = job.kind === "thumbnail"
+      ? source === `users/${job.owner_id}/thumbnails/${job.item_id}.enc`
+      : job.kind === "file" && (source === `users/${job.owner_id}/objects/${job.item_id}` ||
+          source === `users/${job.owner_id}/files/${job.item_id}.enc` ||
+          (source.startsWith("uploads/") && fileKey.test(source)));
+    if (!ownedMirror && !legacy) throw Error("Invalid source path");
+  }
+  if (!Key) return {done:true, version:null};
+  if (!mirrorKey(Key) || !Key.startsWith(job.owner_id + "/")) throw Error("Invalid bucket path");
+  const recovered = await copiedVersion(Key, job);
+  if (recovered) return {done:true, version:recovered};
+  if (abandoned) {
+    for (const UploadId of await pending(Key)) await client.send(new AbortMultipartUploadCommand({Bucket,Key,UploadId}));
+    return {done:true, version:null};
+  }
+  const target = {Bucket, Key, ServerSideEncryption:"AES256" as const,
+    Metadata:{"path-job":job.id,"cloud-version":job.item_id}, ContentType:"application/octet-stream"};
+  if (job.kind === "folder") {
+    await client.send(new PutObjectCommand({...target,Body:new Uint8Array()}));
+  } else {
+    if (!job.source || !job.receipt) throw Error("Missing source receipt");
+    const CopySource = Bucket + "/" + job.source.split("/").map(encodeURIComponent).join("/") +
+      "?versionId=" + encodeURIComponent(job.receipt);
+    if (Number(job.bytes) <= 512 * 1024 * 1024) {
+      await client.send(new CopyObjectCommand({...target, CopySource, MetadataDirective:"REPLACE"}));
+    } else {
+      const sessions = await pending(Key);
+      if (sessions.length > 1) throw Error("Conflicting path copy sessions");
+      const UploadId = sessions[0] ?? (await client.send(new CreateMultipartUploadCommand(target))).UploadId;
+      if (!UploadId) throw Error("Missing path copy session");
+      const done = await parts(Key, UploadId);
+      const size = Math.max(128 * 1024 * 1024, Math.ceil(Number(job.bytes) / 10000));
+      const start = done.length * size;
+      if (start < Number(job.bytes)) {
+        await client.send(new UploadPartCopyCommand({Bucket,Key,UploadId,CopySource,
+          PartNumber:done.length+1,CopySourceRange:`bytes=${start}-${Math.min(start+size,Number(job.bytes))-1}`}));
+        return {done:false, version:null};
+      }
+      await complete(Key, UploadId, done);
+    }
+  }
+  const version = await copiedVersion(Key, job);
+  if (!version) throw Error("Path copy unverified");
+  return {done:true, version};
 }

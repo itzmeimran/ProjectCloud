@@ -20,12 +20,36 @@ interface StorageSession {
 
 object Transfers {
     @Volatile var session: StorageSession? = null
-    @Volatile var maxConcurrent = 2
     private val running = mutableSetOf<String>()
 
-    @Synchronized internal fun acquire(id: String) =
-        running.size < maxConcurrent.coerceIn(1, 4) && running.add(id)
-    @Synchronized internal fun release(id: String) { running.remove(id) }
+    @Synchronized internal fun acquire(c: Context, id: String, account: String) =
+        running.size < policies(c).getInt("slots:$account", 2).coerceIn(1, 4) && running.add(id)
+
+    fun setConcurrency(c: Context, account: String, limit: Int) {
+        require(limit in 1..4)
+        check(policies(c).edit().putInt("slots:$account", limit).commit())
+    }
+    private data class Sample(val generation: Int, val done: Long, val speed: Long)
+    private val progress = mutableMapOf<String, Sample>()
+
+    @Volatile internal var onUploadProgress: ((Map<String, Any>) -> Unit)? = null
+
+    internal fun publishProgress(id: String, job: JSONObject, done: Long, speed: Long) {
+        val listener = onUploadProgress ?: return
+        val account = job.getString("account")
+        if (session?.accessTokenFor(UUID.fromString(account)) == null) return
+        listener(mapOf("id" to id, "account" to account, "generation" to job.getInt("generation"),
+            "done" to done.toDouble(), "total" to job.getLong("total").toDouble(), "speed" to speed.toDouble()))
+    }
+
+    @Synchronized internal fun reportProgress(id: String, generation: Int, done: Long, speed: Long) {
+        progress[id] = Sample(generation, done, speed)
+    }
+
+    @Synchronized internal fun release(id: String) {
+        progress.remove(id)
+        running.remove(id)
+    }
 
     internal fun directory(c: Context, id: String) =
         File(c.noBackupFilesDir, "transfers/" + UUID.fromString(id))
@@ -95,8 +119,9 @@ object Transfers {
         return id
     }
 
-    fun status(c: Context, id: String): String {
-        val job = read(c,id)
+    fun status(c: Context, id: String): String = describeStatus(c, read(c,id), id)
+
+    internal fun describeStatus(c: Context, job: JSONObject, id: String = job.getString("version")): String {
         // Report current constraints without persisting stale connectivity across restarts.
         if (job.getString("state") == "running") {
             val manager = c.getSystemService(ConnectivityManager::class.java)
@@ -108,6 +133,13 @@ object Transfers {
                 job.getBoolean("wifi") && (!network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                     !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) ->
                     job.put("waitingFor", "wifi")
+            }
+        }
+        if (job.optString("direction") == "upload" && job.optString("state") == "running" &&
+            !job.has("waitingFor") && !job.optBoolean("verifying")) {
+            val sample = synchronized(this) { progress[id] }
+            if (sample != null && sample.generation == job.getInt("generation") && sample.done > job.getLong("done")) {
+                job.put("done", sample.done).put("speed", sample.speed)
             }
         }
         return job.toString()

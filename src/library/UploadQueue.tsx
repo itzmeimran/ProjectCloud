@@ -10,9 +10,10 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused } from "@react-navigation/native";
 import {
-  Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
+  ArrowUpDown, Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
   Upload,
   WifiOff,
+  Wifi,
   Check,
   ChevronRight,
   ChevronDown,
@@ -20,8 +21,9 @@ import {
   Pause,
   AlertCircle,
 } from "lucide-react-native";
+import { observeUploadProgress, type UploadProgress } from "../services/libraryQueue";
 import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../services/workspace";
-import { ButtonSurface, Label, Action, layout, fonts, Sheet, report, useColors } from "../ui";
+import { ButtonSurface, Label, Action, Row, layout, fonts, Sheet, report, useColors } from "../ui";
 import { chooseDocuments } from "./Controls";
 import { Import } from "./Import";
 import { type Entry } from "./model";
@@ -95,7 +97,7 @@ function Meter({
       return;
     }
     const motion = Animated.timing(progress, {
-      duration: 320,
+      duration: 180,
       toValue: percent,
       easing: Easing.linear,
       useNativeDriver: false,
@@ -180,7 +182,7 @@ function Meter({
   );
 }
 function Progress({
-  jobs,
+  jobs: snapshots,
   detail,
   reduce,
   single,
@@ -190,6 +192,28 @@ function Progress({
   reduce: boolean;
   single?: boolean;
 }) {
+  const account = useWorkspace(state => state.mediaAccount);
+  const [samples, setSamples] = useState<Record<string, UploadProgress & { receivedAt: number }>>({});
+  useEffect(() => {
+    const activeIds = new Set(snapshots.filter(job =>
+      job.direction === "Upload" && job.status === "Running" && !job.verifying
+    ).map(job => job.id));
+    if (!account || !activeIds.size) return;
+    return observeUploadProgress(sample => {
+      if (sample.account === account && activeIds.has(sample.id)) {
+        setSamples(previous => ({ ...previous, [sample.id]: { ...sample, receivedAt: Date.now() } }));
+      }
+    });
+  }, [account, snapshots]);
+  const jobs = snapshots.map(job => {
+    const sample = samples[job.id];
+    if (!sample || Date.now() - sample.receivedAt > 3000 || sample.account !== account || job.direction !== "Upload" ||
+        job.status !== "Running" || job.verifying || job.waitingFor ||
+        sample.generation !== (job.generation ?? 1)) return job;
+    return { ...job, file: { ...job.file, size: sample.total },
+      transferredBytes: sample.done, speed: sample.speed,
+      progress: sample.total ? Math.floor(100 * sample.done / sample.total) : 0 };
+  });
   const c = useColors(),
     { total, done, status, speed, percent } = aggregate(jobs);
   const active = status === "Running",
@@ -256,7 +280,7 @@ function Progress({
           {pct}%
         </Label>
       </View>
-      <Meter active={transferring} percent={pct} color={color} reduce={reduce} />
+      <Meter active={transferring} percent={total > 0 ? Math.min(100, (100 * done) / total) : pct} color={color} reduce={reduce} />
       {waiting && !verifying && !detail && (
         <View style={[layout.row, { gap: 6 }]}>
           <WifiOff size={14} color={color} />
@@ -277,9 +301,17 @@ function Progress({
     </View>
   );
 }
+const tabs = ["Active", "Completed", "Failed"] as const;
+function tabFor(job: Transfer) {
+  if (job.status === "Complete") return "Completed";
+  if (job.status === "Failed" || job.status === "Cancelled") return "Failed";
+  return "Active";
+}
+
 export function UploadQueue({ open }: { open: (f: Entry) => void }) {
   const c = useColors(),
     jobs = useWorkspace((s) => s.jobs),
+    prefs = useWorkspace(s => s.prefs),
     files = useWorkspace((s) => s.files),
     reduce = useReducedMotion();
   const [expanded, set] = useState<string[]>([]),
@@ -292,8 +324,10 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
     borderRadius: 14,
     borderWidth: 1,
   };
+  const [tab, setTab] = useState<(typeof tabs)[number]>("Active");
+  const visible = jobs.filter(job => tabFor(job) === tab);
   const groups = new Map<string, Transfer[]>();
-  for (const j of jobs) {
+  for (const j of visible) {
     const id = j.group?.id ?? j.id;
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id)!.push(j);
@@ -301,13 +335,17 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
   const uploads = jobs.filter(
     (j) => j.direction === "Upload" && j.file.kind !== "folder",
   );
+  const activeUploads = uploads.filter(job => tabFor(job) === "Active");
+  const sessions = new Set(activeUploads.map(job => job.session).filter(Boolean));
+  const sessionUploads = uploads.filter(job => activeUploads.includes(job) ||
+    (job.session && sessions.has(job.session)));
   function item(j: Transfer) {
     const f = files.find((f) => f.id === j.file.id) ??
       (j.direction === "Download" ? j.file : undefined);
     return (
       <View style={{ gap: 10, paddingBottom: 10 }}>
         <Label strong>{j.file.name}</Label>
-        <Progress
+        {tab === "Active" ? <Progress
           jobs={[j]}
           single
           reduce={reduce}
@@ -316,7 +354,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
             j.group?.name ??
             "All files"
           }
-        />
+        /> : <Label muted>{j.status === "Complete" ? (j.direction === "Upload" ? "Uploaded" : "Downloaded") : j.status}</Label>}
         {j.status === "Failed" && <Label muted>{j.error}</Label>}
         <View
           style={[
@@ -372,30 +410,38 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
         gap: 12,
       }}
     >
-      <View style={{ marginBottom: 4 }}>
+      <View style={layout.row}>
+        <ArrowUpDown size={24} color={c.ink} />
         <Label size={28} strong>
-          Upload queue
+          Transfer
         </Label>
       </View>
-      {!jobs.length && (
+      <View style={layout.row}>
+        {tabs.map(value => (
+          <ButtonSurface key={value} accessibilityRole="tab" accessibilityState={{ selected: tab === value }}
+            onPress={() => setTab(value)} style={{ flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center",
+              borderBottomWidth: 2, borderColor: tab === value ? c.accent : c.line }}>
+            <Label strong={tab === value}>{value}</Label>
+          </ButtonSurface>
+        ))}
+      </View>
+      {!visible.length && (
         <View
           style={[card, { alignItems: "center", paddingVertical: 33, gap: 6 }]}
         >
-          <Upload size={28} color={c.accent} />
-          <Label strong>Upload queue is empty</Label>
-          <Label muted size={14}>
-            Choose files to start your first upload.
-          </Label>
+          <ArrowUpDown size={28} color={c.accent} />
+          <Label strong>No {tab.toLowerCase()} transfers</Label>
+
         </View>
       )}
-      {!!uploads.length && (
+      {tab === "Active" && !!activeUploads.length && (
         <View style={card}>
           <Label strong>Overall progress</Label>
-          <Progress jobs={uploads} reduce={reduce} />
+          <Progress jobs={sessionUploads} reduce={reduce} />
         </View>
       )}
       {Array.from(groups)
-        .reverse()
+
         .map(([id, rows]) => {
           const folder = rows[0].group;
           if (!folder)
@@ -425,7 +471,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
                 </View>
                 <Chevron size={16} color={c.muted} />
               </ButtonSurface>
-              <Progress
+              {tab === "Active" && <Progress
                 jobs={children.length ? children : rows}
                 reduce={reduce}
                 detail={
@@ -434,7 +480,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
                   children.length +
                   " files uploaded"
                 }
-              />
+              />}
               {show &&
                 children.map((j) => (
                   <View
@@ -462,9 +508,15 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
             .catch(report)
         }
       />
+      <Row
+        title="Use mobile data for uploads and downloads"
+        detail={prefs["Wi-Fi only"] ? "Off � Wi-Fi only" : "On"}
+        icon={Wifi}
+        onPress={() => workspace.preferences({ prefs: { ...prefs, "Wi-Fi only": !prefs["Wi-Fi only"] } }).catch(report)}
+      />
       {!!pending.length && (
         <Sheet title="Upload destination" close={() => choose([])}>
-          <Import entries={pending} parent={null} finish={() => choose([])} />
+          <Import cancel={() => choose([])} entries={pending} parent={null} finish={() => { choose([]); setTab("Active"); }} />
         </Sheet>
       )}
     </ScrollView>

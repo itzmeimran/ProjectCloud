@@ -207,7 +207,11 @@ export function Action({
       {(iconOnly || iconPosition === "start") && glyph}
       {!iconOnly && (
         <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
           style={{
+            includeFontPadding: false,
+            textAlignVertical: "center",
             flexShrink: 1,
             fontFamily: fonts.bold,
             fontSize: small || plain ? 12 : 15,
@@ -374,7 +378,7 @@ export function Sheet({
           backgroundColor: "#11182755",
         }}
       >
-        <Pressable
+        <ButtonSurface
           accessibilityLabel="Close dialog"
           onPress={close}
           style={{ flex: 1 }}

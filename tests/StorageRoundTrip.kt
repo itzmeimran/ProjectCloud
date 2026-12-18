@@ -11,6 +11,13 @@ fun main() {
   checkPlayerReads()
   val owner=UUID.randomUUID()
   val version=UUID.randomUUID()
+  val base = "https://s3.eu-central-003.backblazeb2.com/project-cloud/"
+  fun read(path: String) = app.cloudspace.storage.BucketUrl.requireFile(URL(base + path), owner, version)
+  read("users/$owner/files/$version.enc")
+  read("$owner/Day%202/%C3%A9%23%25.jpg")
+  for (path in listOf("${UUID.randomUUID()}/file", "$owner/%2e%2e/file", "$owner/a%2fb")) {
+    check(runCatching { read(path) }.isFailure)
+  }
   val key=ByteArray(32).also {java.security.SecureRandom().nextBytes(it)}
   val size=5*1024*1024
   val tail=ByteArray(321){it.toByte()}

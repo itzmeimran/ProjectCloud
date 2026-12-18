@@ -119,7 +119,7 @@ class Reply(u:URL,val dir:File):HttpsURLConnection(u) {
     val old=File(dir,"original").readText()==id
     check(old || (File(dir,"version").readText()==id && status=="complete"))
     val key=File(dir,if(old) "oldkey" else "key").readText()
-    val path=if(old) "uploads/$id" else "users/$account/objects/$id"
+    val path=if(old) "uploads/$id" else "$account/Trips/Day%202/copy.mp4"
     answer.put("dek",key).put("url","https://s3.eu-central-003.backblazeb2.com/project-cloud/$path")
       .put("sha256",File(dir,"digest").readText())
    }
@@ -148,7 +148,7 @@ class Reply(u:URL,val dir:File):HttpsURLConnection(u) {
     val num=body.getInt("number")
     val key=Base64.decode(File(dir,"key").readText(),2)
     val expiry=System.currentTimeMillis()+180000
-    answer.put("dek",Base64.encodeToString(key,2)).put("url","https://s3.eu-central-003.backblazeb2.com/project-cloud/users/$account/objects/$id?"+Base64.encodeToString(key,10)+"&"+expiry+"&"+num)
+    answer.put("dek",Base64.encodeToString(key,2)).put("url","https://s3.eu-central-003.backblazeb2.com/project-cloud/$account/.projectcloud/uploads/$id?"+Base64.encodeToString(key,10)+"&"+expiry+"&"+num)
    }
    "stage" -> {
     check(receipts.size==5)
@@ -196,6 +196,7 @@ class Smoke:Activity(){
     }
     if(action=="retryUpload"){
       Transfers.command(c,File(filesDir,"uploadId").readText(),"retry")
+      File(filesDir,"retryStarted").writeText("ok")
       return@Thread
     }
     if(action=="copy"){
@@ -219,6 +220,12 @@ class Smoke:Activity(){
       return@Thread
     }
     check(action=="upload" && Transfers.list(c,who).isEmpty())
+    Transfers.setConcurrency(c, who, 1)
+    check(Transfers.acquire(c, "probe", who))
+    check(!Transfers.acquire(c, "blocked", who))
+    Transfers.release("probe")
+    check(runCatching { Transfers.setConcurrency(c, who, 5) }.isFailure)
+    Transfers.setConcurrency(c, who, 2)
     val id=Transfers.enqueue(c,JSONObject().put("account",who).put("direction","upload").put("wifi",true).put("source",android.net.Uri.fromFile(file).toString()).put("name","test.bin").put("kind","other").put("partSize",size).put("segment",65536).toString())
     File(filesDir,"uploadId").writeText(id)
     Log.i(TAG,action+" "+Transfers.status(c,id))

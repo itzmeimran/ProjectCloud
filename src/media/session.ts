@@ -1,4 +1,5 @@
 import { recoverTransfers, useWorkspace } from "../services/workspace";
+import { clearPhotoSources } from "./recentPhotoSources";
 import { create } from "zustand";
 import { api, storageEndpoint } from "../services/supabase";
 import { nativeMedia } from "./native";
@@ -11,6 +12,7 @@ export function bindMediaSession(account?: string) {
   if (!engine || !account) return;
   const clear = () => {
     useMediaAccount.setState(undefined, true);
+    clearPhotoSources(account);
     clearThumbnailStore();
     engine.clearPlaybackSession();
     void engine.logout(account).catch(() => {});
@@ -28,7 +30,10 @@ export function bindMediaSession(account?: string) {
       session.access_token,
       session.expires_at,
     );
-    if (useMediaAccount.getState() === account) return;
+    if (useMediaAccount.getState() === account) {
+      if (_event === "TOKEN_REFRESHED") void recoverTransfers(account).catch(() => {});
+      return;
+    }
     useMediaAccount.setState(account, true);
     void recoverTransfers(account).catch(() => {});
     bindThumbnailStore(account, {

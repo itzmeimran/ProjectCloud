@@ -3,6 +3,8 @@ package app.cloudspace.storage
 import android.net.Uri
 import android.util.Base64
 import java.io.File
+import java.io.FilterOutputStream
+import java.io.OutputStream
 import java.io.FileOutputStream
 import java.net.URL
 import java.util.UUID
@@ -21,11 +23,9 @@ class PartTransport(private val context: android.content.Context) {
         } finally { key.fill(0) }
     }
 
-    private fun connection(signed: String, spec: PartSpec): HttpsURLConnection {
+    private fun connection(signed: String, spec: PartSpec, writing: Boolean = false): HttpsURLConnection {
         val url = URL(signed)
-        require(url.protocol == "https" && url.host == "s3.eu-central-003.backblazeb2.com"
-            && url.port == -1 && url.userInfo == null && (url.path.startsWith("/project-cloud/uploads/") ||
-                url.path == "/project-cloud/users/${spec.owner}/objects/${spec.version}"))
+        BucketUrl.requireFile(url, UUID.fromString(spec.owner), UUID.fromString(spec.version), writing)
         return (url.openConnection() as HttpsURLConnection).apply {
             active = this
             instanceFollowRedirects = false
@@ -36,11 +36,36 @@ class PartTransport(private val context: android.content.Context) {
         }
     }
 
-    fun upload(source: String, spec: PartSpec, dek: String, signed: String): String {
+    private fun progressStream(body: OutputStream, frame: EncryptedPart, progress: (Long) -> Unit) =
+        object : FilterOutputStream(body) {
+            private var written = 0L
+            private fun advance(count: Int) {
+                written += count
+                progress(frame.offset + written * frame.length / frame.storedLength)
+            }
+
+            override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                var position = offset
+                val end = offset + length
+                while (position < end) {
+                    val count = minOf(64 * 1024, end - position)
+                    out.write(bytes, position, count)
+                    advance(count)
+                    position += count
+                }
+            }
+
+            override fun write(value: Int) {
+                out.write(value)
+                advance(1)
+            }
+        }
+
+    fun upload(source: String, spec: PartSpec, dek: String, signed: String, progress: (Long) -> Unit = {}): String {
         val frame = part(spec, dek)
         val uri = Uri.parse(source)
         require(uri.scheme == "content" || uri.scheme == "file")
-        val request = connection(signed, spec)
+        val request = connection(signed, spec, writing = true)
         try {
             request.requestMethod = "PUT"
             request.doOutput = true
@@ -49,7 +74,7 @@ class PartTransport(private val context: android.content.Context) {
                 fd.createInputStream().use { input ->
                     require(fd.length < 0 || fd.length == spec.total)
                     input.channel.position(fd.startOffset + frame.offset)
-                    frame.encrypt(input, request.outputStream)
+                    frame.encrypt(input, progressStream(request.outputStream, frame, progress))
                 }
             }
             check(request.responseCode == 200) { "Part upload failed (${request.responseCode})" }
@@ -57,7 +82,7 @@ class PartTransport(private val context: android.content.Context) {
         } finally { request.disconnect()
             active = null }
     }
-    fun copyPart(source: org.json.JSONObject, target: org.json.JSONObject, number: Int) {
+    fun copyPart(source: org.json.JSONObject, target: org.json.JSONObject, number: Int, progress: (Long) -> Unit = {}) {
         val from = PartSpec(source, number)
         val to = PartSpec(target, number)
         require(from.owner == to.owner && from.version != to.version && from.total == to.total &&
@@ -72,12 +97,12 @@ class PartTransport(private val context: android.content.Context) {
             check(get.responseCode == 206)
             check(get.getHeaderField("Content-Range")?.startsWith("bytes ${input.storedOffset}-$last/") == true)
             check(get.getHeaderFieldLongCompat("Content-Length") == input.storedLength)
-            val put = connection(target.getString("url"), to)
+            val put = connection(target.getString("url"), to, writing = true)
             try {
                 put.requestMethod = "PUT"
                 put.doOutput = true
                 put.setFixedLengthStreamingMode(output.storedLength)
-                input.reencrypt(get.inputStream, output, put.outputStream)
+                input.reencrypt(get.inputStream, output, progressStream(put.outputStream, output, progress))
                 check(put.responseCode == 200 && put.getHeaderField("ETag") != null)
             } finally { put.disconnect() }
         } finally {

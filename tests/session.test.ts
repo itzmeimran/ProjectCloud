@@ -124,6 +124,15 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     await workspace.load();
     assert.equal(refreshes, 1);
     assert.equal(state().signedIn, true);
+    await workspace.savePosition("alice", "fixture", 23);
+    await workspace.savePosition("bob", "wrong", 12);
+    assert.deepEqual(state().positions, {fixture: 23});
+    await workspace.saveSearch("Family");
+    await workspace.saveSearch("  family  ");
+    assert.deepEqual(state().searches, ["family"]);
+    await workspace.clearSearches();
+    assert.deepEqual(state().searches, []);
+    await workspace.saveSearch("Trip");
     await workspace.preferences({ language: "English (India)" });
     assert.ok(!JSON.stringify([...plain]).includes("synthetic-refresh"));
     const key = "cloudspace.workspace.alice";
@@ -164,6 +173,8 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     assert.equal(saved.name, undefined);
     assert.deepEqual(saved.notices, []);
     assert.deepEqual(saved.jobs, []);
+    assert.deepEqual(saved.positions, {});
+    assert.deepEqual(saved.searches, []);
     assert.equal(saved.language, "English (India)");
     assert.equal(secure.has("cloudspace.session"), false);
     assert.equal(state().email, "");
@@ -177,6 +188,7 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     secure.set("cloudspace.session", JSON.stringify(session()));
     await workspace.load();
     assert.equal(state().name, "bob");
+    assert.deepEqual(state().searches, []);
     assert.equal(state().language, "English");
     await workspace.preferences({ language: "English (UK)" });
     const bobKey = "cloudspace.workspace.bob";

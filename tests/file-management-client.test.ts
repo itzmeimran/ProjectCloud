@@ -10,6 +10,8 @@ test("secure queue preserves accepted jobs and reports a later network failure",
   const previous = loader._load;
   const requests: Record<string, unknown>[] = [];
   let waitingFor: "network" | "wifi" | undefined;
+  let verifying = false;
+  let serverStatus = "running";
   const native = {
     enqueue: async (raw: string) => {
       requests.push(JSON.parse(raw));
@@ -39,6 +41,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
               total: 100,
               speed: 4,
               waitingFor,
+              verifying,
             },
       ),
   };
@@ -51,6 +54,14 @@ test("secure queue preserves accepted jobs and reports a later network failure",
       if (name === "./supabase")
         return {
           api: {
+            from(table: string) {
+              assert.equal(table, "cloud_transfers");
+              return {
+                select() { return this; },
+                eq() { return this; },
+                async maybeSingle() { return { data: { status: serverStatus } }; },
+              };
+            },
             rpc: async (name: string) => ({
               data:
                 name === "cloud_prepare_copy"
@@ -113,6 +124,15 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     const resumed = await readQueue({ ...jobs[0], waitingFor: "wifi" });
     assert.equal(resumed.waitingFor, undefined);
     assert.equal(resumed.speed, 4);
+    verifying = true;
+    assert.equal((await readQueue(jobs[0])).status, "Running");
+    serverStatus = "complete";
+    const verified = await readQueue(jobs[0]);
+    assert.equal(verified.status, "Complete");
+    assert.equal(verified.verifying, false);
+    assert.equal(verified.progress, 100);
+    assert.equal((await restoreQueue("isolated-account", [verified]))[0].status, "Complete");
+    verifying = false;
     const restored = await restoreQueue("isolated-account", jobs);
     assert.equal(restored.length, 2);
     assert.equal(restored[1].status, "Complete");
@@ -155,6 +175,32 @@ test("secure queue preserves accepted jobs and reports a later network failure",
       /Account changed/,
     );
     assert.equal(requests.length, 4);
+  } finally {
+    mock.restoreAll();
+  }
+});
+
+test("a move with a lost response succeeds only when all selected files reached the destination", async () => {
+  const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
+  const original = loader._load;
+  let rows = [{ id: "file-a", parent_id: "folder" }, { id: "file-b", parent_id: "folder" }];
+  mock.method(loader, "_load", function (this: unknown, name: string, ...args: unknown[]) {
+    if (name === "./supabase") return { api: {
+      rpc: async () => ({ error: { message: "Network request failed" } }),
+      from: () => ({
+        select() { return this; },
+        in() { return this; },
+        is: async () => ({ data: rows }),
+      }),
+    } };
+    return original.call(this, name, ...args);
+  });
+  try {
+    const { manage } = createRequire(__filename)("../src/services/library") as typeof import("../src/services/library");
+    const move = { type: "move" as const, ids: ["file-a", "file-b"], parent: "folder" };
+    await manage(move);
+    rows = rows.slice(0, 1);
+    await assert.rejects(manage(move), /Network request failed/);
   } finally {
     mock.restoreAll();
   }

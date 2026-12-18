@@ -1,5 +1,6 @@
 // Run the actual Edge handler against the migrated disposable database. Only
 // identity verification, the postgres.js adapter and B2 are replaced locally.
+const { Buffer } = require("node:buffer");
 const assert = require('node:assert/strict')
 const Module = require('node:module')
 const { randomUUID, randomBytes } = require('node:crypto')

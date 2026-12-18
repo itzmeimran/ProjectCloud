@@ -23,7 +23,7 @@ export type Routes = {
     search?: boolean;
     category?: import("./library/model").Kind;
   };
-  Preview: { id: string };
+  Preview: { id: string; kind?: string };
   Billing: { gb: number };
   Utility: {
     page:

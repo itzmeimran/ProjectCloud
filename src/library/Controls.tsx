@@ -21,7 +21,7 @@ import {
   Check,
   Link,
   Lock,
-  List,
+  ArrowUpDown,
   Trash2,
   Copy,
   PenLine,
@@ -257,8 +257,8 @@ export function Controls({
           />
           <MenuItem
             divider
-            title="Upload queue"
-            icon={List}
+            title="Transfer"
+            icon={ArrowUpDown}
             onPress={() => {
               close();
               transfers();
@@ -287,6 +287,7 @@ export function Controls({
       {mode === "destination" && (
         <Import
           entries={pending}
+          cancel={close}
           parent={parent}
           finish={() => {
             done();

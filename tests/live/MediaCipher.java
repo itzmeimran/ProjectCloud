@@ -26,9 +26,7 @@ public final class MediaCipher {
       if(!Arrays.equals(plain,out.toByteArray())) throw new IOException();
     } else if(args[0].equals("seek")) {
       URL url=URI.create(new String(System.in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8)).toURL();
-      if(!url.getProtocol().equals("https") || !url.getHost().equals("s3.eu-central-003.backblazeb2.com")
-          || (!url.getPath().startsWith("/project-cloud/uploads/") && !url.getPath().equals("/project-cloud/users/"+args[1]+"/objects/"+args[2])) || url.getUserInfo()!=null || url.getPort()!=-1)
-        throw new IOException();
+      app.cloudspace.storage.BucketUrl.INSTANCE.requireFile(url,UUID.fromString(args[1]),UUID.fromString(args[2]),false);
       // Exercise the actual Android reader via its JVM MediaDataSource stub.
       try(var reader=new app.projectcloud.media.SeekableStorageSource(UUID.fromString(args[1]),
           UUID.fromString(args[2]),plain.length,5242880,65536,

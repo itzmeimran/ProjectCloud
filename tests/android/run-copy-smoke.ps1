@@ -8,44 +8,8 @@ function Invoke-SmokeDevice {
   return $output
 }
 if ((Invoke-SmokeDevice shell getprop sys.boot_completed) -ne '1') { throw 'Wait for emulator boot' }
-$dir = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("cloud-copy-"+[guid]::NewGuid()))).FullName
-$src = New-Item -ItemType Directory -Path "$dir/src/main/java" -Force
-$storage = "$repo/modules/cloud-storage/android/src/main/java/app/cloudspace/storage"
-foreach ($file in 'PartWorker.kt','Transfers.kt','EncryptedPart.java','PartSpec.kt','PartTransport.kt') {
-  Copy-Item "$storage/$file" $src.FullName
-}
-Copy-Item "$PSScriptRoot/CopySmoke.kt" $src.FullName
-@'
-pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-rootProject.name = 'StorageSmoke'
-'@ | Set-Content -Encoding ascii "$dir/settings.gradle"
-@'
-android.useAndroidX=true
-'@ | Set-Content -Encoding ascii "$dir/gradle.properties"
-@'
-plugins {
- id 'com.android.application' version '8.11.0'
- id 'org.jetbrains.kotlin.android' version '2.1.20'
-}
-android {
- namespace 'app.cloudspace.smoke'
- compileSdk 36
- defaultConfig { minSdk 24; targetSdk 36 }
- compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-}
-dependencies {
- implementation 'com.google.crypto.tink:tink-android:1.20.0'
- implementation 'androidx.work:work-runtime-ktx:2.10.1'
-}
-android.kotlinOptions.jvmTarget = '17'
-'@ | Set-Content -Encoding ascii "$dir/build.gradle"
-@'
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/><application android:name=".Fixture"><activity android:name=".Smoke" android:exported="true"/></application></manifest>
-'@ | Set-Content -Encoding ascii "$dir/src/main/AndroidManifest.xml"
-& "$repo/android/gradlew.bat" -p $dir --offline --max-workers=1 assembleDebug
-if ($LASTEXITCODE) { throw 'Fixture build failed' }
-Invoke-SmokeDevice install -r "$dir/build/outputs/apk/debug/StorageSmoke-debug.apk"
+$apk = & "$PSScriptRoot/build-transfer-fixture.ps1" -Source "$PSScriptRoot/CopySmoke.kt" -Package 'app.cloudspace.smoke' -Application 'Fixture' -Activity 'Smoke'
+Invoke-SmokeDevice install -r $apk
 # Reset the synthetic fixture only. Never access the actual application package.
 Invoke-SmokeDevice shell pm clear app.cloudspace.smoke
 function Start-SmokeStage([string]$Stage) {
@@ -79,6 +43,7 @@ foreach ($stage in 'upload','copy','download') {
     }
     if ($job.state -ne 'failed' -or $job.version -ne $id) { throw 'Expected initial reservation failure' }
     Start-SmokeStage retryUpload
+    Wait-SmokeFile 'files/retryStarted'
   }
   if ($stage -ne 'upload') {
     Wait-SmokeFile "files/hold-$stage"

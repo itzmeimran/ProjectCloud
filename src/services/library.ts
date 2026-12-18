@@ -49,9 +49,18 @@ function entry({
     children: children ?? undefined,
   };
 }
-const version = create(() => ({ value: 0 }));
-export const invalidateLibrary = () =>
-  version.setState((s) => ({ value: s.value + 1 }));
+type Page = { request: string; entries: Entry[]; more: boolean; error: string };
+const pages = new Map<string, { page: Page; expires: number }>();
+const version = create(() => ({ value: 0, owner: "" }));
+export function setLibraryOwner(owner: string) {
+  if (version.getState().owner === owner) return;
+  pages.clear();
+  version.setState(s => ({ owner, value: s.value + 1 }));
+}
+export function invalidateLibrary() {
+  pages.clear();
+  version.setState(s => ({ value: s.value + 1 }));
+}
 export async function manage(command: Change, selected: Entry[] = []) {
   const create = command.type === "create" ? command.entry : undefined;
   if (create && create.kind !== "folder")
@@ -81,6 +90,14 @@ export async function manage(command: Change, selected: Entry[] = []) {
       invalidateLibrary();
     }
     return;
+  }
+  if (error && command.type === "move") {
+    // A lost mutation response can arrive after the transaction committed.
+    const ids = [...new Set(command.ids)];
+    const { data } = await api.from("cloud_items").select("id,parent_id")
+      .in("id", ids).is("trashed_at", null);
+    invalidateLibrary();
+    if (data?.length === ids.length && data.every(item => item.parent_id === command.parent)) return;
   }
   if (error)
     throw Error(
@@ -112,7 +129,9 @@ export function useLibraryPage(query: Query, enabled = true) {
   const [position, setPosition] = useState({ key, offset: 0 }),
     offset = position.key === key ? position.offset : 0;
   const request = JSON.stringify([key, offset, revision, enabled]);
-  const [result, setResult] = useState({
+  const cacheable = !!version.getState().owner && ["folder", "photos", "album"].includes(query.scope);
+  const cached = cacheable && enabled ? pages.get(request) : undefined;
+  const [result, setResult] = useState<Page>({
     request: "",
     entries: [] as Entry[],
     more: false,
@@ -121,40 +140,53 @@ export function useLibraryPage(query: Query, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    const timer = setTimeout(
-      async () => {
-        try {
-          const { data, error } = await api.rpc("cloud_browse", {
-            ...JSON.parse(key),
-            page_start: offset,
-            page_size: 51,
-          });
-          if (error) throw Error(error.message);
-          if (active)
-            setResult({
-              request,
-              entries: (data as Row[]).slice(0, 50).map(entry),
-              more: data.length > 50,
-              error: "",
-            });
-        } catch (e) {
-          if (active)
-            setResult({
-              request,
-              entries: [],
-              more: false,
-              error: e instanceof Error ? e.message : "Library unavailable",
-            });
+    let retries = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      try {
+        const { data, error } = await api.rpc("cloud_browse", {
+          ...JSON.parse(key),
+          page_start: offset,
+          page_size: 51,
+        });
+        if (active && error && retries < 2 &&
+            (!error.code || /fetch|network|timeout|connection/i.test(error.message) || error.code === "57014")) {
+          timer = setTimeout(load, 400 * ++retries);
+          return;
         }
-      },
-      query.term ? 250 : 0,
-    );
+        if (error) throw Error(error.message);
+        if (active && offset && !data.length) {
+          setPosition({ key, offset: Math.max(0, offset - 50) });
+          return;
+        }
+        if (active) {
+          const page = { request, entries: (data as Row[]).slice(0, 50).map(entry),
+            more: data.length > 50, error: "" };
+          if (cacheable && revision === version.getState().value) {
+            pages.delete(request);
+            pages.set(request, { page, expires: Date.now() + 30000 });
+            if (pages.size > 16) pages.delete(pages.keys().next().value!);
+          }
+          setResult(page);
+        }
+      } catch (e) {
+        if (active)
+          setResult({
+            request,
+            entries: [],
+            more: false,
+            error: e instanceof Error ? e.message : "Library unavailable",
+          });
+      }
+    };
+    timer = setTimeout(load, query.term ? 250 : 0);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [key, request, enabled, offset, query.term]);
-  const current = result.request === request;
+  }, [key, request, enabled, offset, query.term, cacheable, revision]);
+  const current = result.request === request ? result :
+    cached && cached.expires > Date.now() ? cached.page : undefined;
   async function selectAll(): Promise<Entry[]> {
     const items = new Map<string, Entry>();
     for (let start = 0; start < 500; start += 100) {
@@ -174,11 +206,11 @@ export function useLibraryPage(query: Query, enabled = true) {
   }
   return {
     selectAll,
-    entries: current ? result.entries : [],
-    error: current ? result.error : "",
+    entries: current?.entries ?? [],
+    error: current?.error ?? "",
     busy: enabled && !current,
     next:
-      current && result.more
+      current?.more
         ? () => setPosition({ key, offset: offset + 50 })
         : undefined,
     previous:
@@ -222,6 +254,8 @@ async function expireMedia(ids:string[],all:boolean){
   const {useMediaAccount}=await import("../media/session");
   const account=useMediaAccount.getState();
   if(!account || !nativeMedia)return;
+  const {clearPhotoSources}=await import("../media/recentPhotoSources");
+  clearPhotoSources(account, all ? undefined : ids);
   if(all)await nativeMedia.logout(account).catch(()=>{});
   else await Promise.all(ids.map(id=>nativeMedia.invalidate(account,id).catch(()=>{})));
 }

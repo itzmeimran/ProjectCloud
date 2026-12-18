@@ -4,7 +4,7 @@ import React from "react";
 import { View, } from "react-native";
 import {
   Pencil,
-  Upload,
+  ArrowUpDown,
   Bell,
   BookOpen,
   Clock,
@@ -56,7 +56,7 @@ export function Account({ go }: { go: (p: Destination) => void }) {
         ["Storage", "Storage", HardDrive],
         ["Offline files", "Offline files", WifiOff],
         ["Trash", "Trash", Trash2],
-        ["Upload queue", "Transfers", Upload],
+        ["Transfer", "Transfers", ArrowUpDown],
       ],
     },
     {

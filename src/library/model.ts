@@ -200,3 +200,8 @@ export function activeFiles(files: Entry[]) {
   );
   return files.filter((f) => !hidden.has(f.id));
 }
+
+export function isPdf(file: Pick<Entry, "mime" | "name">) {
+  if (file.mime && file.mime !== "application/octet-stream") return file.mime.toLowerCase() === "application/pdf";
+  return /\.pdf$/i.test(file.name);
+}

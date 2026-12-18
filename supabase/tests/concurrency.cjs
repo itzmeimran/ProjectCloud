@@ -10,8 +10,7 @@ const bin = path.join(process.env.NODE_PATH,'@embedded-postgres/windows-x64/nati
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'cloudspace-race-'))
 const data = path.join(tmp,'data')
 const password = crypto.randomBytes(32).toString('hex')
-const port = crypto.randomInt(49000,59999)
-const local = {host:'127.0.0.1',user:'postgres',database:'postgres',port,password,ssl:false,
+const local = {host:'127.0.0.1',user:'postgres',database:'postgres',password,ssl:false,
   statement_timeout:10000,connectionTimeoutMillis:4000}
 function tool(name,args) {
   execFileSync(path.join(bin,name+'.exe'),args,{windowsHide:true,cwd:tmp,stdio:'ignore',timeout:120000})
@@ -22,7 +21,16 @@ async function run(){
   try{
     tool('initdb',['-D',data,'-U','postgres','--auth=scram-sha-256','--pwfile='+passfile,'--locale=C','-E','UTF8'])
   }finally{fs.unlinkSync(passfile)}
-  const a=new Client(local), b=new Client(local)
+  // Let Windows skip reserved port ranges when picking a loopback port.
+  const port = await new Promise((resolve,reject)=>{
+    const probe=require('node:net').createServer()
+    probe.once('error',reject)
+    probe.listen(0,local.host,()=>{
+      const number=probe.address().port
+      probe.close(()=>resolve(number))
+    })
+  })
+  const a=new Client({...local,port}), b=new Client({...local,port})
   try{
     tool('pg_ctl',['-D',data,'-l',path.join(tmp,'server.log'),'-o','-h 127.0.0.1 -p '+port,'-w','start'])
     await Promise.all([a.connect(),b.connect()])
@@ -47,9 +55,13 @@ async function run(){
     await sql('supabase/migrations/20261216061733_encrypted_storage.sql')
     await sql('supabase/migrations/20261216080335_storage_media_integration.sql')
     await sql('supabase/migrations/20261216083929_storage_envelope_lifecycle.sql')
-    await sql('supabase/migrations/20261216110000_library_copy_purge.sql')
-    await sql('supabase/migrations/20261216110001_user_storage_namespace.sql')
+    await sql('supabase/migrations/20261216143944_library_copy_purge.sql')
+    await sql('supabase/migrations/20261216143945_user_storage_namespace.sql')
     await sql('supabase/tests/file_management.sql')
+    await sql('supabase/migrations/20261216143947_mirror_bucket_paths.sql')
+    await sql('supabase/migrations/20261217112026_verified_mime.sql')
+    await sql('supabase/migrations/20261217112033_thumbnail_rewrap.sql')
+    await sql('supabase/migrations/20261217112042_verified_media_category.sql')
     await a.query('update cloud_private.settings set uploads_enabled=true')
     await a.query('begin; set local role service_role')
     await b.query('set role service_role')
