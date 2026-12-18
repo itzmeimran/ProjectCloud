@@ -243,6 +243,10 @@ export async function recoverTransfers(account: string) {
     const ids = new Set(changed.map(job => job.id));
     return { jobs: [...changed, ...recovered.filter(job => !ids.has(job.id))] };
   });
+  if (ticket === generation && owner === account && recovered.some(job =>
+    job.direction === "Upload" && job.status === "Complete" && previous.get(job.id)?.status !== "Complete"))
+    library.invalidateLibrary();
+
 }
 
 export const workspace: WorkspaceService = {
@@ -292,8 +296,11 @@ export const workspace: WorkspaceService = {
       .getState()
       .jobs.filter((j) => j.status === "Running" || j.status === "Cancelling")) {
       try {
-        polled.set(job.id, job);
-        updates.set(job.id, await readQueue(job));
+        const next = await readQueue(job);
+        if (next !== job) {
+          polled.set(job.id, job);
+          updates.set(job.id, next);
+        }
       } catch {
         // A temporarily unavailable session or status read does not fail the native job.
       }
@@ -303,7 +310,7 @@ export const workspace: WorkspaceService = {
     if (account === owner) {
       for (const job of updates.values()) {
         if (job.direction === "Upload" && job.status === "Complete") {
-          thumbnailAfterImport(account,job.id,job.file);
+          thumbnailAfterImport(account,job.file.id,job.file);
         }
       }
     }

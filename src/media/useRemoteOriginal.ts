@@ -1,3 +1,4 @@
+import { isPdf } from "../library/model";
 import { useEffect, useState } from "react";
 import { Platform } from "react-native";
 import type { Entry } from "../library/model";
@@ -8,8 +9,7 @@ import { useMediaAccount } from "./session";
 export function useRemoteOriginal(file?: Entry) {
   const account = useMediaAccount();
   const wifi = useWorkspace((s) => !!s.prefs["Wi-Fi only"]);
-  const kind =
-    file?.kind === "document" && /\.pdf$/i.test(file.name) ? "pdf" : file?.kind;
+  const kind = file && isPdf(file) ? "pdf" : file?.kind;
   const id =
     file?.owner && !file.uri && !file.trashed && !file.deletionPending
       ? file.id

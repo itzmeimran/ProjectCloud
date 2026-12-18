@@ -108,5 +108,19 @@ class CloudMediaModule : Module() {
       val activity = requireNotNull(appContext.currentActivity)
       activity.startActivity(Intent(activity, DocumentActivity::class.java).setData(local(source)))
     }
+    AsyncFunction("pdfPage") { source: String, page: Int ->
+      val descriptor = requireNotNull(context.contentResolver.openFileDescriptor(local(source), "r"))
+      descriptor.use { fd ->
+        android.graphics.pdf.PdfRenderer(fd).use { pdf ->
+          val bitmap = pageBitmap(pdf, page, 1280)
+          try {
+            val bytes = java.io.ByteArrayOutputStream()
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, bytes))
+            mapOf("count" to pdf.pageCount, "uri" to
+              "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP))
+          } finally { bitmap.recycle() }
+        }
+      }
+    }
   }
 }

@@ -10,6 +10,9 @@ test("secure queue preserves accepted jobs and reports a later network failure",
   const previous = loader._load;
   const requests: Record<string, unknown>[] = [];
   let waitingFor: "network" | "wifi" | undefined;
+  let verifying = false;
+  let unreadable = false;
+  let serverStatus = "running";
   const native = {
     enqueue: async (raw: string) => {
       requests.push(JSON.parse(raw));
@@ -17,8 +20,9 @@ test("secure queue preserves accepted jobs and reports a later network failure",
       return "native-job-id";
     },
     list: async () => ["native-job-id", "foreign", "download"],
-    status: async (id: string) =>
-      JSON.stringify(
+    status: async (id: string) => {
+      if (unreadable) throw Error("Native status unavailable");
+      return JSON.stringify(
         id === "download"
           ? {
               account: "isolated-account",
@@ -39,8 +43,10 @@ test("secure queue preserves accepted jobs and reports a later network failure",
               total: 100,
               speed: 4,
               waitingFor,
+              verifying,
             },
-      ),
+      );
+    },
   };
   mock.method(
     loader,
@@ -51,6 +57,15 @@ test("secure queue preserves accepted jobs and reports a later network failure",
       if (name === "./supabase")
         return {
           api: {
+            from(table: string) {
+              assert.equal(table, "cloud_transfers");
+              return {
+                select() { return this; },
+                abortSignal() { return this; },
+                eq() { return this; },
+                async maybeSingle() { return { data: { status: serverStatus } }; },
+              };
+            },
             rpc: async (name: string) => ({
               data:
                 name === "cloud_prepare_copy"
@@ -113,6 +128,22 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     const resumed = await readQueue({ ...jobs[0], waitingFor: "wifi" });
     assert.equal(resumed.waitingFor, undefined);
     assert.equal(resumed.speed, 4);
+    verifying = true;
+    assert.equal((await readQueue(jobs[0])).status, "Running");
+    serverStatus = "complete";
+    waitingFor = "wifi";
+    const verified = await readQueue(jobs[0]);
+    assert.equal(verified.status, "Complete");
+    assert.equal(verified.verifying, false);
+    assert.equal(verified.waitingFor, undefined);
+    waitingFor = undefined;
+    assert.equal(verified.progress, 100);
+    unreadable = true;
+    const recovered = await readQueue({ ...verified, status: "Running", verifying: true });
+    assert.equal(recovered.status, "Complete");
+    unreadable = false;
+    assert.equal((await restoreQueue("isolated-account", [verified]))[0].status, "Complete");
+    verifying = false;
     const restored = await restoreQueue("isolated-account", jobs);
     assert.equal(restored.length, 2);
     assert.equal(restored[1].status, "Complete");

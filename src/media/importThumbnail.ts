@@ -1,3 +1,4 @@
+import { isPdf } from "../library/model";
 import type { Entry } from "../library/model";
 
 import {
@@ -32,8 +33,7 @@ export function thumbnailAfterImport(
   const { localUri } =
     require("../library/media") as typeof import("../library/media");
   const uri = localUri(file.uri);
-  const kind =
-    file.kind === "document" && /\.pdf$/i.test(file.name) ? "pdf" : file.kind;
+  const kind = isPdf(file) ? "pdf" : file.kind;
   if (
     !engine ||
     !uri ||

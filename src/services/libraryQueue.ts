@@ -117,9 +117,30 @@ export async function enqueue(
     );
   }
 }
+async function statusFor(native: NativeQueue, id: string): Promise<QueueStatus | null> {
+  const value = await native.status(id);
+  return value === null ? null : JSON.parse(value);
+}
+
 export async function readQueue(job: Transfer): Promise<Transfer> {
-  const s: QueueStatus = JSON.parse(await queue().status(job.id));
-  return fromNative(job, s);
+  const status = await statusFor(queue(), job.id).catch(error => {
+    if (!job.verifying) throw error;
+    return null;
+  });
+  const next = status ? fromNative(job, status) : job;
+  if (next.direction !== "Upload" || next.status !== "Running" || !next.verifying ||
+      next.waitingFor === "network" || Date.now() - (job.measuredAt ?? 0) < 1500) return next;
+  const measuredAt = Date.now();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  const { data } = await Promise.resolve(api.from("cloud_transfers").select("status")
+    .eq("user_id", next.file.owner).eq("id", next.file.id).abortSignal(controller.signal).maybeSingle())
+    .finally(() => clearTimeout(timeout));
+  if (data?.status === "complete")
+    return { ...next, status: "Complete", verifying: false, waitingFor: undefined, transferredBytes: next.file.size, progress: 100 };
+  if (data?.status === "failed" || data?.status === "cancelled")
+    return { ...next, status: data.status === "failed" ? "Failed" : "Cancelled", waitingFor: undefined, verifying: false };
+  return { ...next, measuredAt };
 }
 function fromNative(job: Transfer, s: QueueStatus): Transfer {
   const states = {
@@ -135,7 +156,7 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
     file: {
       ...job.file,
       id: s.version,
-      owner: job.file.owner ?? s.account,
+      owner: s.direction === "upload" ? s.account : job.file.owner ?? s.account,
       size: s.total || job.file.size,
       uri: s.direction === "download" ? undefined : job.file.uri,
     },
@@ -159,10 +180,8 @@ export async function restoreQueue(account: string, cached: Transfer[]) {
   const jobs: Transfer[] = [];
   const old = new Map(cached.map((job) => [job.id, job]));
   for (const id of await native.list(account)) {
-    let state: QueueStatus;
-    try {
-      state = JSON.parse(await native.status(id));
-    } catch {
+    const state = await statusFor(native, id).catch(() => null);
+    if (!state) {
       // One unreadable status must not prevent the other jobs from recovering.
       const previous = old.get(id);
       if (previous) jobs.push(previous);
@@ -170,6 +189,11 @@ export async function restoreQueue(account: string, cached: Transfer[]) {
     }
     if (state.account !== account) continue;
     const previous = old.get(id);
+    if (previous?.status === "Complete" && previous.file.id === state.version &&
+        previous.direction === "Upload" && state.verifying && state.state === "running") {
+      jobs.push(previous);
+      continue;
+    }
     const file = previous?.file ?? {
       id: state.version,
       name: state.name ?? "Downloaded file",

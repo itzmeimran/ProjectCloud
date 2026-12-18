@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { api } from "./supabase";
-import type { Change, Entry, Kind } from "../library/model";
+import { kindFromName, type Change, type Entry, type Kind } from "../library/model";
 
 type Item = {
   id: string;
@@ -39,7 +39,7 @@ function entry({
     mime: i.mime_type ?? undefined,
     name: i.name,
     shared: received ? "with" : undefined,
-    kind: i.kind,
+    kind: i.kind === "other" ? kindFromName(i.name) : i.kind,
     size: i.size_bytes,
     modified: Date.parse(i.modified_at),
     created: Date.parse(i.created_at),
