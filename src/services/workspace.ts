@@ -237,7 +237,7 @@ export interface WorkspaceService {
     >,
   ): Promise<void>;
 }
-export async function copyEncrypted(ids: string[], destination: string | null) {
+export async function copyEncrypted(ids: string[], destination: string | null, sharedSource = false) {
   const account = owner;
   const ticket = generation;
   const state = useWorkspace.getState();
@@ -245,7 +245,7 @@ export async function copyEncrypted(ids: string[], destination: string | null) {
   await enqueueCopies(account, !!state.prefs["Wi-Fi only"], ids, destination, async job => {
     if (account !== owner || ticket !== generation) throw Error("Account changed.");
     await commit(s => ({ jobs: [job, ...s.jobs] }));
-  });
+  }, sharedSource);
 }
 
 function publishCompletedThumbnail(account: string, job: Transfer) {

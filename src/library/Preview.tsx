@@ -1,3 +1,4 @@
+import { useSharedPreview } from "../media/useSharedPreview";
 import { useRemoteOriginal } from "../media/useRemoteOriginal";
 import { useLocalOriginal } from "../media/useLocalOriginal";
 import { manage } from "../services/library";
@@ -37,7 +38,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         ? preview
         : (neighbors?.find((x) => x.id === route.params.id) ??
           live.find((x) => x.id === route.params.id));
-  const f = useRemoteOriginal(useLocalOriginal(selected));
+  const f = useRemoteOriginal(useLocalOriginal(useSharedPreview(selected)));
   const [menu, setMenu] = useState<"actions" | "share" | null>(null);
   const video = useRef<VideoView>(null);
   const document = !!f && (f.kind === "document" || isPdf(f));

@@ -2,9 +2,10 @@ import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
 import { bindMediaSession, useMediaAccount } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
 import React, { useEffect } from "react";
-import { ActivityIndicator, StatusBar, View } from "react-native";
+import { sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
+import { Linking, ActivityIndicator, StatusBar, View } from "react-native";
 import { useFonts } from "expo-font";
-import { NavigationContainer, DefaultTheme } from "@react-navigation/native";
+import { useNavigationContainerRef, NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Access } from "./src/access/Access";
@@ -62,6 +63,34 @@ function Shell() {
   const locked = useWorkspace((s) => s.locked);
   useEffect(()=>()=>{nativeMedia?.clearTemporary().catch(report);},[mediaAccount,locked]);
   useEffect(() => bindMediaSession(locked ? undefined : mediaAccount), [mediaAccount, locked]);
+  const nav = useNavigationContainerRef<Routes>();
+  const [navReady, setNavReady] = React.useState(false);
+  const [pendingLink, setPendingLink] = React.useState<string>();
+  useEffect(() => {
+    let active = true;
+    const receive = (url: string) => {
+      if (!active || !url.startsWith("cloudspace://")) return;
+      const id = sharedResourceFromLink(url);
+      setPendingLink(id);
+      if (!id) report(new Error("Invalid CloudSpace link."));
+    };
+    const subscription = Linking.addEventListener("url", e => receive(e.url));
+    Linking.getInitialURL().then(url => { if (url) receive(url); }).catch(report);
+    return () => { active = false; subscription.remove(); };
+  }, []);
+  useEffect(() => {
+    if (!pendingLink || !signed || locked || !ready || !navReady || !mediaAccount || !nav.isReady()) return;
+    let active = true;
+    sharedDetail(pendingLink).then(({file}) => {
+      if (!active || useWorkspace.getState().mediaAccount !== mediaAccount) return;
+      if (file.kind === "folder") nav.navigate("Workspace",{tab:"Shared",folder:file.id});
+      else {
+        useWorkspace.setState({preview:file,mediaNeighbors:[file]});
+        nav.navigate("Preview",{id:file.id,kind:file.kind});
+      }
+    }).catch(e => { if (active) report(e); }).finally(() => { if (active) setPendingLink(undefined); });
+    return () => { active = false; };
+  }, [pendingLink,signed,locked,ready,navReady,mediaAccount,nav]);
   const challenge = useWorkspace((s) => s.challenge);
   if (locked)
     return (
@@ -105,7 +134,7 @@ function Shell() {
       </SafeAreaView>
     );
   return (
-    <NavigationContainer
+    <NavigationContainer ref={nav} onReady={() => setNavReady(true)}
       theme={{
         ...DefaultTheme,
         colors: {

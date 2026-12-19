@@ -3,6 +3,7 @@ export type Kind =
 export interface Entry {
   deletionPending?: boolean;
   owner?: string;
+  sharingSummary?: string;
   mime?: string;
   children?: number;
   id: string;

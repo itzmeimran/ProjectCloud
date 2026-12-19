@@ -17,7 +17,7 @@ export function useLocalOriginal(file?: Entry) {
   );
   const [result, setResult] = useState<{ key: string; uri: string }>();
   const key = JSON.stringify([account, job, file?.id]);
-  const id = file?.id;
+  const id = file?.shared === "with" ? undefined : file?.id;
   const local = file?.uri;
   useEffect(() => {
     if (!nativeMedia || !account || !job || !id || local) return;
@@ -32,7 +32,7 @@ export function useLocalOriginal(file?: Entry) {
       active = false;
     };
   }, [account, job, id, key, local]);
-  return file && result?.key === key && !local
+  return file && id && result?.key === key && !local
     ? { ...file, uri: result.uri }
     : file;
 }

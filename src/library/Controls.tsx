@@ -1,13 +1,14 @@
-import { manage, useLibraryPage, usePath } from "../services/library";
+import { invalidateLibrary, manage, useLibraryPage, usePath } from "../services/library";
 import { PageNavigation } from "./PageNavigation";
 import { api } from "../services/supabase";
 import React, { useState } from "react";
-import { Clipboard, Platform, Linking } from "react-native";
+import { Sharing } from "./Sharing";
+import { Linking } from "react-native";
 import { pickFolder } from "./deviceFolder";
 import { Import } from "./Import";
 
 import * as Media from "expo-image-picker";
-import * as Picker from "expo-document-picker";
+import { chooseDocuments } from "./chooseDocuments";
 import {
   Images, Save, FolderUp, FolderInput,
   Image as ImageIcon,
@@ -19,8 +20,8 @@ import {
   Camera,
   Info,
   Check,
-  Link,
-  Lock,
+
+
   ArrowUpDown,
   Trash2,
   Copy,
@@ -43,8 +44,6 @@ import {
   activeFiles,
   Change,
   Entry,
-  Kind,
-  kindFromName,
   makeEntry,
   subtree,
 } from "./model";
@@ -310,16 +309,7 @@ export function Controls({
         />
       )}
       {mode === "share" && first && (
-        <Action
-          icon={Share2}
-          title="Share file"
-          onPress={() =>
-            run(async () => {
-              const url = await workspace.share(first);
-              Clipboard.setString(url);
-            })
-          }
-        />
+        <Sharing key={first.id} file={first} />
       )}
       {mode === "info" && first && (
         <>
@@ -350,7 +340,21 @@ export function Controls({
           </Label>
         </>
       )}
-      {mode === "actions" && first && (
+      {mode === "actions" && first?.shared === "with" && (
+        <>
+          <MenuItem title="Remove from my shared view" icon={Trash2} onPress={() => confirm("Hide shared item?", "This hides the item from your Shared tab. The owner keeps the original.", () => void run(async () => {
+            const {error} = await api.rpc("cloud_hide_shared",{resource:first.id});
+            if (error) throw Error(error.message);
+            invalidateLibrary();
+          }))} />
+          <MenuItem title="View sharing details" icon={Info} onPress={() => setMode("share")} />
+          {first.kind !== "folder" && selected.length === 1 && <>
+            <MenuItem title="Save an independent copy" icon={Copy} onPress={() => setMode("copy")} />
+            <MenuItem title="Download" icon={Download} onPress={() => run(async () => { await workspace.transfer("Download", [first]); transfers(); })} />
+          </>}
+        </>
+      )}
+      {mode === "actions" && first && first.shared !== "with" && (
         <>
           {selected.length === 1 && (
             <MenuItem
@@ -420,24 +424,7 @@ export function Controls({
                 icon={Share2}
                 onPress={() => setMode("share")}
               />
-              <MenuItem
-                title="Copy shareable link"
-                icon={Link}
-                onPress={() =>
-                  run(async () => {
-                    const url = await workspace.share(first);
-                    if (Platform.OS === "web")
-                      await navigator.clipboard.writeText(url);
-                    else Clipboard.setString(url);
-                    notify?.("Link copied");
-                  })
-                }
-              />
-              <MenuItem
-                title="Set access permissions"
-                icon={Lock}
-                onPress={() => setMode("share")}
-              />
+
               <MenuItem
                 title="Open with another app"
                 icon={Share2}
@@ -519,26 +506,4 @@ export function Controls({
       )}
     </Sheet>
   );
-}
-
-export async function chooseDocuments() {
-  const result = await Picker.getDocumentAsync({
-    multiple: true,
-    copyToCacheDirectory: false,
-  });
-  if (result.canceled) return;
-  const incoming = result.assets.map((a) => {
-    const mime = a.mimeType ?? "";
-    const kind: Kind = mime.startsWith("image/")
-      ? "image"
-      : mime.startsWith("video/")
-        ? "video"
-        : mime.startsWith("audio/")
-          ? "audio"
-          : mime.startsWith("text/") || /pdf|document/.test(mime)
-            ? "document"
-            : kindFromName(a.name);
-    return { ...makeEntry(a.name, kind, null, a.size ?? 0), uri: a.uri };
-  });
-  return incoming;
 }
