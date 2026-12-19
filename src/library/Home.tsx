@@ -216,9 +216,9 @@ export function StorageCard({
   const available = useWorkspace(s => s.available);
   const plan = useWorkspace(s => s.plan);
   const { width, fontScale } = useWindowDimensions();
-  const diameter = Math.min(102, Math.round(width * 0.26));
+  const diameter = Math.min(124, Math.round(width * 0.30));
   const stack = width < 285 || fontScale > 1.35;
-  const { segments, used } = React.useMemo(() => {
+  const { categories, legend, used } = React.useMemo(() => {
     const owned = inventory ?? [];
     const live = new Set(activeFiles(owned));
     const groups = {
@@ -236,11 +236,12 @@ export function StorageCard({
     const known = breakdown.reduce((sum, group) => sum + group.bytes, 0);
     const reserved = Math.max(0, Math.round(plan * 1e9) - committed - available);
     if (committed > known) breakdown.push({ label: "Uncategorized", color: "#596680", bytes: committed - known });
-    if (reserved) breakdown.push({ label: "Reserved", color: "#ae7735", bytes: reserved });
-    breakdown.push({ label: "Free", color: c.line, bytes: available });
-    return { segments: breakdown, used: committed };
+    const legend = [...breakdown];
+    if (reserved) legend.push({ label: "Reserved", color: "#ae7735", bytes: reserved });
+    legend.push({ label: "Free", color: c.line, bytes: available });
+    return { categories: breakdown, legend, used: committed };
   }, [inventory, committed, available, plan, c.line]);
-  const total = segments.reduce((sum, segment) => sum + segment.bytes, 0);
+  const total = categories.reduce((sum, category) => sum + category.bytes, 0);
   let angle = -Math.PI / 2;
   return (
     <View style={[styles.storage, { backgroundColor: c.card, borderColor: c.line }]}>
@@ -253,27 +254,26 @@ export function StorageCard({
       </View>
       <View style={[styles.chartRow, stack && { flexDirection: "column" }]}>
         <View style={{ width: diameter, height: diameter }}>
-          <Svg width={diameter} height={diameter} viewBox="0 0 102 102">
-            <Circle cx={51} cy={51} r={46} stroke={c.line} strokeWidth={8} fill="none" />
-            {segments.map(({ label: key, color, bytes }) => {
+          <Svg width={diameter} height={diameter} viewBox="0 0 102 102" accessibilityLabel="Storage used by file type">
+            <Circle cx={51} cy={51} r={43} stroke={c.line} strokeWidth={12} fill="none" />
+            {categories.map(({ label: key, color, bytes }) => {
               if (!bytes || !total) return null;
               const start = angle;
               const sweep = 2 * Math.PI * bytes / total;
               angle += sweep;
-              if (key === "Free") return null;
-              if (bytes === total) return <Circle key={key} cx={51} cy={51} r={46} stroke={color} strokeWidth={8} fill="none" />;
-              const point = (a: number) => (51 + 46 * Math.cos(a)) + " " + (51 + 46 * Math.sin(a));
-              return <Path key={key} d={`M ${point(start)} A 46 46 0 ${sweep > Math.PI ? 1 : 0} 1 ${point(angle)}`}
-                stroke={color} strokeWidth={8} fill="none" />;
+              if (bytes === total) return <Circle key={key} cx={51} cy={51} r={43} stroke={color} strokeWidth={12} fill="none" />;
+              const point = (a: number) => (51 + 43 * Math.cos(a)) + " " + (51 + 43 * Math.sin(a));
+              return <Path key={key} d={`M ${point(start)} A 43 43 0 ${sweep > Math.PI ? 1 : 0} 1 ${point(angle)}`}
+                stroke={color} strokeWidth={12} fill="none" />;
             })}
           </Svg>
           <View style={[StyleSheet.absoluteFillObject, styles.chartCenter]}>
             <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.heading, fontSize: diameter * 0.18 }}>{formatSize(used)}</Text>
-            <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.muted, fontFamily: fonts.body, fontSize: 10 }}>used of {plan} GB</Text>
+            <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.muted, fontFamily: fonts.body, fontSize: 10 }}>{total > 0 || !inventory ? "used of " + plan + " GB" : "No files yet"}</Text>
           </View>
         </View>
         <View style={[styles.legend, stack && { width: "100%", flex: 0 }]}>
-          {segments.map(({ label: title, color, bytes }) => (
+          {legend.map(({ label: title, color, bytes }) => (
             <View key={title} style={styles.legendItem}>
               <View style={[styles.dot, { backgroundColor: color }]} />
               <View style={{ flex: 1 }}>
