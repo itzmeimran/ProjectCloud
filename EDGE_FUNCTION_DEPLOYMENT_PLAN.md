@@ -1,0 +1,7 @@
+# Edge and Windows rollout
+
+The owner approved the reviewed cloud-storage and Windows verifier updates after validation. On 17 December 2026 cloud-storage v7 replaced v6 with JWT verification enabled. All six deployed sources matched the reviewed bundle. Before deployment index.ts, jobs.ts and workerAuth.ts differed from the initial checkout. The other three matched. No diagnostic endpoint was redeployed. The inspected storage-health-check v14, cloud-multipart-check v4 and storage-test-identity v5 handlers return HTTP 410.
+
+After the three migrations in DATABASE_DEPLOYMENT_PLAN.md, the Edge and Windows changes were installed with existing credentials. Deno type checks and seven tests passed. The signed Windows -Check probe confirmed revision compatibility. A synthetic 805,671-byte MP4 was verified and classified on the hosted database. Four authenticated reads and a PNG round trip passed. See tests/live/media.mjs. The Windows backup in LocalAppData/CloudSpace/verifier-backup-acb82bfeec53469c93d70c1b7dfaca86 contains code and classes only.
+
+For rollback pause claims, recover the exact v6 bundle from deployment history and the previous Windows code from the backup. Check compatibility with all active and historical key revisions before switching. Never assume the original checkout equals v6. Restart the task, run the signed check and repeat the authorized canary, including quota release. Preserve migration history, envelopes and object receipts. Rollback has not been rehearsed in production.
