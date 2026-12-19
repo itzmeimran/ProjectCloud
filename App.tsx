@@ -1,5 +1,6 @@
+import { useGalleryBackup } from "./src/services/galleryBackup";
 import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
-import { bindMediaSession, useMediaAccount } from "./src/media/session";
+import { bindMediaSession } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
 import React, { useEffect } from "react";
 import { sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
@@ -18,6 +19,7 @@ import { Routes } from "./src/routes";
 import {
   auth,
   observeSession,
+  observeSentUploads,
   tickMs,
   useWorkspace,
   workspace,
@@ -25,8 +27,8 @@ import {
 import { Action, brand, Label, layout, report, useColors } from "./src/ui";
 const Stack = createNativeStackNavigator<Routes>();
 function Shell() {
+  useGalleryBackup();
   const reduceMotion = useReducedMotion();
-  const nativeAccount = useMediaAccount();
   const mediaAccount = useWorkspace(s => s.mediaAccount);
   const c = useColors(),
     ready = useWorkspace((s) => s.ready),
@@ -44,7 +46,7 @@ function Shell() {
     return observeSession();
   }, []);
   useEffect(() => {
-    if (!ready || !running || !signed || !nativeAccount || nativeAccount !== mediaAccount) return;
+    if (!ready || !running || !signed || !mediaAccount) return;
     let pending = false;
     const poll = () => {
       if (pending) return;
@@ -59,8 +61,11 @@ function Shell() {
     poll();
     const timer = setInterval(poll, tickMs);
     return () => clearInterval(timer);
-  }, [ready, running, signed, nativeAccount, mediaAccount]);
+  }, [ready, running, signed, mediaAccount]);
   const locked = useWorkspace((s) => s.locked);
+  useEffect(() => {
+    if (ready && signed && !locked && mediaAccount) return observeSentUploads(mediaAccount);
+  }, [ready, signed, locked, mediaAccount]);
   useEffect(()=>()=>{nativeMedia?.clearTemporary().catch(report);},[mediaAccount,locked]);
   useEffect(() => bindMediaSession(locked ? undefined : mediaAccount), [mediaAccount, locked]);
   const nav = useNavigationContainerRef<Routes>();

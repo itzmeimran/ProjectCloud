@@ -63,10 +63,10 @@ try {
       const endpoint = "wss://eoneamhdbajbgvetxdav.supabase.co/realtime/v1";
       const apiKey = Deno.env.get("CLOUD_GATEWAY_ANON")!;
       const topic = await verifierTopic(roots[active]);
-      // Keep a second slot available while one verifier streams a large object.
+      // Independent claims let smaller files proceed while other files are streaming.
       const watch = () => watchVerifier(endpoint, apiKey, topic, drain, stopping.signal)
         .catch(error => { stopping.abort(); throw error; });
-      const results = await Promise.allSettled([watch(), watch()]);
+      const results = await Promise.allSettled(Array.from({ length: 4 }, watch));
       for (const result of results) {
         if (result.status === "rejected") throw result.reason;
       }

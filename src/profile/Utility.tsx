@@ -63,12 +63,12 @@ export function Utility({ route, navigation }: Props<"Utility">) {
   const live = activeFiles(inventory?.files ?? state.files);
   const used = state.consumed;
 
-  const open = (f: Entry) => {
+  const open = (f: Entry, localOnly = false) => {
     if (f.kind === "folder")
       navigation.push("Workspace", { tab: "Files", folder: f.id });
     else {
       useWorkspace.setState({ preview: f });
-      workspace.tag(f.id, { accessed: Date.now() }).catch(report);
+      if (!localOnly) workspace.tag(f.id, { accessed: Date.now() }).catch(report);
 
       navigation.navigate("Preview", { id: f.id, kind: f.kind });
     }

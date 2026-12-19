@@ -232,6 +232,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       : page === "Transfers"
         ? navigation.push("Workspace", { tab, queue: true })
         : navigation.navigate("Utility", { page });
+  const openShared = () => navigation.push("Workspace", { tab: "Shared" });
   function toggle(id: string) {
     setIds((current) =>
       current.includes(id) ? current.filter((x) => x !== id) : [...current, id],
@@ -360,6 +361,10 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               </View>
             )}
           </View>
+          {tab === "Files" && !folder && !choosing && (
+            <Action plain small title="Shared" icon={Share2}
+              onPress={openShared} />
+          )}
           {tab === "Favorites" && (
             <Action
               title="Search files"

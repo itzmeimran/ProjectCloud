@@ -12,6 +12,7 @@ import { useIsFocused } from "@react-navigation/native";
 import {
   ArrowUpDown, Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
   Upload,
+  Clock,
   WifiOff,
   Wifi,
   Check,
@@ -207,10 +208,10 @@ function Progress({
   }, [account, snapshots]);
   const jobs = snapshots.map(job => {
     const sample = samples[job.id];
-    if (!sample || Date.now() - sample.receivedAt > 3000 || sample.account !== account || job.direction !== "Upload" ||
-        job.status !== "Running" || job.verifying || job.waitingFor ||
+    if (!sample || (!sample.verifying && Date.now() - sample.receivedAt > 3000) || sample.account !== account || job.direction !== "Upload" ||
+        job.status !== "Running" || job.verifying || (job.waitingFor && job.waitingFor !== "queue") ||
         sample.generation !== (job.generation ?? 1)) return job;
-    return { ...job, file: { ...job.file, size: sample.total },
+    return { ...job, waitingFor: undefined, verifying: sample.verifying, file: { ...job.file, size: sample.total },
       transferredBytes: sample.done, speed: sample.speed,
       progress: sample.total ? Math.floor(100 * sample.done / sample.total) : 0 };
   });
@@ -234,18 +235,17 @@ function Progress({
           : c.danger;
   const pct = single ? jobs[0].progress : percent;
   const running = jobs.filter((job) => job.status === "Running");
-  const waiting =
-    active && running.every((job) => job.waitingFor)
-      ? running.every((job) => job.waitingFor === "wifi")
-        ? networkWaitLabels.wifi
-        : networkWaitLabels.network
-      : undefined;
-  const verifying = active && running.every((job) => job.verifying);
+  const reason = running[0]?.waitingFor;
+  const waiting = active && reason && running.every(job => job.waitingFor)
+    ? running.every(job => job.waitingFor === reason) ? networkWaitLabels[reason] : "Waiting for transfer conditions"
+    : undefined;
+  const verifying = active && running.every(job => job.verifying);
   const transferring = active && !verifying && !waiting;
+  const WaitIcon = reason === "queue" ? Clock : WifiOff;
   const Icon = verifying
     ? Check
     : waiting
-    ? WifiOff
+    ? WaitIcon
     : active
       ? Upload
       : status === "Complete"
@@ -283,7 +283,7 @@ function Progress({
       <Meter active={transferring} percent={total > 0 ? Math.min(100, (100 * done) / total) : pct} color={color} reduce={reduce} />
       {waiting && !verifying && !detail && (
         <View style={[layout.row, { gap: 6 }]}>
-          <WifiOff size={14} color={color} />
+          <WaitIcon size={14} color={color} />
           <Label muted size={12}>{waiting}</Label>
         </View>
       )}
@@ -301,18 +301,19 @@ function Progress({
     </View>
   );
 }
-const tabs = ["Active", "Completed", "Failed"] as const;
+const tabs = ["Active", "Uploaded", "Downloaded", "Failed"] as const;
 function tabFor(job: Transfer) {
-  if (job.status === "Complete") return "Completed";
+  if (job.direction === "Upload" && (job.status === "Complete" || (job.status === "Running" && job.verifying))) return "Uploaded";
+  if (job.status === "Complete") return "Downloaded";
   if (job.status === "Failed" || job.status === "Cancelled") return "Failed";
   return "Active";
 }
 
-export function UploadQueue({ open }: { open: (f: Entry) => void }) {
+export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) => void }) {
   const c = useColors(),
     jobs = useWorkspace((s) => s.jobs),
-    prefs = useWorkspace(s => s.prefs),
     files = useWorkspace((s) => s.files),
+    prefs = useWorkspace((s) => s.prefs),
     reduce = useReducedMotion();
   const [expanded, set] = useState<string[]>([]),
     [pending, choose] = useState<Entry[]>([]);
@@ -340,8 +341,10 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
   const sessionUploads = uploads.filter(job => activeUploads.includes(job) ||
     (job.session && sessions.has(job.session)));
   function item(j: Transfer) {
-    const f = files.find((f) => f.id === j.file.id) ??
-      (j.direction === "Download" ? j.file : undefined);
+    const libraryFile = files.find(file => file.id === j.file.id);
+    const sent = j.direction === "Upload" && j.status === "Running" && j.verifying;
+    const localSource = j.direction === "Upload" && /^(content|file):\/\//.test(j.file.uri ?? "");
+    const f = libraryFile ?? (localSource || j.direction === "Download" ? j.file : undefined);
     return (
       <View style={{ gap: 10, paddingBottom: 10 }}>
         <Label strong>{j.file.name}</Label>
@@ -354,7 +357,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
             j.group?.name ??
             "All files"
           }
-        /> : <Label muted>{j.status === "Complete" ? (j.direction === "Upload" ? "Uploaded" : "Downloaded") : j.status}</Label>}
+        /> : <Label muted>{j.status === "Running" && j.verifying ? "Uploaded � Verifying" : j.status === "Complete" ? (j.direction === "Upload" ? "Uploaded � Verified" : "Downloaded") : j.status}</Label>}
         {j.status === "Failed" && <Label muted>{j.error}</Label>}
         <View
           style={[
@@ -362,7 +365,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
             { flexWrap: "wrap", gap: 2, marginLeft: j.status === "Complete" ? -10 : 0 },
           ]}
         >
-          {(j.status === "Running" || j.status === "Paused") && (
+          {((j.status === "Running" && !j.verifying) || j.status === "Paused") && (
             <>
               <Action
                 small
@@ -373,18 +376,18 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
               />
             </>
           )}
-          {["Running", "Paused", "Failed"].includes(j.status) && (
+          {!(j.status === "Running" && j.verifying) && ["Running", "Paused", "Failed"].includes(j.status) && (
             <Action small plain icon={X} title="Cancel"
               onPress={() => workspace.cancel(j.id).catch(report)}
             />
           )}
-          {j.status === "Complete" && f && !f.trashed && (
+          {(j.status === "Complete" || (sent && localSource)) && f && !f.trashed && !f.deletionPending && (
             <Action
               small
               plain
               icon={f.kind === "folder" ? FolderOpen : FileText}
               title={f.kind === "folder" ? "Open folder" : "Open file"}
-              onPress={() => open(f)}
+              onPress={() => open(sent && localSource ? { ...f, uri: j.file.uri } : f, !!sent)}
             />
           )}
           {j.status === "Failed" && (
@@ -489,14 +492,15 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
                 </View>
                 <Chevron size={16} color={c.muted} />
               </ButtonSurface>
+              {tab === "Uploaded" && children.some(j => j.verifying && j.status === "Running") && <Label muted>Verifying</Label>}
               {tab === "Active" && <Progress
                 jobs={children.length ? children : rows}
                 reduce={reduce}
                 detail={
-                  children.filter((j) => j.status === "Complete").length +
+                  children.filter((j) => j.status === "Complete" || j.verifying).length +
                   " of " +
                   children.length +
-                  " files uploaded"
+                  " files sent"
                 }
               />}
               {show &&
@@ -528,7 +532,7 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
       />
       <Row
         title="Use mobile data for uploads and downloads"
-        detail={prefs["Wi-Fi only"] ? "Off � Wi-Fi only" : "On"}
+        detail={prefs["Wi-Fi only"] ? "Off · Wi-Fi only" : "On"}
         icon={Wifi}
         onPress={() => workspace.preferences({ prefs: { ...prefs, "Wi-Fi only": !prefs["Wi-Fi only"] } }).catch(report)}
       />

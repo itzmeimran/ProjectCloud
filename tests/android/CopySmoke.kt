@@ -220,12 +220,21 @@ class Smoke:Activity(){
       return@Thread
     }
     check(action=="upload" && Transfers.list(c,who).isEmpty())
-    Transfers.setConcurrency(c, who, 1)
-    check(Transfers.acquire(c, "probe", who))
-    check(!Transfers.acquire(c, "blocked", who))
+    val ready = java.util.concurrent.CountDownLatch(20)
+    val finish = java.util.concurrent.CountDownLatch(1)
+    repeat(20) {
+      Transfers.uploadExecutor.execute { ready.countDown(); finish.await() }
+    }
+    try {
+      check(ready.await(10, java.util.concurrent.TimeUnit.SECONDS))
+      val overflow = Transfers.uploadExecutor.submit { true }
+      check(!overflow.isDone)
+      finish.countDown()
+      overflow.get(10, java.util.concurrent.TimeUnit.SECONDS)
+    } finally { finish.countDown() }
+    check(Transfers.acquire("probe"))
+    check(!Transfers.acquire("probe"))
     Transfers.release("probe")
-    check(runCatching { Transfers.setConcurrency(c, who, 5) }.isFailure)
-    Transfers.setConcurrency(c, who, 2)
     val id=Transfers.enqueue(c,JSONObject().put("account",who).put("direction","upload").put("wifi",true).put("source",android.net.Uri.fromFile(file).toString()).put("name","test.bin").put("kind","other").put("partSize",size).put("segment",65536).toString())
     File(filesDir,"uploadId").writeText(id)
     Log.i(TAG,action+" "+Transfers.status(c,id))

@@ -5,6 +5,7 @@ import { sharedDetail } from "./sharing";
 import { api } from "./supabase";
 
 export interface UploadProgress {
+  verifying?: boolean;
   id: string;
   account: string;
   generation: number;
@@ -15,6 +16,8 @@ export interface UploadProgress {
 export interface QueueStatus {
   generation?: number;
   direction: "upload" | "download";
+  source?: string;
+  backupVersion?: string;
   version: string;
   account: string;
   verifying?: boolean;
@@ -63,6 +66,7 @@ export async function setTransferConcurrency(account: string, limit: number) {
   if (!native.setConcurrency) throw Error("Update the Android app to change the transfer limit.");
   await native.setConcurrency(account, limit);
 }
+
 export async function setTransferWifiOnly(account: string, wifi: boolean) {
   await optionalQueue()?.setWifiOnly(account, wifi);
 }
@@ -127,6 +131,8 @@ export async function enqueue(
         direction === "Upload"
           ? {
               direction: "upload",
+              requiresCharging: file.backupWhileCharging,
+              backupVersion: file.backupVersion,
               ...(copy ? { copyFrom: file.id, ...(file.shared === "with" ? { copyOwner: file.owner } : {}) } : { source: file.uri }),
               parent,
               name: file.name,
@@ -137,7 +143,8 @@ export async function enqueue(
         JSON.stringify({ ...details, account, wifi }),
       );
       accepted++;
-      await remember({ id, file, direction, progress: 0, status: "Running" });
+      await remember({ id, file, direction, progress: 0, status: "Running",
+        waitingFor: direction === "Upload" ? "queue" : undefined });
     }
   } catch (e) {
     throw Error(
@@ -151,25 +158,57 @@ async function statusFor(native: NativeQueue, id: string): Promise<QueueStatus |
   return value === null ? null : JSON.parse(value);
 }
 
-export async function readQueue(job: Transfer): Promise<Transfer> {
+async function readNative(job: Transfer): Promise<Transfer> {
   const status = await statusFor(queue(), job.id).catch(error => {
     if (!job.verifying) throw error;
     return null;
   });
-  const next = status ? fromNative(job, status) : job;
-  if (next.direction !== "Upload" || next.status !== "Running" || !next.verifying ||
-      next.waitingFor === "network" || Date.now() - (job.measuredAt ?? 0) < 1500) return next;
+  return status ? fromNative(job, status) : job;
+}
+function needsServerStatus(job: Transfer) {
+  return job.direction === "Upload" && job.status === "Running" && job.verifying &&
+    job.waitingFor !== "network" && Date.now() - (job.measuredAt ?? 0) >= 1500;
+}
+export async function readQueue(job: Transfer): Promise<Transfer> {
+  const next = await readNative(job);
+  if (!needsServerStatus(next)) return next;
   const measuredAt = Date.now();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   const { data } = await Promise.resolve(api.from("cloud_transfers").select("status")
     .eq("user_id", next.file.owner).eq("id", next.file.id).abortSignal(controller.signal).maybeSingle())
     .finally(() => clearTimeout(timeout));
-  if (data?.status === "complete")
+  return reconcileServerStatus(next, data?.status, measuredAt);
+}
+function reconcileServerStatus(next: Transfer, status: string | undefined, measuredAt: number): Transfer {
+  if (status === "complete")
     return { ...next, status: "Complete", verifying: false, waitingFor: undefined, transferredBytes: next.file.size, progress: 100 };
-  if (data?.status === "failed" || data?.status === "cancelled")
-    return { ...next, status: data.status === "failed" ? "Failed" : "Cancelled", waitingFor: undefined, verifying: false };
+  if (status === "failed" || status === "cancelled")
+    return { ...next, status: status === "failed" ? "Failed" : "Cancelled", waitingFor: undefined, verifying: false };
   return { ...next, measuredAt };
+}
+export async function readQueueBatch(account: string, jobs: Transfer[]): Promise<Transfer[]> {
+  const snapshots = await Promise.all(jobs.map(job => readNative(job).catch(() => job)));
+  const pending = snapshots.filter(job => job.file.owner === account && needsServerStatus(job));
+  const checked = new Map<string, Transfer>();
+  for (let start = 0; start < pending.length; start += 80) {
+    const group = pending.slice(start, start + 80);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const { data, error } = await api.from("cloud_transfers").select("id,status")
+        .eq("user_id", account).in("id", group.map(job => job.file.id)).abortSignal(controller.signal);
+      if (error || !data) continue;
+      const statuses = new Map(data.map(row => [row.id, row.status]));
+      const measuredAt = Date.now();
+      for (const job of group) checked.set(job.id, reconcileServerStatus(job, statuses.get(job.file.id), measuredAt));
+    } catch {
+      // Keep the native snapshot until the server can be reached again.
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  return snapshots.map(job => checked.get(job.id) ?? job);
 }
 function fromNative(job: Transfer, s: QueueStatus): Transfer {
   const states = {
@@ -187,7 +226,8 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
       id: s.version,
       owner: s.direction === "upload" ? s.account : job.file.owner ?? s.account,
       size: s.total || job.file.size,
-      uri: s.direction === "download" ? undefined : job.file.uri,
+      uri: s.direction === "download" ? undefined : s.source ?? job.file.uri,
+      backupVersion: s.backupVersion ?? job.file.backupVersion,
     },
     status: states[s.state],
     generation: s.generation,

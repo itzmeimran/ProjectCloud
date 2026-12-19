@@ -152,26 +152,20 @@ export function Controls({
     try {
       if (camera && !(await Media.requestCameraPermissionsAsync()).granted)
         throw Error("Camera access is required to capture a document.");
-      const result = camera
-        ? await Media.launchCameraAsync({ quality: 0.9 })
-        : await Media.launchImageLibraryAsync({
-            mediaTypes: ["images", "videos"],
-            allowsMultipleSelection: true,
-          });
-      if (result.canceled) return;
-      setPending(
-        result.assets.map((a, i) => ({
-          ...makeEntry(
-            a.fileName ??
-              (scan ? "Scan " : "Photo ") + Date.now() + "-" + i + ".jpg",
-            a.type === "video" ? "video" : "image",
-            parent,
-            a.fileSize ?? 0,
-          ),
-          aspectRatio: a.width && a.height ? a.width / a.height : undefined,
-          uri: a.uri,
-        })),
-      );
+      if (!camera) {
+        const entries = await chooseGalleryMedia(parent);
+        if (!entries.length) return;
+        setPending(entries);
+      } else {
+        const result = await Media.launchCameraAsync({ quality: 0.9 });
+        if (result.canceled) return;
+        setPending(result.assets.map((asset, i) => ({
+          ...makeEntry(asset.fileName ?? (scan ? "Scan " : "Photo ") + Date.now() + "-" + i + ".jpg",
+            "image", parent, asset.fileSize ?? 0),
+          aspectRatio: asset.width && asset.height ? asset.width / asset.height : undefined,
+          uri: asset.uri,
+        })));
+      }
       setMode("destination");
     } catch (e) {
       report(e);

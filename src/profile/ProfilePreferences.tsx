@@ -1,10 +1,11 @@
 import React, { useState } from "react";
 import { StyleSheet, Switch, Text, View } from "react-native";
-import { Check } from "lucide-react-native";
+import { Check, X } from "lucide-react-native";
 import { chooseGalleryMedia } from "../library/Controls";
 import { Import } from "../library/Import";
 import type { Entry } from "../library/model";
 import type { Props } from "../routes";
+import { connectGalleryFolder, supportsGalleryFolders, useBackupStatus } from "../services/galleryBackup";
 import { useWorkspace, workspace } from "../services/workspace";
 import { brand, ButtonSurface, fonts, Label, report, Sheet, useColors } from "../ui";
 import { ProfilePage } from "./ProfilePage";
@@ -16,9 +17,13 @@ export function ProfilePreferences({ page, navigation }: {
   const c = useColors();
   const appearance = page === "Settings";
   const theme = useWorkspace(s => s.theme);
-  const prefs = useWorkspace(s => s.prefs);
   const concurrency = useWorkspace(s => s.concurrency);
+  const prefs = useWorkspace(s => s.prefs);
+  const folders = useWorkspace(s => s.galleryFolders);
+  const account = useWorkspace(s => s.mediaAccount);
+  const status = useBackupStatus(s => s.account === account ? s.message : "");
   const [gallery, setGallery] = useState<Entry[]>([]);
+  const [connecting, setConnecting] = useState(false);
   const queue = () => navigation.push("Workspace", { tab: "Profile", queue: true });
   const outline = [styles.button, { backgroundColor: c.card, borderColor: c.line }];
 
@@ -31,6 +36,10 @@ export function ProfilePreferences({ page, navigation }: {
         onValueChange={next => workspace.preferences({ prefs: { ...useWorkspace.getState().prefs, [key]: next } }).catch(report)} />
     </View>;
   }
+  async function connect() {
+    setConnecting(true);
+    try { await connectGalleryFolder(); } catch (e) { report(e); } finally { setConnecting(false); }
+  }
   if (page === "Notification preferences") {
     return (
       <ProfilePage title={page} navigation={navigation}>
@@ -41,7 +50,7 @@ export function ProfilePreferences({ page, navigation }: {
     );
   }
   return (
-    <ProfilePage title={appearance ? "Appearance" : "Photo backup"} navigation={navigation}>
+    <ProfilePage title={appearance ? "Appearance" : page} navigation={navigation}>
       {appearance ? <>
         <View style={{ marginVertical: 12 }}><Label muted size={14}>Choose how {brand} looks on this device.</Label></View>
         <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
@@ -58,12 +67,37 @@ export function ProfilePreferences({ page, navigation }: {
         {toggle("Animated background", "Animated background", true)}
         <ButtonSurface style={outline} onPress={() =>
           workspace.preferences({ concurrency: concurrency % 4 + 1 }).catch(report)}>
-          <Label size={14} strong>Simultaneous transfers · {concurrency}</Label>
+          <Label size={14} strong>Simultaneous uploads · {concurrency}</Label>
         </ButtonSurface>
         {toggle("Wi-Fi only", "Wi-Fi only", true)}
       </> : <>
-        <Label muted size={14}>Choose photos and videos to upload, then follow their progress in the upload queue.</Label>
+        {toggle("Automatic photo backup", "Automatic backup")}
+        {toggle("Only while charging", "Only while charging", true)}
         {toggle("Wi-Fi only", "Wi-Fi only", true)}
+        {toggle("Back up videos", "Include videos")}
+        <View style={[styles.card, { borderColor: c.line, backgroundColor: c.card }]}>
+          <Label size={18} strong>Gallery folders</Label>
+          <Label muted size={14}>Add DCIM, Downloads, Pictures, or another folder with photos. Backup checks for existing and new photos while the app is open.</Label>
+          {folders.length ? folders.map(folder => (
+            <View key={folder.uri} style={styles.folder}>
+              <View style={{ flex: 1 }}><Label size={14} strong>{folder.name}</Label></View>
+              <ButtonSurface hitSlop={6} accessibilityLabel={"Disconnect " + folder.name} onPress={() =>
+                workspace.preferences({ galleryFolders: folders.filter(f => f.uri !== folder.uri) }).catch(report)}>
+                <X size={18} color={c.muted} />
+              </ButtonSurface>
+            </View>
+          )) : <Label size={12} muted>No folders connected</Label>}
+          {supportsGalleryFolders && <ButtonSurface disabled={connecting} style={outline} onPress={connect}>
+            <Label size={14} strong>{connecting ? "Opening folder picker…" : "Add or reconnect folder"}</Label>
+          </ButtonSurface>}
+          <View style={[styles.status, { backgroundColor: c.tint }]}>
+            <Text style={{ fontSize: 13, color: c.accent, fontFamily: fonts.medium }}>
+              {!supportsGalleryFolders ? "Folder backup requires the updated Android app. You can choose media below." :
+                !folders.length ? "Choose a gallery folder to start." : !prefs["Automatic backup"]
+                  ? "Turn on automatic photo backup to check connected folders." : status || "Checking connected folders…"}
+            </Text>
+          </View>
+        </View>
         <ButtonSurface style={outline} onPress={() => chooseGalleryMedia(null).then(setGallery).catch(report)}><Label size={15} strong>Choose photos and videos</Label></ButtonSurface>
         <ButtonSurface style={outline} onPress={queue}><Label size={15} strong>View upload queue</Label></ButtonSurface>
         {!!gallery.length && <Sheet title="Upload destination" close={() => setGallery([])}>
@@ -77,5 +111,8 @@ export function ProfilePreferences({ page, navigation }: {
 const styles = StyleSheet.create({
   toggle: { flexDirection: "row", gap: 10, alignItems: "center", minHeight: 53, borderBottomWidth: 1 },
   choice: { paddingHorizontal: 12, minHeight: 46, borderRadius: 9, flexDirection: "row", alignItems: "center" },
+  card: { padding: 16, gap: 16, borderWidth: 1, borderRadius: 16 },
   button: { borderWidth: 1, borderRadius: 12, minHeight: 45, alignItems: "center", justifyContent: "center" },
+  folder: { minHeight: 40, flexDirection: "row", alignItems: "center" },
+  status: { padding: 12, borderRadius: 9 },
 });

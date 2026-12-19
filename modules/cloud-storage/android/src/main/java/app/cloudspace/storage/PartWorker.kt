@@ -23,6 +23,9 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
     private val transport = PartTransport(c)
     @Volatile private var connection: HttpsURLConnection? = null
 
+    override fun getBackgroundExecutor(): java.util.concurrent.Executor =
+        if (inputData.getString("direction") == "download") Transfers.downloadExecutor else Transfers.uploadExecutor
+
     override fun onStopped() {
         connection?.disconnect()
         transport.stop()
@@ -77,7 +80,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
     override fun doWork(): Result {
         job = Transfers.read(c,id)
         if (!current()) return Result.success()
-        if (!Transfers.acquire(c, id, job.getString("account"))) return Result.retry()
+        if (!Transfers.acquire(id)) return Result.retry()
         try {
             val uploading = job.getString("direction")=="upload"
             val state = job.getString("state")
@@ -137,6 +140,14 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             Transfers.checkpoint(c,id,job)
             return Result.failure()
         } finally { Transfers.release(id) }
+    }
+
+    private fun stageUpload() {
+        if (!Transfers.checkpoint(c, id, job)) return
+        api("stage")
+        job.put("verifying", true).put("speed", 0)
+        if (Transfers.checkpoint(c, id, job))
+            Transfers.publishProgress(id, job, job.getLong("done"), 0)
     }
 
     private fun upload() {
@@ -203,8 +214,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         }
         val n = job.getInt("next")
         if (n>job.getInt("count")) {
-            api("stage")
-            job.put("verifying",true)
+            stageUpload()
             return
         }
         // A lost PUT response leaves the local cursor behind the provider.
@@ -250,9 +260,8 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         job.remove("pendingPut")
         progress(spec,start)
         Transfers.publishProgress(id, job, job.getLong("done"), job.getLong("speed"))
-        if (n == job.getInt("count") && Transfers.checkpoint(c,id,job)) {
-            api("stage")
-            job.put("verifying",true)
+        if (n == job.getInt("count")) {
+            stageUpload()
         }
     }
 
