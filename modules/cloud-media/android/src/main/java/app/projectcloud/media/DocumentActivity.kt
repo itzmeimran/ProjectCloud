@@ -30,8 +30,17 @@ class DocumentActivity : Activity() {
     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     image = ImageView(this)
-    horizontal = HorizontalScrollView(this).apply { addView(image) }
-    vertical = ScrollView(this).apply { addView(horizontal) }
+    val canvas = FrameLayout(this).apply {
+      addView(image, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
+    }
+    horizontal = HorizontalScrollView(this).apply {
+      isFillViewport = true
+      addView(canvas, ViewGroup.LayoutParams(-2, -1))
+    }
+    vertical = ScrollView(this).apply {
+      isFillViewport = true
+      addView(horizontal, ViewGroup.LayoutParams(-1, -2))
+    }
     column.addView(vertical, LinearLayout.LayoutParams(-1, 0, 1f))
     val bar = LinearLayout(this).apply { gravity=Gravity.CENTER }
     label = TextView(this).apply { gravity=Gravity.CENTER;setOnClickListener { display(page) } }
@@ -72,7 +81,8 @@ class DocumentActivity : Activity() {
   }
   private fun resize(factor:Float) {
     zoom=factor
-    val width=(vertical.width.coerceAtLeast(1)*zoom).toInt()
+    val fitWidth = minOf(vertical.width, (vertical.height / aspect).toInt()).coerceAtLeast(1)
+    val width = (fitWidth * zoom).toInt()
     image.layoutParams=image.layoutParams.apply {
       this.width=width
       height=(width*aspect).toInt().coerceAtLeast(1)

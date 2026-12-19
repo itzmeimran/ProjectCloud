@@ -45,6 +45,7 @@ function entry({
     created: Date.parse(i.created_at),
     favorite,
     trashed: !!i.trashed_at,
+    trashedAt: i.trashed_at ? Date.parse(i.trashed_at) : undefined,
     accessed: accessed_at ? Date.parse(accessed_at) : undefined,
     children: children ?? undefined,
   };
@@ -219,6 +220,40 @@ export function useLibraryPage(query: Query, enabled = true) {
         : undefined,
     refresh: invalidateLibrary,
   };
+}
+export function useStorageFiles(enabled: boolean) {
+  const owner = version(s => s.owner);
+  const revision = version(s => s.value);
+  const [result, setResult] = useState<{ owner: string; revision: number; files: Entry[]; error?: string }>();
+  useEffect(() => {
+    if (!enabled || !owner) return;
+    const controller = new AbortController();
+    async function load() {
+      const files: Entry[] = [];
+      let cursor: string | undefined;
+      while (!controller.signal.aborted) {
+        let query = api.from("cloud_items")
+          .select("id,owner_id,parent_id,name,kind,size_bytes,mime_type,created_at,modified_at,trashed_at")
+          .eq("owner_id", owner).order("id").limit(500);
+        if (cursor) query = query.gt("id", cursor);
+        const { data, error } = await query.abortSignal(controller.signal);
+        if (controller.signal.aborted) return;
+        if (error) throw Error(error.message);
+        const rows = data as Item[];
+        for (const item of rows) {
+          files.push(entry({ item, favorite: false, accessed_at: null, children: null, received: false, deletion_pending: false }));
+        }
+        if (rows.length < 500) break;
+        cursor = rows[rows.length - 1].id;
+      }
+      if (!controller.signal.aborted) setResult({ owner, revision, files });
+    }
+    load().catch(() => {
+      if (!controller.signal.aborted) setResult({ owner, revision, files: [], error: "Could not load storage details." });
+    });
+    return () => controller.abort();
+  }, [enabled, owner, revision]);
+  return enabled && result?.owner === owner && result.revision === revision ? result : undefined;
 }
 export function usePath(id?: string) {
   const [path, setPath] = useState<{ id: string; name: string }[]>([]);

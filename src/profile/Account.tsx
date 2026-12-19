@@ -1,5 +1,4 @@
 import { Avatar } from "./Avatar";
-import { AccountDialog } from "./AccountDialog";
 import React from "react";
 import { View, } from "react-native";
 import {
@@ -35,7 +34,6 @@ import { auth, useWorkspace } from "../services/workspace";
 import { Routes } from "../routes";
 type Destination = Routes["Utility"]["page"];
 export function Account({ go }: { go: (p: Destination) => void }) {
-  const [edit, setEdit] = React.useState(false);
   const c = useColors();
   const email = useWorkspace((s) => s.email ?? "");
   const name = useWorkspace((s) => s.name);
@@ -64,7 +62,7 @@ export function Account({ go }: { go: (p: Destination) => void }) {
       items: [
         ["Appearance", "Settings", Sun],
         ["Notification preferences", "Notification preferences", Bell],
-        ["Automatic backup", "Automatic backup", CloudUpload],
+        ["Photo backup", "Automatic backup", CloudUpload],
         ["Language", "Language", Globe],
       ],
     },
@@ -85,7 +83,7 @@ export function Account({ go }: { go: (p: Destination) => void }) {
       <ButtonSurface
         accessibilityLabel="Edit profile"
         accessibilityRole="button"
-        onPress={() => setEdit(true)}
+        onPress={() => go("Edit profile")}
         style={[
           layout.row,
           layout.card,
@@ -110,9 +108,6 @@ export function Account({ go }: { go: (p: Destination) => void }) {
         </View>
         <Pencil color={c.muted} size={18} />
       </ButtonSurface>
-      {edit && (
-        <AccountDialog mode="Edit profile" close={() => setEdit(false)} />
-      )}
       {groups.map((g) => (
         <View key={g.title} style={{ gap: 12, marginTop: 12 }}>
           <Label size={18} strong>

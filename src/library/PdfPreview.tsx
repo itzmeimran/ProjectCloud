@@ -3,20 +3,20 @@ import {
   ActivityIndicator,
   Image,
   View,
-  useWindowDimensions,
+  StyleSheet,
 } from "react-native";
 import {
   ChevronLeft,
   ChevronRight,
+  Download,
   Maximize,
   RotateCcw,
 } from "lucide-react-native";
 import { nativeMedia } from "../media/native";
 import { Action, Label, layout, report, useColors } from "../ui";
 
-export function PdfPreview({ uri }: { uri?: string }) {
+export function PdfPreview({ uri, onDownload }: { uri?: string; onDownload: () => void }) {
   const c = useColors();
-  const { height } = useWindowDimensions();
   const [index, setIndex] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState<{ uri: string; count: number }>();
@@ -43,28 +43,14 @@ export function PdfPreview({ uri }: { uri?: string }) {
   }, [uri, index, attempt]);
 
   return (
-    <View
-      style={{
-        borderWidth: 1,
-        borderColor: c.line,
-        borderRadius: 14,
-        overflow: "hidden",
-        backgroundColor: c.card,
-      }}
-    >
-      <View
-        style={{
-          height: Math.max(180, height * 0.49),
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
+    <View style={styles.reader}>
+      <View style={[styles.page, { backgroundColor: c.bg }]}>
         {page ? (
           <Image
             source={{ uri: page.uri }}
             resizeMode="contain"
             accessibilityLabel={`PDF page ${index + 1}`}
-            style={{ width: "100%", height: "100%", backgroundColor: "white" }}
+            style={styles.image}
           />
         ) : failed ? (
           <>
@@ -84,33 +70,31 @@ export function PdfPreview({ uri }: { uri?: string }) {
           />
         )}
       </View>
-      <View
-        style={[
-          layout.row,
-          { paddingHorizontal: 6, borderTopWidth: 1, borderColor: c.line },
-        ]}
-      >
-        <Action
-          plain
-          iconOnly
-          icon={ChevronLeft}
-          title="Previous page"
-          disabled={!index}
-          onPress={() => setIndex((n) => Math.max(0, n - 1))}
-        />
-        <View style={{ flex: 1 }}>
-          <Label center size={13}>
-            {page ? `Page ${index + 1} of ${page.count}` : `Page ${index + 1}`}
-          </Label>
+      <View style={[styles.toolbar, { borderColor: c.line }]}>
+        <Action plain iconOnly icon={Download} title="Download file" onPress={onDownload} />
+        <View style={styles.pageControls}>
+          <Action
+            plain
+            iconOnly
+            icon={ChevronLeft}
+            title="Previous page"
+            disabled={!index}
+            onPress={() => setIndex((n) => Math.max(0, n - 1))}
+          />
+          <View style={styles.pageNumber}>
+            <Label center size={13}>
+              {page ? `${index + 1} / ${page.count}` : `Page ${index + 1}`}
+            </Label>
+          </View>
+          <Action
+            plain
+            iconOnly
+            icon={ChevronRight}
+            title="Next page"
+            disabled={!page || index + 1 >= page.count}
+            onPress={() => page && setIndex(Math.min(index + 1, page.count - 1))}
+          />
         </View>
-        <Action
-          plain
-          iconOnly
-          icon={ChevronRight}
-          title="Next page"
-          disabled={!page || index + 1 >= page.count}
-          onPress={() => page && setIndex(Math.min(index + 1, page.count - 1))}
-        />
         <Action
           plain
           iconOnly
@@ -123,3 +107,12 @@ export function PdfPreview({ uri }: { uri?: string }) {
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  reader: { flex: 1 },
+  page: { flex: 1, alignItems: "center", justifyContent: "center", padding: 8 },
+  image: { width: "100%", height: "100%" },
+  toolbar: { ...layout.row, gap: 0, justifyContent: "space-between", paddingHorizontal: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  pageControls: { ...layout.row, flex: 1, gap: 0, justifyContent: "center" },
+  pageNumber: { flexShrink: 1, minWidth: 34 },
+});

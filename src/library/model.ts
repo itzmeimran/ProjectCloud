@@ -14,6 +14,7 @@ export interface Entry {
   created?: number;
   favorite: boolean;
   trashed: boolean;
+  trashedAt?: number;
   accessed?: number;
   offline?: boolean;
   shared?: string;

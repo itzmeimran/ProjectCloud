@@ -1,29 +1,29 @@
-import { useLibraryPage, manage, emptyTrash } from "../services/library";
+import { RequestAccountDeletion } from "./RequestAccountDeletion";
+import { ChangePassword } from "./ChangePassword";
+import { EditProfile } from "./EditProfile";
+import { ProfilePreferences } from "./ProfilePreferences";
+import { useLibraryPage, useStorageFiles } from "../services/library";
 import { UploadQueue } from "../library/UploadQueue";
 import { PageNavigation } from "../library/PageNavigation";
 import { Security } from "./Security";
 
-import { StorageCard } from "../library/Home";
+import { StorageScreen } from "./StorageScreen";
+import { TrashScreen } from "./TrashScreen";
 
 import React, { useState } from "react";
 
 import { FlatList, View } from "react-native";
 
 import {
-  ListChecks, ArchiveRestore, SquareCheck, Square, Clock, MailCheck, CreditCard,
+  MailCheck, CreditCard,
   Check,
-  CheckCircle,
   ChevronRight,
-  Copy,
   File,
-  HardDrive,
   Monitor,
-  Trash2,
 } from "lucide-react-native";
 
 import {
   Action,
-  confirm,
   Label,
   layout,
   Page,
@@ -44,16 +44,14 @@ export function Utility({ route, navigation }: Props<"Utility">) {
     state = useWorkspace(),
     [help, setHelp] = useState("");
 
-  const remote = ["Trash", "Recent", "Recent uploads"].includes(page);
+  const remote = page === "Recent" || page === "Recent uploads";
   const library = useLibraryPage(
     {
-      scope:
-        page === "Trash" ? "trash" : page === "Recent" ? "recent" : "uploads",
+      scope: page === "Recent" ? "recent" : "uploads",
       ordering: page === "Recent" ? "Accessed" : "Created",
     },
     remote,
   );
-  const [selected, setSelected] = useState<string[]>([]);
   const prefs = (values: Parameters<typeof workspace.preferences>[0]) =>
     workspace.preferences(values).catch(report);
 
@@ -61,39 +59,9 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
   const card = [layout.card, { backgroundColor: c.card }];
 
-  function toggle(label: string) {
-    return (
-      <Row
-        key={label}
-
-        title={label}
-
-        detail={state.prefs[label] ? "On" : "Off"}
-
-        icon={CheckCircle}
-
-        onPress={() =>
-          prefs({ prefs: { ...state.prefs, [label]: !state.prefs[label] } })
-        }
-      />
-    );
-  }
-
-  const live = activeFiles(state.files),
-    used = state.consumed,
-    total = state.plan * 1e9;
-
-  const groups = Object.entries(
-    state.files.reduce<Record<string, number>>((r, f) => {
-      if (f.kind !== "folder") {
-        const k = live.includes(f) ? f.kind : "Trash";
-
-        r[k] = (r[k] ?? 0) + f.size;
-      }
-
-      return r;
-    }, {}),
-  );
+  const inventory = useStorageFiles(page === "Duplicates" || page === "Storage");
+  const live = activeFiles(inventory?.files ?? state.files);
+  const used = state.consumed;
 
   const open = (f: Entry) => {
     if (f.kind === "folder")
@@ -105,6 +73,14 @@ export function Utility({ route, navigation }: Props<"Utility">) {
       navigation.navigate("Preview", { id: f.id, kind: f.kind });
     }
   };
+
+  if (page === "Settings" || page === "Automatic backup" || page === "Notification preferences") return <ProfilePreferences page={page} navigation={navigation} />;
+  if (page === "Request account deletion") return <RequestAccountDeletion navigation={navigation} />;
+  if (page === "Change password") return <ChangePassword navigation={navigation} />;
+  if (page === "Edit profile") return <EditProfile navigation={navigation} />;
+  if (page === "Security") return <Security navigation={navigation} />;
+  if (page === "Storage") return <StorageScreen navigation={navigation} inventory={inventory} open={open} />;
+  if (page === "Trash") return <TrashScreen navigation={navigation} />;
 
   if (page === "Transfers") return <UploadQueue open={open} />;
 
@@ -118,15 +94,12 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
       "Duplicates",
 
-      "Trash",
     ].includes(page)
   ) {
     const names = new Set<string>();
 
     const data =
-      page === "Trash"
-        ? state.files.filter((f) => f.trashed)
-        : page === "Recent"
+      page === "Recent"
           ? live
 
               .filter((f) => f.accessed)
@@ -157,70 +130,8 @@ export function Utility({ route, navigation }: Props<"Utility">) {
         contentContainerStyle={layout.body}
 
         data={remote ? library.entries : data}
-        refreshing={library.busy}
+        refreshing={remote ? library.busy : page === "Duplicates" && !inventory}
         onRefresh={library.refresh}
-        ListHeaderComponent={
-          page === "Trash" && library.entries.length ? (
-            <View>
-              <Action
-                icon={ListChecks}
-                title="Select all"
-                onPress={() =>
-                  library
-                    .selectAll()
-                    .then((items) => setSelected(items.map((i) => i.id)))
-                    .catch(report)
-                }
-              />
-              <Action
-                icon={ListChecks}
-                title="Select page"
-                onPress={() => setSelected(library.entries.map((i) => i.id))}
-              />
-              {!!selected.length && (
-                <>
-                  <Action
-                    icon={ArchiveRestore}
-                    title="Restore selected"
-                    onPress={() =>
-                      manage({ type: "restore", ids: selected })
-                        .then(() => setSelected([]))
-                        .catch(report)
-                    }
-                  />
-                  <Action
-                    icon={Trash2}
-                    title="Delete selected forever"
-                    onPress={() =>
-                      confirm(
-                        "Delete selected items?",
-                        "This action is permanent.",
-                        () =>
-                          manage({ type: "purge", ids: selected })
-                            .then(() => setSelected([]))
-                            .catch(report),
-                      )
-                    }
-                  />
-                </>
-              )}
-              <Action
-                icon={Trash2}
-                title="Empty trash"
-                onPress={() =>
-                  confirm(
-                    "Empty trash?",
-                    "All trashed items will be scheduled for permanent deletion.",
-                    () =>
-                      emptyTrash()
-                        .then(() => setSelected([]))
-                        .catch(report),
-                  )
-                }
-              />
-            </View>
-          ) : null
-        }
         ListFooterComponent={remote ? <PageNavigation page={library} /> : null}
 
         keyExtractor={(f) => f.id}
@@ -229,137 +140,24 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           <Label muted>
             {library.error || library.busy
               ? ""
-              : page === "Trash"
-                ? "Trash is empty."
-                : "No matching files."}
+              : page === "Duplicates" && !inventory ? "Loading files…" : inventory?.error ?? "No matching files."}
           </Label>
         }
 
-        renderItem={({ item: f }) =>
-          page === "Trash" ? (
-            <View style={card}>
-              <Action
-                icon={selected.includes(f.id) ? SquareCheck : Square}
-                title={
-                  (selected.includes(f.id) ? "Selected · " : "Select · ") +
-                  f.name
-                }
-                onPress={() =>
-                  setSelected((ids) =>
-                    ids.includes(f.id)
-                      ? ids.filter((i) => i !== f.id)
-                      : [...ids, f.id],
-                  )
-                }
-              />
-
-              <View style={layout.row}>
-                <Action
-                  disabled={f.deletionPending}
-                  icon={f.deletionPending ? Clock : ArchiveRestore}
-                  title={f.deletionPending ? "Deletion queued" : "Restore"}
-
-                  onPress={() =>
-                    workspace
-
-                      .change({ type: "restore", ids: [f.id] })
-
-                      .catch(report)
-                  }
-                />
-
-                <Action
-                  disabled={f.deletionPending}
-                  icon={Trash2}
-                  title="Delete forever"
-
-                  onPress={() =>
-                    confirm(
-                      "Delete permanently?",
-
-                      f.name + " and its contents will be removed.",
-
-                      () =>
-                        workspace
-
-                          .change({ type: "purge", ids: [f.id] })
-
-                          .catch(report),
-                    )
-                  }
-                />
-              </View>
-            </View>
-          ) : (
-            <Row
-              title={f.name}
-
-              detail={formatSize(f.size)}
-
-              icon={File}
-
-              onPress={() => open(f)}
-            />
-          )
-        }
+        renderItem={({ item: f }) => (
+          <Row
+            title={f.name}
+            detail={formatSize(f.size)}
+            icon={File}
+            onPress={() => open(f)}
+          />
+        )}
       />
     );
   }
 
   return (
     <Page>
-      {page === "Settings" && (
-        <Row
-          title="Animated background"
-
-          icon={Monitor}
-
-          detail={state.prefs["Animated background"] === false ? "Off" : "On"}
-
-          onPress={() =>
-            prefs({
-              prefs: {
-                ...state.prefs,
-
-                "Animated background":
-                  state.prefs["Animated background"] === false,
-              },
-            })
-          }
-        />
-      )}
-
-      {page === "Settings" && (
-        <Row title="Simultaneous transfers" detail={String(state.concurrency) + " � Tap to change (1�4)"}
-          icon={CheckCircle} onPress={() => prefs({ concurrency: state.concurrency % 4 + 1 })} />
-      )}
-
-      {page === "Settings" && (
-        <Row
-          title="Use mobile data for uploads and downloads"
-          detail={state.prefs["Wi-Fi only"] ? "Off · Wi-Fi only" : "On"}
-          icon={CheckCircle}
-          onPress={() => prefs({ prefs: { ...state.prefs, "Wi-Fi only": !state.prefs["Wi-Fi only"] } })}
-        />
-      )}
-
-      {page === "Settings" &&
-        (["Light", "Dark", "System"] as const).map((t) => (
-          <Row
-            key={t}
-
-            title={t}
-
-            detail={t === state.theme ? "Selected" : undefined}
-
-            icon={t === state.theme ? Check : Monitor}
-
-            onPress={() => prefs({ theme: t })}
-          />
-        ))}
-
-      {page === "Security" && <Security />}
-
       {(page === "Connected devices" || page === "Login activity") && (
         <View style={card}>
           <Label strong>Current session</Label>
@@ -385,26 +183,6 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           />
         ))}
 
-      {page === "Notification preferences" &&
-        ["Upload notifications", "Sharing notifications", "Storage alerts"].map(
-          toggle,
-        )}
-
-      {page === "Automatic backup" && (
-        <>
-          <Label muted>
-            Configure demo backup preferences. Use Add photos to queue a
-            foreground transfer.
-          </Label>
-
-          {toggle("Automatic backup")}
-
-          {toggle("Wi-Fi only")}
-
-          {toggle("Include videos")}
-        </>
-      )}
-
       {page === "Notifications" && (
         <>
           {state.notices.some((n) => !n.read) && (
@@ -427,58 +205,6 @@ export function Utility({ route, navigation }: Props<"Utility">) {
               Youâ€™re all caught up. Transfer a file to see activity here.
             </Label>
           )}
-        </>
-      )}
-
-      {page === "Storage" && (
-        <>
-          <StorageCard label="Plans" storage={() => go("Storage plans")} />
-
-          <Label size={18} strong>
-            Storage breakdown
-          </Label>
-
-          {groups
-
-            .sort((a, b) => b[1] - a[1])
-
-            .map(([k, v]) => (
-              <View key={k} style={card}>
-                <Label strong>
-                  {k} Â· {formatSize(v)}
-                </Label>
-
-                <View style={{ backgroundColor: c.tint, height: 5 }}>
-                  <View
-                    style={{
-                      width: `${(v / total) * 100}%`,
-
-                      height: 5,
-
-                      backgroundColor: c.accent,
-                    }}
-                  />
-                </View>
-              </View>
-            ))}
-
-          <Row
-            title="Duplicates"
-
-            icon={Copy}
-
-            onPress={() => go("Duplicates")}
-          />
-
-          <Row title="Trash" icon={Trash2} onPress={() => go("Trash")} />
-
-          <Row
-            title="Compare storage plans"
-
-            icon={HardDrive}
-
-            onPress={() => go("Storage plans")}
-          />
         </>
       )}
 

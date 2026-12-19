@@ -29,6 +29,9 @@ export type Routes = {
     page:
       | "Transfers"
       | "Trash"
+      | "Edit profile"
+      | "Change password"
+      | "Request account deletion"
       | "Settings"
       | "Security"
       | "Notifications"

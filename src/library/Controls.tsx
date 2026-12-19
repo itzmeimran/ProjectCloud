@@ -61,6 +61,19 @@ type Mode =
   | "rename"
   | "move"
   | "copy";
+export async function chooseGalleryMedia(parent: string | null): Promise<Entry[]> {
+  const result = await Media.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], allowsMultipleSelection: true });
+  if (result.canceled) return [];
+  return result.assets.map((asset, index) => {
+    const video = asset.type === "video";
+    const name = asset.fileName ?? (video ? "Video " : "Photo ") + Date.now() + "-" + index + (video ? ".mp4" : ".jpg");
+    return {
+      ...makeEntry(name, video ? "video" : "image", parent, asset.fileSize ?? 0),
+      aspectRatio: asset.width && asset.height ? asset.width / asset.height : undefined,
+      uri: asset.uri,
+    };
+  });
+}
 export function Controls({
   items,
   select,

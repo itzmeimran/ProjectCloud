@@ -1,0 +1,154 @@
+import React, { useState } from "react";
+import { FlatList, StyleSheet, Text, View } from "react-native";
+import { ArchiveRestore, ChevronRight, ListChecks, Square, SquareCheck, Trash2, X } from "lucide-react-native";
+import { PageNavigation } from "../library/PageNavigation";
+import type { Entry } from "../library/model";
+import type { Props } from "../routes";
+import { emptyTrash, manage, useLibraryPage } from "../services/library";
+import { Action, ButtonSurface, confirm, fonts, Label, layout, MenuItem, report, Sheet, useColors } from "../ui";
+import { ProfilePageFrame } from "./ProfilePage";
+
+function trashDetail(item: Entry) {
+  if (item.deletionPending) return "Deletion queued";
+  if (item.trashedAt !== undefined && Number.isFinite(item.trashedAt))
+    return "Trashed " + new Date(item.trashedAt).toLocaleDateString();
+}
+
+export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">) {
+  const c = useColors();
+  const library = useLibraryPage({ scope: "trash", ordering: "Created" });
+  const [actionItem, setActionItem] = useState<Entry | null>(null);
+  const [selected, setSelected] = useState<Entry[]>([]);
+  const selecting = selected.length > 0;
+
+  const toggle = (item: Entry) => {
+    setSelected((items) => items.some(({ id }) => id === item.id)
+      ? items.filter(({ id }) => id !== item.id)
+      : [...items, item]);
+  };
+
+  const change = (type: "restore" | "purge", items: Entry[]) => {
+    manage({ type, ids: items.map(({ id }) => id) }, items)
+      .then(() => setSelected([]))
+      .catch(report);
+  };
+
+  const purge = (items: Entry[]) => {
+    confirm("Delete permanently?", "These items and their contents will be permanently deleted.", () => {
+      setActionItem(null);
+      change("purge", items);
+    });
+  };
+
+  return (
+    <ProfilePageFrame navigation={navigation}>
+      <FlatList
+        style={styles.list}
+        contentContainerStyle={styles.content}
+        data={library.entries}
+        keyExtractor={(item) => item.id}
+        refreshing={library.busy}
+        onRefresh={library.refresh}
+        ListHeaderComponent={
+          <View>
+            <Label size={28} strong>Trash</Label>
+            <View style={styles.intro}>
+              <Label size={14} muted>Restore items or delete them permanently.</Label>
+            </View>
+            {selecting ? (
+              <View style={styles.selection}>
+                <Label size={13} strong>{selected.length} selected</Label>
+                <View style={styles.selectionActions}>
+                  <Action small plain icon={ListChecks} title="Select all" onPress={() =>
+                    library.selectAll().then((items) => setSelected(items.filter((item) => !item.deletionPending))).catch(report)
+                  } />
+                  <Action small plain icon={ListChecks} title="Select page" disabled={!library.entries.some((item) => !item.deletionPending)}
+                    onPress={() => setSelected(library.entries.filter((item) => !item.deletionPending))} />
+                  <Action small plain icon={ArchiveRestore} title="Restore selected" onPress={() => change("restore", selected)} />
+                  <Action small plain danger icon={Trash2} title="Delete selected" onPress={() => purge(selected)} />
+                  <Action small plain icon={X} title="Clear selection" onPress={() => setSelected([])} />
+                </View>
+              </View>
+            ) : library.entries.length > 0 && (
+              <ButtonSurface style={styles.emptyLink} onPress={() => confirm(
+                "Empty trash?",
+                "All trashed items will be scheduled for permanent deletion.",
+                () => emptyTrash().catch(report),
+              )}>
+                <Text style={[styles.linkText, { color: c.accent }]}>Empty trash</Text>
+              </ButtonSurface>
+            )}
+          </View>
+        }
+        ListEmptyComponent={!library.busy && !library.error ? (
+          <View style={[styles.empty, { backgroundColor: c.card, borderColor: c.line }]}>
+            <Trash2 size={26} color={c.accent} />
+            <Label strong>Trash is empty</Label>
+            <Label size={13} muted center>Deleted items will appear here.</Label>
+          </View>
+        ) : null}
+        ListFooterComponent={<PageNavigation page={library} />}
+        renderItem={({ item, index }) => {
+          const first = index === 0;
+          const last = index === library.entries.length - 1;
+          const checked = selected.some(({ id }) => id === item.id);
+          const TrailingIcon = selecting ? (checked ? SquareCheck : Square) : ChevronRight;
+          const detail = trashDetail(item);
+
+          return (
+            <ButtonSurface
+              accessibilityState={{ disabled: item.deletionPending, selected: selecting ? checked : undefined }}
+              disabled={item.deletionPending}
+              onPress={() => selecting ? toggle(item) : setActionItem(item)}
+              onLongPress={() => toggle(item)}
+              style={[
+                styles.row,
+                first && styles.firstRow,
+                last && styles.lastRow,
+                { backgroundColor: checked ? c.tint : c.card, borderColor: c.line },
+              ]}
+            >
+              <View style={[styles.tile, { backgroundColor: c.tint }]}>
+                <Trash2 size={18} color={c.accent} strokeWidth={1.8} />
+              </View>
+              <View style={styles.rowText}>
+                <Label size={13} strong lines={1}>{item.name}</Label>
+                {detail && <Label size={11} muted>{detail}</Label>}
+              </View>
+              {!item.deletionPending && <TrailingIcon size={17} color={selecting ? c.accent : c.ink} strokeWidth={1.7} />}
+            </ButtonSurface>
+          );
+        }}
+      />
+      {actionItem && (
+        <Sheet dense title={actionItem.name} close={() => setActionItem(null)}>
+          <MenuItem icon={ArchiveRestore} title="Restore" onPress={() => {
+            setActionItem(null);
+            change("restore", [actionItem]);
+          }} />
+          <MenuItem icon={SquareCheck} title="Select for bulk action" onPress={() => {
+            setActionItem(null);
+            toggle(actionItem);
+          }} />
+          <MenuItem icon={Trash2} title="Delete permanently" danger onPress={() => purge([actionItem])} />
+        </Sheet>
+      )}
+    </ProfilePageFrame>
+  );
+}
+
+const styles = StyleSheet.create({
+  list: { flex: 1 },
+  content: { width: "100%", maxWidth: 800, alignSelf: "center", paddingHorizontal: 22, paddingTop: 12, paddingBottom: 12 },
+  intro: { marginTop: 12, marginBottom: 16 },
+  emptyLink: { alignSelf: "flex-start", minHeight: 34, justifyContent: "center" },
+  linkText: { fontFamily: fonts.bold, fontSize: 12 },
+  selection: { gap: 4, marginBottom: 8 },
+  selectionActions: { ...layout.row, flexWrap: "wrap", gap: 4 },
+  empty: { alignItems: "center", gap: 8, padding: 24, borderWidth: 1, borderRadius: 14 },
+  row: { ...layout.row, gap: 10, paddingHorizontal: 11, paddingVertical: 8, borderWidth: 1, borderBottomWidth: 0 },
+  firstRow: { borderTopLeftRadius: 14, borderTopRightRadius: 14 },
+  lastRow: { borderBottomLeftRadius: 14, borderBottomRightRadius: 14, borderBottomWidth: 1 },
+  tile: { width: 58, height: 58, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  rowText: { flex: 1, minWidth: 0, gap: 2 },
+});

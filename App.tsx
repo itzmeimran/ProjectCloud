@@ -143,6 +143,10 @@ function Shell() {
               name="Utility"
               component={Utility}
               options={({ route }) => ({
+                headerShown: ![
+                  "Trash", "Request account deletion", "Change password", "Edit profile", "Storage",
+                  "Security", "Settings", "Automatic backup", "Notification preferences",
+                ].includes(route.params.page),
                 title:
                   (
                     {

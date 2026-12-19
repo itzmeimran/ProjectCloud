@@ -45,8 +45,6 @@ import {
   FileText,
   Folder,
   LayoutGrid,
-  House,
-  Users,
   Image as ImageIcon,
   Clock,
   Share2,
@@ -55,7 +53,6 @@ import {
   Play,
   Search,
   ListFilter,
-  UserRound,
   Video,
   X,
 } from "lucide-react-native";
@@ -643,7 +640,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         </View>
       )}
       {account ? (
-        <AccountSettings />
+        <AccountSettings open={utility} />
       ) : queue ? (
         <UploadQueue open={open} />
       ) : tab === "Profile" ? (

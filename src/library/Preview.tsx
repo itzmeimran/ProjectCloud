@@ -2,11 +2,11 @@ import { useRemoteOriginal } from "../media/useRemoteOriginal";
 import { useLocalOriginal } from "../media/useLocalOriginal";
 import { manage } from "../services/library";
 import { Lightbox } from "./Lightbox";
-import React, { useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import type { VideoView } from "expo-video";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LibraryTabs } from "./LibraryTabs";
-import { View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { LocalPlayer } from "../media/LocalPlayer";
 import { nativeMedia } from "../media/native";
 import {
@@ -40,6 +40,26 @@ export function Preview({ route, navigation }: Props<"Preview">) {
   const f = useRemoteOriginal(useLocalOriginal(selected));
   const [menu, setMenu] = useState<"actions" | "share" | null>(null);
   const video = useRef<VideoView>(null);
+  const document = !!f && (f.kind === "document" || isPdf(f));
+  const pdf = !!f && isPdf(f);
+  const inAppPdf = pdf && !!nativeMedia?.pdfPage;
+  const originalUri = f?.uri;
+  const canOpenOriginal = !!nativeMedia && !!originalUri &&
+    (originalUri.startsWith("content://") || (originalUri.startsWith("file://") && !!f?.owner)) &&
+    !originalUri.includes(".privateMedia/");
+  const filename = f?.name;
+
+  useLayoutEffect(() => {
+    if (!document) return;
+    navigation.setOptions({
+      title: filename,
+      headerShadowVisible: false,
+      headerRight: () => (
+        <Action plain iconOnly icon={Ellipsis} title="More actions" onPress={() => setMenu("actions")} />
+      ),
+    });
+  }, [document, filename, navigation]);
+
   if (!f)
     return (
       <Page>
@@ -59,7 +79,59 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         navigation={navigation}
       />
     );
-  const type = isPdf(f) ? "PDF" : f.kind === "video" ? "Video" : undefined;
+
+  const download = () => workspace.transfer("Download", [f])
+    .then(() => navigation.navigate("Utility", { page: "Transfers" }))
+    .catch(report);
+  const openOriginal = () => {
+    if (originalUri) nativeMedia?.openExternal(originalUri, f.name.split(".").pop() ?? "").catch(report);
+  };
+  const actions = menu && (
+    <Controls
+      items={[f]}
+      initial={menu}
+      ids={[f.id]}
+      parent={f.parent}
+      close={() => setMenu(null)}
+      done={() => navigation.goBack()}
+      transfers={() => navigation.navigate("Utility", { page: "Transfers" })}
+    />
+  );
+
+  if (document) {
+    return (
+      <SafeAreaView edges={["bottom", "left", "right"]} style={[styles.reader, { backgroundColor: c.card }]}>
+        {inAppPdf ? (
+          <PdfPreview key={f.id} uri={f.uri} onDownload={download} />
+        ) : (
+          <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={styles.documentContent}>
+            {f.excerpt ? (
+              <View style={[styles.excerpt, { backgroundColor: c.card, borderColor: c.line }]}>
+                <Label>{f.excerpt}</Label>
+              </View>
+            ) : (
+              <>
+                <View style={[styles.documentIcon, { backgroundColor: c.tint }]}>
+                  <FileText size={26} color={c.accent} strokeWidth={1.7} />
+                </View>
+                <Label strong center>Preview unavailable</Label>
+                <Label size={13} muted center>{formatSize(f.size)}</Label>
+              </>
+            )}
+            <Action
+              plain
+              icon={canOpenOriginal ? ExternalLink : Download}
+              title={canOpenOriginal ? "Open in another app" : "Download file"}
+              onPress={canOpenOriginal ? openOriginal : download}
+            />
+          </ScrollView>
+        )}
+        {actions}
+      </SafeAreaView>
+    );
+  }
+
+  const type = f.kind === "video" ? "Video" : undefined;
   return (
     <SafeAreaView
       edges={["bottom"]}
@@ -71,15 +143,13 @@ export function Preview({ route, navigation }: Props<"Preview">) {
             <Label strong muted size={12}>
               {type.toUpperCase()} PREVIEW
             </Label>
-            {type === "Video" && (
-              <Action
-                plain
-                iconOnly
-                icon={Maximize}
-                title="Full-screen video"
-                onPress={() => video.current?.enterFullscreen().catch(report)}
-              />
-            )}
+            <Action
+              plain
+              iconOnly
+              icon={Maximize}
+              title="Full-screen video"
+              onPress={() => video.current?.enterFullscreen().catch(report)}
+            />
           </View>
         )}
         <Label strong size={24}>
@@ -91,8 +161,6 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         </Label>
         {f.kind === "audio" || f.kind === "video" ? (
           <LocalPlayer key={f.id} file={f} videoRef={video} />
-        ) : isPdf(f) && nativeMedia ? (
-          <PdfPreview key={f.uri ?? f.id} uri={f.uri} />
         ) : (
           <View
             style={[layout.card, { backgroundColor: c.card, minHeight: 140 }]}
@@ -105,20 +173,12 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         )}
         {f.kind !== "video" &&
           f.kind !== "audio" &&
-          nativeMedia &&
-          f.uri &&
-          (f.uri.startsWith("content://") ||
-            (f.uri.startsWith("file://") && !!f.owner)) &&
-          !f.uri.includes(".privateMedia/") && (
+          canOpenOriginal && (
             <Action
               icon={ExternalLink}
               iconPosition="end"
               title="Open original with…"
-              onPress={() =>
-                nativeMedia
-                  ?.openExternal(f.uri!, f.name.split(".").pop() ?? "")
-                  .catch(report)
-              }
+              onPress={openOriginal}
             />
           )}
         <View style={[layout.row, { justifyContent: "space-between" }]}>
@@ -127,14 +187,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
             iconOnly
             title="Download"
             icon={Download}
-            onPress={() =>
-              workspace
-                .transfer("Download", [f])
-                .then(() =>
-                  navigation.navigate("Utility", { page: "Transfers" }),
-                )
-                .catch(report)
-            }
+            onPress={download}
           />
           {f.shared !== "with" && (
             <Action
@@ -187,19 +240,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
             onPress={() => setMenu("actions")}
           />
         </View>
-        {menu && (
-          <Controls
-            items={[f]}
-            initial={menu}
-            ids={[f.id]}
-            parent={f.parent}
-            close={() => setMenu(null)}
-            done={() => navigation.goBack()}
-            transfers={() =>
-              navigation.navigate("Utility", { page: "Transfers" })
-            }
-          />
-        )}
+        {actions}
       </Page>
       <LibraryTabs
         tab={f.shared === "with" ? "Shared" : "Files"}
@@ -213,3 +254,10 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  reader: { flex: 1 },
+  documentContent: { flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 8, padding: 24 },
+  documentIcon: { width: 54, height: 54, borderRadius: 14, alignItems: "center", justifyContent: "center", marginBottom: 4 },
+  excerpt: { width: "100%", maxWidth: 680, borderWidth: 1, borderRadius: 12, padding: 18 },
+});

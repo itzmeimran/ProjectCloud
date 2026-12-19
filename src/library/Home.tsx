@@ -1,23 +1,22 @@
-import { StorageRain, gridStep } from "./StorageRain";
-import { ServerStack } from "../Artwork";
 import React from "react";
-import { Image, Text, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import {
   ArrowRight, Video, Music, File,
   Upload,
   Folder,
   FileText,
   FolderPlus,
-  HardDrive,
+
   Image as PhotoIcon,
   ScanLine,
   Search,
 } from "lucide-react-native";
-import { LinearGradient } from "expo-linear-gradient";
+import Svg, { Circle, Path } from "react-native-svg";
 import { ButtonSurface, Action, fonts, Label, layout, useColors } from "../ui";
-import { Entry, formatSize, Kind } from "./model";
+import { activeFiles, Entry, formatSize, Kind } from "./model";
 import { useWorkspace } from "../services/workspace";
-import { picture } from "./media";
+import { GalleryThumbnail } from "../media/GalleryThumbnail";
+import { useStorageFiles } from "../services/library";
 export type AddMode = "add" | "folder" | "gallery" | "scan";
 interface Props {
   files: Entry[];
@@ -45,6 +44,8 @@ export function Home({
 }: Props) {
   const c = useColors(),
     name = useWorkspace((s) => s.name);
+  const account = useWorkspace(s => s.mediaAccount);
+  const inventory = useStorageFiles(true);
   const h = new Date().getHours();
   function section(title: string, action?: () => void) {
     return (
@@ -57,7 +58,9 @@ export function Home({
           </Label>
         </View>
         {action && (
-          <Action plain small title="View all" icon={ArrowRight} iconPosition="end" onPress={action} />
+          <ButtonSurface accessibilityLabel={"View all " + title.toLowerCase()} onPress={action} style={styles.manage}>
+            <Text style={{ color: c.accent, fontFamily: fonts.bold, fontSize: 12 }}>View all</Text>
+          </ButtonSurface>
         )}
       </View>
     );
@@ -110,14 +113,20 @@ export function Home({
         {h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"},{" "}
         {name.split(" ")[0]}.
       </Label>
-      <Action outline title="Search files and folders" icon={Search} onPress={search}
-        style={{ justifyContent: "flex-start" }} />
-      <StorageCard storage={storage} />
+      <ButtonSurface onPress={search} style={[layout.row, styles.search, { backgroundColor: c.card, borderColor: c.line }]}>
+        <Search size={19} color={c.muted} />
+        <Label size={13} muted>Search files and folders</Label>
+      </ButtonSurface>
+      <StorageCard storage={storage} inventory={inventory?.error ? undefined : inventory?.files} />
       {section("Quick actions")}
-      <View style={[layout.row, { flexWrap: "wrap", gap: 6 }]}>
-        {quick.map(({ title, mode, icon }) => (
-          <Action key={mode} small outline={mode !== "add"} title={title} icon={icon}
-            onPress={() => add(mode)} />
+      <View style={styles.quickRow}>
+        {quick.map(({ title, mode, icon: Icon }) => (
+          <ButtonSurface key={mode} onPress={() => add(mode)} style={styles.quickAction}>
+            <View style={[styles.tile, { backgroundColor: mode === "add" ? c.tint : c.card, borderColor: mode === "add" ? c.tint : c.line }]}>
+              <Icon size={20} strokeWidth={1.7} color={mode === "add" ? c.accent : c.muted} />
+            </View>
+            <Label center size={12} strong>{title}</Label>
+          </ButtonSurface>
         ))}
       </View>
       {section("Recently opened", recent)}
@@ -143,12 +152,8 @@ export function Home({
                 backgroundColor: c.tint,
               }}
             >
-              {f.kind === "image" && (!f.owner || f.uri) && (
-                <Image
-                  source={picture(f)}
-                  style={{ width: "100%", height: "100%" }}
-                />
-              )}
+              {account && <GalleryThumbnail file={f} owner={account} edge={256} square
+                icon={f.kind === "folder" ? <Folder color={c.accent} /> : <FileText color={c.accent} />} />}
             </View>
             <View style={{ padding: 10 }}>
               <Label strong size={14} lines={1}>
@@ -200,150 +205,100 @@ export function Home({
 export function StorageCard({
   storage,
   label = "Manage",
+  inventory,
 }: {
-  storage: () => void;
+  storage?: () => void;
+  inventory?: Entry[];
   label?: string;
 }) {
-  const used = useWorkspace(s => s.consumed) / 1e9;
-  const available = useWorkspace(s => s.available) / 1e9;
+  const c = useColors();
+  const committed = useWorkspace(s => s.consumed);
+  const available = useWorkspace(s => s.available);
   const plan = useWorkspace(s => s.plan);
+  const { width, fontScale } = useWindowDimensions();
+  const diameter = Math.min(102, Math.round(width * 0.26));
+  const stack = width < 285 || fontScale > 1.35;
+  const { segments, used } = React.useMemo(() => {
+    const owned = inventory ?? [];
+    const live = new Set(activeFiles(owned));
+    const groups = {
+      image: { label: "Images", color: "#8054c4", bytes: 0 },
+      video: { label: "Videos", color: "#d63863", bytes: 0 },
+      document: { label: "Documents", color: "#208661", bytes: 0 },
+      audio: { label: "Audio", color: "#cf8b26", bytes: 0 },
+      other: { label: "Other files", color: "#347bcc", bytes: 0 },
+      trash: { label: "Trash", color: "#727e90", bytes: 0 },
+    };
+    for (const f of owned) {
+      if (f.kind !== "folder") groups[live.has(f) ? f.kind : "trash"].bytes += f.size;
+    }
+    const breakdown = Object.values(groups);
+    const known = breakdown.reduce((sum, group) => sum + group.bytes, 0);
+    const reserved = Math.max(0, Math.round(plan * 1e9) - committed - available);
+    if (committed > known) breakdown.push({ label: "Uncategorized", color: "#596680", bytes: committed - known });
+    if (reserved) breakdown.push({ label: "Reserved", color: "#ae7735", bytes: reserved });
+    breakdown.push({ label: "Free", color: c.line, bytes: available });
+    return { segments: breakdown, used: committed };
+  }, [inventory, committed, available, plan, c.line]);
+  const total = segments.reduce((sum, segment) => sum + segment.bytes, 0);
+  let angle = -Math.PI / 2;
   return (
-    <ButtonSurface
-      accessibilityRole="button"
-      accessibilityLabel="Manage cloud storage"
-      style={{ marginTop: 4 }}
-      onPress={storage}
-    >
-      <LinearGradient
-        colors={["#3732a3", "#4844bc", "#535bb8"]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={{
-          borderRadius: 18,
-          paddingHorizontal: 18,
-          paddingTop: 18,
-          minHeight: 194,
-          paddingBottom: 12,
-          overflow: "hidden",
-          borderWidth: 1,
-          borderColor: "#5957ce",
-        }}
-      >
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            right: 0,
-            left: 0,
-          }}
-        >
-          {Array.from({ length: 18 }, (_, index) => (
-            <View
-              key={index}
-              style={{
-                position: "absolute",
-                left: index * gridStep,
-                top: 0,
-                bottom: 0,
-                width: 1,
-                backgroundColor: "#ffffff11",
-              }}
-            />
+    <View style={[styles.storage, { backgroundColor: c.card, borderColor: c.line }]}>
+      <View style={layout.row}>
+        <View style={{ flex: 1 }}><Label strong size={16}>Cloud storage</Label></View>
+        {storage && <ButtonSurface accessibilityLabel={label + " cloud storage"} onPress={storage} style={styles.manage}>
+          <Text style={{ color: c.accent, fontFamily: fonts.bold, fontSize: 12 }}>{label}</Text>
+          <ArrowRight size={15} color={c.accent} />
+        </ButtonSurface>}
+      </View>
+      <View style={[styles.chartRow, stack && { flexDirection: "column" }]}>
+        <View style={{ width: diameter, height: diameter }}>
+          <Svg width={diameter} height={diameter} viewBox="0 0 102 102">
+            <Circle cx={51} cy={51} r={46} stroke={c.line} strokeWidth={8} fill="none" />
+            {segments.map(({ label: key, color, bytes }) => {
+              if (!bytes || !total) return null;
+              const start = angle;
+              const sweep = 2 * Math.PI * bytes / total;
+              angle += sweep;
+              if (key === "Free") return null;
+              if (bytes === total) return <Circle key={key} cx={51} cy={51} r={46} stroke={color} strokeWidth={8} fill="none" />;
+              const point = (a: number) => (51 + 46 * Math.cos(a)) + " " + (51 + 46 * Math.sin(a));
+              return <Path key={key} d={`M ${point(start)} A 46 46 0 ${sweep > Math.PI ? 1 : 0} 1 ${point(angle)}`}
+                stroke={color} strokeWidth={8} fill="none" />;
+            })}
+          </Svg>
+          <View style={[StyleSheet.absoluteFillObject, styles.chartCenter]}>
+            <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.heading, fontSize: diameter * 0.18 }}>{formatSize(used)}</Text>
+            <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.muted, fontFamily: fonts.body, fontSize: 10 }}>used of {plan} GB</Text>
+          </View>
+        </View>
+        <View style={[styles.legend, stack && { width: "100%", flex: 0 }]}>
+          {segments.map(({ label: title, color, bytes }) => (
+            <View key={title} style={styles.legendItem}>
+              <View style={[styles.dot, { backgroundColor: color }]} />
+              <View style={{ flex: 1 }}>
+                <Label muted size={11}>{title}</Label>
+                <Label strong size={12}>{inventory || title === "Free" || title === "Reserved" || title === "Uncategorized" ? formatSize(bytes) : "—"}</Label>
+              </View>
+            </View>
           ))}
-          {Array.from({ length: 10 }, (_, index) => (
-            <View
-              key={index}
-              style={{
-                position: "absolute",
-                top: index * gridStep,
-                left: 0,
-                right: 0,
-                height: 1,
-                backgroundColor: "#ffffff11",
-              }}
-            />
-          ))}
-          <LinearGradient
-            colors={["#3732a3", "#3732a300"]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={{ flex: 1 }}
-          />
-          <StorageRain />
         </View>
-        <View style={[layout.row, { gap: 6 }]}>
-          <HardDrive size={15} color="white" strokeWidth={1.7} />
-          <Text
-            style={{
-              color: "white",
-              fontFamily: fonts.heading,
-              fontSize: 10,
-              letterSpacing: 1.5,
-            }}
-          >
-            CLOUD STORAGE
-          </Text>
-        </View>
-        <View style={{ position: "absolute", top: 9, right: 19 }}>
-          <ServerStack />
-        </View>
-        <Text
-          style={{
-            fontFamily: fonts.heading,
-            color: "white",
-            fontSize: 35,
-            letterSpacing: -1.7,
-            lineHeight: 42,
-            marginTop: 10,
-          }}
-        >
-          {used.toFixed(1)}{" "}
-          <Text style={{ fontSize: 17, letterSpacing: -0.5 }}>GB</Text>
-        </Text>
-        <Text
-          style={{ color: "#f1f4ff", fontFamily: fonts.body, fontSize: 12 }}
-        >
-          used of {plan} GB
-        </Text>
-        <View
-          style={{
-            height: 6,
-            borderRadius: 8,
-            backgroundColor: "#ffffff44",
-            marginTop: 17,
-            marginBottom: 12,
-          }}
-        >
-          <View
-            style={{
-              height: 6,
-              width: `${Math.min(100, plan ? (used / plan) * 100 : 0)}%`,
-              backgroundColor: "#bbd9ff",
-              borderRadius: 8,
-            }}
-          />
-        </View>
-        <View style={[layout.row, { minHeight: 34, gap: 4 }]}>
-          <Text
-            style={{
-              fontFamily: fonts.medium,
-              color: "white",
-              fontSize: 11,
-              flex: 1,
-            }}
-          >
-            {available.toFixed(1)} GB available
-          </Text>
-          <Text
-            style={{ fontFamily: fonts.bold, fontSize: 11, color: "white" }}
-          >
-            {label}
-          </Text>
-          <ArrowRight size={14} color="white" />
-        </View>
-      </LinearGradient>
-    </ButtonSurface>
+      </View>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  search: { minHeight: 46, paddingHorizontal: 15, borderWidth: 1, borderRadius: 13 },
+  quickRow: { flexDirection: "row", gap: 4 },
+  quickAction: { flex: 1, alignItems: "center", gap: 6 },
+  tile: { width: 47, height: 45, borderRadius: 14, borderWidth: 1, justifyContent: "center", alignItems: "center" },
+  storage: { marginTop: 4, padding: 16, borderWidth: 1, borderRadius: 16, gap: 14 },
+  manage: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: 5 },
+  chartRow: { flexDirection: "row", alignItems: "center", gap: 16, paddingBottom: 4 },
+
+  chartCenter: { alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
+  legend: { flex: 1, flexDirection: "row", flexWrap: "wrap", rowGap: 12 },
+  legendItem: { width: "50%", flexDirection: "row", gap: 4 },
+  dot: { width: 6, height: 6, borderRadius: 3, marginTop: 5 },
+});
