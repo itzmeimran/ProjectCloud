@@ -1,0 +1,11 @@
+# Owner-assisted encryption root recovery
+
+Use PowerShell 7.4+ on Windows. The source is the existing Windows-user DPAPI file. The encrypted portable archive uses PBKDF2-SHA256 with 600,000 iterations, a random salt and AES-256-GCM. All outputs require a new path. The operator must control the workstation, archive destinations and an independent high-entropy passphrase. Managed strings can persist in process memory. Close the session after use.
+
+1. Obtain owner approval and inventory all active and historical root IDs, database snapshots, envelope revisions, logical versions, digests and pinned B2 versions. Keep the file and thumbnail envelopes with their metadata. A root archive alone cannot reconstruct deleted objects or envelopes.
+2. With the worker identity signed in, read the archive passphrase using Read-Host -AsSecureString. Invoke storage/worker/Protect-StorageRoots.ps1 with -Mode Backup, the existing -Source DPAPI file, a new offline -Destination and -Passphrase. Keep two independently held encrypted archive copies and escrow the passphrase separately. Record only archive identifiers, custody and dates.
+3. On an isolated Windows recovery account invoke the same tool with -Mode Restore, the archive as source and a new staging DPAPI file as destination. A wrong passphrase or altered authenticated ciphertext must fail. Verify a known pinned synthetic file and thumbnail against independently held digests with the restored roots and snapshot. Keep live replacement approval separate.
+4. For rotation retain old and new root IDs together. Verify a canary before changing the active revision in the Edge Function and worker. Rewrap existing envelopes and count remaining file **and derivative** references under every old ID. Keep old roots through all backup-retention windows. Pause rotation and restore the previous active ID if verification fails.
+5. If the primary root is lost, use independently held backup material. If every copy of a needed revision is lost, files depending exclusively on that revision cannot be recovered from ciphertext.
+
+Run storage/tests/recovery.ps1 for the disposable Windows archive round trip and wrong-key rejection. storage/tests/format.test.mjs separately tests envelope rewrapping and context binding. A production recovery rehearsal remains approval-gated.
