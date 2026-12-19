@@ -15,6 +15,7 @@ import {
   HelpCircle,
   LogOut,
   Monitor,
+  Share2,
   Sun,
   Shield,
   Trash2,
@@ -32,7 +33,7 @@ import { ButtonSurface,
 } from "../ui";
 import { auth, useWorkspace } from "../services/workspace";
 import { Routes } from "../routes";
-type Destination = Routes["Utility"]["page"];
+type Destination = Routes["Utility"]["page"] | "Shared";
 export function Account({ go }: { go: (p: Destination) => void }) {
   const c = useColors();
   const email = useWorkspace((s) => s.email ?? "");
@@ -53,6 +54,7 @@ export function Account({ go }: { go: (p: Destination) => void }) {
       items: [
         ["Storage", "Storage", HardDrive],
         ["Offline files", "Offline files", WifiOff],
+        ["Shared", "Shared", Share2],
         ["Trash", "Trash", Trash2],
         ["Transfer", "Transfers", ArrowUpDown],
       ],

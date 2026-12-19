@@ -592,7 +592,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             { paddingHorizontal: 22, paddingBottom: 8, minHeight: 56, gap: 6 },
           ]}
         >
-          {folder || queue || account ? (
+          {folder || queue || account || tab === "Shared" ? (
             <Action
               iconOnly
               plain
@@ -645,7 +645,13 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       ) : queue ? (
         <UploadQueue open={open} />
       ) : tab === "Profile" ? (
-        <Account go={utility} />
+        <Account
+          go={(page) =>
+            page === "Shared"
+              ? navigation.push("Workspace", { tab: "Shared" })
+              : utility(page)
+          }
+        />
       ) : (
         <FlatList
           key={mode + group}

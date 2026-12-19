@@ -416,15 +416,33 @@ export function UploadQueue({ open }: { open: (f: Entry) => void }) {
           Transfer
         </Label>
       </View>
-      <View style={layout.row}>
-        {tabs.map(value => (
-          <ButtonSurface key={value} accessibilityRole="tab" accessibilityState={{ selected: tab === value }}
-            onPress={() => setTab(value)} style={{ flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center",
-              borderBottomWidth: 2, borderColor: tab === value ? c.accent : c.line }}>
-            <Label strong={tab === value}>{value}</Label>
+      <ScrollView
+        horizontal
+        style={{ flexGrow: 0 }}
+        contentContainerStyle={[layout.row, { flexGrow: 1, gap: 4 }]}
+      >
+        {tabs.map((value) => (
+          <ButtonSurface
+            key={value}
+            accessibilityLabel={value}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === value }}
+            onPress={() => setTab(value)}
+            style={{
+              flexGrow: 1,
+              minHeight: 44,
+              paddingHorizontal: 3,
+              justifyContent: "center",
+              borderBottomWidth: 2,
+              borderColor: tab === value ? c.accent : c.line,
+            }}
+          >
+            <Label size={12} lines={1} center strong={tab === value}>
+              {value}
+            </Label>
           </ButtonSurface>
         ))}
-      </View>
+      </ScrollView>
       {!visible.length && (
         <View
           style={[card, { alignItems: "center", paddingVertical: 33, gap: 6 }]}
