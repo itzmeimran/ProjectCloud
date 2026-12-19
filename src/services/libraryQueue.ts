@@ -1,6 +1,7 @@
 import type * as Expo from "expo-modules-core";
 import type { Entry } from "../library/model";
 import type { Transfer } from "./workspace";
+import { sharedDetail } from "./sharing";
 import { api } from "./supabase";
 
 export interface UploadProgress {
@@ -71,8 +72,15 @@ export async function enqueueCopies(
   ids: string[],
   destination: string | null,
   remember: (job: Transfer) => Promise<void>,
+  sharedSource = false,
 ) {
   queue(); // Require native support before the server creates any folders.
+  if (sharedSource && ids.length === 1) {
+    const { file } = await sharedDetail(ids[0]);
+    if (file.kind === "folder") throw Error("Select an individual shared file to copy.");
+    await enqueue(account, wifi, "Upload", [{ ...file, parent: destination }], remember, true);
+    return;
+  }
   const { data, error } = await api.rpc("cloud_prepare_copy", {
     ids,
     destination,
@@ -119,7 +127,7 @@ export async function enqueue(
         direction === "Upload"
           ? {
               direction: "upload",
-              ...(copy ? { copyFrom: file.id } : { source: file.uri }),
+              ...(copy ? { copyFrom: file.id, ...(file.shared === "with" ? { copyOwner: file.owner } : {}) } : { source: file.uri }),
               parent,
               name: file.name,
               kind: file.kind,

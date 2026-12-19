@@ -85,7 +85,7 @@ class PartTransport(private val context: android.content.Context) {
     fun copyPart(source: org.json.JSONObject, target: org.json.JSONObject, number: Int, progress: (Long) -> Unit = {}) {
         val from = PartSpec(source, number)
         val to = PartSpec(target, number)
-        require(from.owner == to.owner && from.version != to.version && from.total == to.total &&
+        require(from.version != to.version && from.total == to.total &&
             from.partSize == to.partSize && from.segment == to.segment)
         val input = part(from, source.getString("dek"))
         val output = part(to, target.getString("dek"))

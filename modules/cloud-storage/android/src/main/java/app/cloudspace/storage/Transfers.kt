@@ -100,6 +100,7 @@ object Transfers {
         if (direction == "upload") {
             if (input.has("copyFrom")) {
                 job.put("copyFrom", UUID.fromString(input.getString("copyFrom")).toString())
+                job.put("copyOwner", UUID.fromString(input.optString("copyOwner", account)).toString())
             } else {
                 val source = Uri.parse(input.getString("source"))
                 require(source.scheme == "file" || source.scheme == "content")

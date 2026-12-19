@@ -76,6 +76,9 @@ export async function mediaRequest(
   if (!row) throw Error("Missing reservation");
   const f = layout(owner, row.id, Number(row.logical_bytes), 5242880, 65536);
   const key = row.object_key;
+  if (reading && subject !== owner &&
+      key !== owner + "/.projectcloud/thumbnails/" + row.id + ".enc" &&
+      key !== "users/" + owner + "/thumbnails/" + row.id + ".enc") throw Error("Invalid thumbnail mapping");
   const details = {
     owner,
     version: row.id,

@@ -24,7 +24,7 @@ import {
 import { observeUploadProgress, type UploadProgress } from "../services/libraryQueue";
 import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../services/workspace";
 import { ButtonSurface, Label, Action, Row, layout, fonts, Sheet, report, useColors } from "../ui";
-import { chooseDocuments } from "./Controls";
+import { chooseDocuments } from "./chooseDocuments";
 import { Import } from "./Import";
 import { type Entry } from "./model";
 import { useReducedMotion } from "./StorageRain";

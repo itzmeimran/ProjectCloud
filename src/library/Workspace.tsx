@@ -462,6 +462,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               <PageNavigation page={albums} />
             </ScrollView>
           )}
+          {tab === "Shared" && mediaAccount && <Text selectable style={{color:c.ink}}>My recipient code · {mediaAccount}</Text>}
           {tab === "Shared" && (
             <View
               style={[
@@ -567,13 +568,13 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                   onPress={() => setSheet("share")}
                 />
               )}
-              <Action
+              {!listing.concat(bulk).some(f => ids.includes(f.id) && f.shared === "with") && <Action
                 plain
                 iconOnly
                 title="Move"
                 icon={Folder}
                 onPress={() => setSheet("move")}
-              />
+              />}
               <Action
                 plain
                 iconOnly
@@ -872,6 +873,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                         >
                           {f.name}
                         </Label>
+                        {f.sharingSummary && <Label size={11} muted lines={2}>{f.sharingSummary}</Label>}
                         {!compact && (
                           <Label lines={1} size={columns === 4 ? 10 : 11} muted>
                             {f.kind === "folder"

@@ -1,95 +1,279 @@
-import React, { useState } from "react";
-import { Share } from "react-native";
+import React, { useCallback, useEffect, useState } from "react";
 import {
-  Save, Check, Globe, Lock, Share2, UserMinus } from "lucide-react-native";
-import { Entry } from "./model";
-import { Action, Field, Label, report, Row } from "../ui";
+  Check,
+  Folder,
+  File,
+  Search,
+  UserMinus,
+  Users,
+  RefreshCw,
+} from "lucide-react-native";
+import { Clipboard, Share } from "react-native";
+import { contactPattern, sharedDetail } from "../services/sharing";
+import type { Entry } from "./model";
+import { Action, confirm, Field, Label, Row } from "../ui";
+import { chooseDocuments } from "./chooseDocuments";
 import { workspace } from "../services/workspace";
+import { api } from "../services/supabase";
+import { invalidateLibrary } from "../services/library";
+
+const actionLabels = { rename: "Rename items", create_folder: "Create subfolders", upload: "Upload files" } as const;
+type EditorAction = keyof typeof actionLabels;
+type Grant = {
+  editor_actions: EditorAction[];
+  recipient_id: string;
+  permission: string;
+  created_at: string;
+  expires_at: string | null;
+};
+
 export function Sharing({ file }: { file: Entry }) {
-  const [email, setEmail] = useState(""),
-    [role, setRole] = useState<"Viewer" | "Editor">("Viewer");
-  const people = file.people ?? [];
-  const access = file.access ?? "Restricted";
-  async function invite() {
-    const address = email.trim().toLowerCase();
-    if (!/^\S+@\S+\.\S+$/.test(address))
-      throw Error("Enter a valid demo email address.");
-    await workspace.tag(file.id, {
-      shared: "by",
-      people: [
-        ...people.filter((p) => p.email !== address),
-        { email: address, role },
-      ],
-    });
-    setEmail("");
+  const [detail, setDetail] =
+    useState<Awaited<ReturnType<typeof sharedDetail>>>();
+  const [code, setCode] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [actions, setActions] = useState<EditorAction[]>([]);
+  const [label,setLabel] = useState("");
+  const [role, setRole] = useState("viewer");
+  const [expiry, setExpiry] = useState("");
+  const [grants, setGrants] = useState<Grant[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const reload = useCallback(async () => {
+    const { data, error } = await api
+      .from("cloud_shares")
+      .select("recipient_id,permission,created_at,expires_at,editor_actions")
+      .eq("item_id", file.id)
+      .eq("owner_id", file.owner)
+      .order("created_at");
+    if (error) throw Error(error.message);
+    setGrants(data);
+    setLoaded(true);
+  }, [file.id, file.owner]);
+  useEffect(() => {
+    if (file.shared !== "with") reload().catch((e) => setMessage(e.message));
+    else
+      sharedDetail(file.id)
+        .then(async result => {
+          const {data,error} = await api.rpc("cloud_editor_actions",{resource:file.id});
+          if(error) throw Error(error.message);
+          setActions(data ?? []);
+          setDetail(result);
+        })
+        .catch((e) => setMessage(e.message));
+  }, [file.id, file.shared, reload]);
+  async function run(fn: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await fn();
+    } catch (e) {
+      setMessage(
+        e instanceof Error ? e.message : "Could not update access. Try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
   }
+  async function find() {
+    if (!contactPattern.test(code.trim()))
+      throw Error("Enter the full recipient code from their Shared tab.");
+    const { data, error } = await api.rpc("cloud_find_recipient", {
+      contact: code.trim(),
+    });
+    if (error) throw Error(error.message);
+    if (!data)
+      throw Error(
+        "Recipient unavailable. Check the code or try again in a minute.",
+      );
+    setSelected((old) => Array.from(new Set([...old, data as string])));
+    setCode("");
+  }
+  async function save() {
+    let iso: string | null = null;
+    if (expiry.trim()) {
+      const time = Date.parse(expiry);
+      if (!Number.isFinite(time))
+        throw Error("Enter a date and time with a timezone.");
+      iso = new Date(time).toISOString();
+    }
+    const { error } = await api.rpc("cloud_set_share", {
+      resource: file.id,
+      recipients: selected,
+      permission_level: role,
+      actions: role === "editor" ? actions : [],
+      expiry: iso,
+    });
+    if (error) throw Error(error.message);
+    invalidateLibrary();
+    setSelected([]);
+    setExpiry("");
+    await reload();
+    setMessage("Access saved.");
+  }
+  function revoke(id: string | null) {
+    confirm(
+      "Remove access?",
+      id
+        ? "Remove this direct grant? Other folder grants can still apply."
+        : "Remove all direct grants on this item?",
+      () =>
+        void run(async () => {
+          const { error } = await api.rpc("cloud_revoke_share", {
+            resource: file.id,
+            recipient: id,
+            revoke_all: id === null,
+          });
+          if (error) throw Error(error.message);
+          invalidateLibrary();
+          await reload();
+          setMessage("Access removed.");
+        }),
+    );
+  }
+  async function edit(operation: EditorAction) {
+    if (operation === "upload") {
+      const files = await chooseDocuments();
+      if (!files?.length) return;
+      await workspace.transfer("Upload", files.map(entry => ({...entry,parent:file.id,owner:file.owner})));
+      setMessage("Upload queued in the owner's folder.");
+    } else {
+      const {error} = await api.rpc("cloud_editor_change",{resource:file.id,operation,label:label.trim()});
+      if (error) throw Error(error.message);
+      setLabel(""); invalidateLibrary(); setMessage(operation === "rename" ? "Item renamed." : "Subfolder created.");
+    }
+  }
+  if (file.shared === "with")
+    return (
+      <>
+        <Label strong>{file.name}</Label>
+        <Label>Owner · {file.owner}</Label>
+        <Label>
+          {detail
+            ? [
+                detail.permission,
+                detail.inherited ? "Inherited from folder" : "Direct access",
+                "Shared " + new Date(detail.sharedAt).toLocaleDateString(),
+                detail.expiresAt
+                  ? "Expires " + new Date(detail.expiresAt).toLocaleString()
+                  : "No expiry",
+              ].join(" · ")
+            : message || "Loading…"}
+        </Label>
+        {actions.some(a => a !== "upload") && <Field hint="New name" value={label} onChangeText={setLabel}/>}
+        {actions.map(a => <Action key={a} icon={Check} title={actionLabels[a]} disabled={busy || (a!=="upload" && !label.trim())} onPress={() => void run(() => edit(a))} />)}
+        {detail && message && <Label>{message}</Label>}
+      </>
+    );
   return (
     <>
-      <Label muted>
-        Access settings are stored on this device. Invitations and public links
-        are simulated.
-      </Label>
-      <Label strong>Link access</Label>
-      {(["Restricted", "Anyone with the link"] as const).map((a) => (
+      <Row
+        title={file.name}
+        detail={"Owner · " + file.owner}
+        icon={file.kind === "folder" ? Folder : File}
+        onPress={() => {}}
+      />
+      <Field hint="Recipient code" value={code} onChangeText={setCode} />
+      <Action
+        title="Find recipient"
+        icon={Search}
+        disabled={busy || !code.trim()}
+        onPress={() => void run(find)}
+      />
+      {selected.map((id) => (
         <Row
-          key={a}
-          title={a}
-          detail={access === a ? "Selected" : undefined}
-          icon={a === "Restricted" ? Lock : Globe}
-          onPress={() =>
-            workspace.tag(file.id, { access: a, shared: "by" }).catch(report)
-          }
+          key={id}
+          title={id}
+          detail="Selected · Tap to remove"
+          icon={Check}
+          onPress={() => setSelected(selected.filter((v) => v !== id))}
         />
       ))}
-      <Label strong>Invite by email</Label>
-      <Field
-        email
-        hint="Demo email address"
-        value={email}
-        onChangeText={setEmail}
-      />
       <Row
         title={"Permission · " + role}
-        detail="Tap to change"
+        detail={role === "editor" ? "Choose what this recipient can do" : "View and download"}
+        icon={Users}
+        onPress={() => setRole(role === "viewer" ? "editor" : "viewer")}
+      />
+      {role === "editor" && (Object.keys(actionLabels) as EditorAction[]).filter(a => a === "rename" || file.kind === "folder").map(a =>
+        <Row key={a} title={actionLabels[a]} icon={Check} detail={(actions.includes(a) ? "Allowed" : "Off") + (a === "upload" ? " · Uses the folder owner's quota" : "")}
+          onPress={() => setActions(old => old.includes(a) ? old.filter(v => v !== a) : [...old,a])}/>)}
+      <Field
+        hint="Expiry (optional, e.g. 2027-01-31T18:00Z)"
+        value={expiry}
+        onChangeText={setExpiry}
+      />
+      <Action
+        title="Save access"
         icon={Check}
-        onPress={() => setRole(role === "Viewer" ? "Editor" : "Viewer")}
+        disabled={busy || !selected.length}
+        onPress={() => void run(save)}
       />
       <Action
-        icon={Save}
-        title="Save demo invitation"
-        disabled={!email.trim()}
-        onPress={() => invite().catch(report)}
+        title="Copy registered-user link"
+        icon={Users}
+        onPress={() => {
+          Clipboard.setString("cloudspace://shared/" + file.id);
+          setMessage("Link copied. Recipients must sign in.");
+        }}
       />
-      <Label strong>Manage access</Label>
-      {people.length ? (
-        people.map((p) => (
-          <Row
-            key={p.email}
-            title={p.email}
-            detail={p.role + " · Tap to remove access"}
-            icon={UserMinus}
-            onPress={() =>
-              workspace
-                .tag(file.id, {
-                  people: people.filter((x) => x.email !== p.email),
-                })
-                .catch(report)
-            }
-          />
-        ))
-      ) : (
-        <Label muted>Only you have access.</Label>
-      )}
       <Action
-        title="Share demo details"
-        icon={Share2}
+        title="Share registered-user link"
+        icon={Users}
         onPress={() =>
-          workspace
-            .share(file)
-            .then((message) => Share.share({ message }))
-            .catch(report)
+          void run(async () => {
+            await Share.share({ message: "cloudspace://shared/" + file.id });
+          })
         }
       />
+      <Label strong>Direct access</Label>
+      {loaded && !grants.length && <Label muted>No direct recipients.</Label>}
+      {grants.map((g) => (
+        <React.Fragment key={g.recipient_id}>
+          <Row
+            title={g.recipient_id}
+            detail={
+              g.permission +
+              " · Shared " +
+              new Date(g.created_at).toLocaleDateString() +
+              (g.expires_at
+                ? " · Expires " + new Date(g.expires_at).toLocaleString()
+                : " · No expiry") +
+              " · Tap to edit"
+            }
+            icon={Users}
+            onPress={() => {
+              setSelected([g.recipient_id]);
+              setRole(g.permission); setActions(g.editor_actions);
+              setExpiry(g.expires_at ?? "");
+            }}
+          />
+          <Action
+            title="Remove recipient"
+            icon={UserMinus}
+            disabled={busy}
+            onPress={() => revoke(g.recipient_id)}
+          />
+        </React.Fragment>
+      ))}
+      {grants.length > 0 && (
+        <Action
+          title="Remove all direct access"
+          icon={UserMinus}
+          disabled={busy}
+          onPress={() => revoke(null)}
+        />
+      )}
+      <Action
+        title="Refresh access"
+        icon={RefreshCw}
+        disabled={busy}
+        onPress={() => void run(reload)}
+      />
+      {busy || (!message && !loaded) ? <Label>Loading…</Label> : null}
+      {message ? <Label>{message}</Label> : null}
     </>
   );
 }

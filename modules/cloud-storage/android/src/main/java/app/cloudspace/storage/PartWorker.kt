@@ -170,7 +170,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 job.getLong("total") to job.getString("sourceDigest")
             } else if (job.has("copyFrom")) {
                 val source = api("read")
-                check(source.getString("owner") == job.getString("account"))
+                check(source.getString("owner") == job.optString("copyOwner", job.getString("account")))
                 job.put("partSize", source.getInt("partSize")).put("segment", source.getInt("segment"))
                 source.getLong("total") to source.getString("sha256")
             } else {
@@ -238,6 +238,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             if (job.has("copyFrom")) {
                 val source = api("read")
                 check(source.getString("version") == job.getString("copyFrom") && lease.getString("version") == job.getString("version"))
+                check(source.getString("owner") == job.optString("copyOwner", job.getString("account")) && lease.getString("owner") == job.getString("account"))
                 transport.copyPart(source, lease, n, onProgress)
             } else {
                 transport.upload(job.getString("source"),spec,lease.getString("dek"),lease.getString("url"),onProgress)

@@ -15,7 +15,7 @@ type Item = {
   modified_at: string;
   trashed_at: string | null;
 };
-type Row = {
+type Row = { permission?: string; inherited?: boolean; recipient_count?: number; shared_at?: string; expires_at?: string;
   deletion_pending: boolean;
   received: boolean;
   item: Item;
@@ -24,7 +24,7 @@ type Row = {
   children: number | null;
 };
 function entry({
-  item: i,
+  item: i, permission, inherited, recipient_count, shared_at, expires_at,
   favorite,
   accessed_at,
   children,
@@ -36,6 +36,7 @@ function entry({
     parent: i.parent_id,
     deletionPending: deletion_pending,
     owner: i.owner_id,
+    sharingSummary: permission ? [received ? "Owner " + i.owner_id : recipient_count + " recipients", permission, inherited ? "Inherited" : "Direct", shared_at && new Date(shared_at).toLocaleDateString(), expires_at ? "Expires " + new Date(expires_at).toLocaleString() : "No expiry"].filter(Boolean).join(" · ") : undefined,
     mime: i.mime_type ?? undefined,
     name: i.name,
     shared: received ? "with" : undefined,
@@ -68,6 +69,13 @@ export async function manage(command: Change, selected: Entry[] = []) {
     throw Error("File creation requires secure upload.");
   const ids =
     "ids" in command ? command.ids : "id" in command ? [command.id] : undefined;
+  if (command.type === "copy" && selected.some(file => file.shared === "with")) {
+    if (selected.length !== 1 || command.ids.length !== 1 || selected[0].kind === "folder") throw Error("Select a single shared file to copy.");
+    const { copyEncrypted } = await import("./workspace");
+    await copyEncrypted(command.ids, command.parent, true);
+    invalidateLibrary();
+    return;
+  }
   if (command.type === "copy" && services.copy) {
     await services.copy(command.ids, command.parent);
     invalidateLibrary();
@@ -129,6 +137,8 @@ export function useLibraryPage(query: Query, enabled = true) {
     key = JSON.stringify(query);
   const [position, setPosition] = useState({ key, offset: 0 }),
     offset = position.key === key ? position.offset : 0;
+  const sharedPage = ["received","received_folder","sent"].includes(query.scope);
+  const browseRpc = sharedPage ? "cloud_shared_browse" : "cloud_browse";
   const request = JSON.stringify([key, offset, revision, enabled]);
   const cacheable = !!version.getState().owner && ["folder", "photos", "album"].includes(query.scope);
   const cached = cacheable && enabled ? pages.get(request) : undefined;
@@ -145,7 +155,7 @@ export function useLibraryPage(query: Query, enabled = true) {
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
-        const { data, error } = await api.rpc("cloud_browse", {
+        const { data, error } = await api.rpc(browseRpc, {
           ...JSON.parse(key),
           page_start: offset,
           page_size: 51,
@@ -180,18 +190,19 @@ export function useLibraryPage(query: Query, enabled = true) {
           });
       }
     };
+    const refresh = sharedPage ? setInterval(() => { if (active) invalidateLibrary(); }, 30000) : undefined;
     timer = setTimeout(load, query.term ? 250 : 0);
     return () => {
       active = false;
-      clearTimeout(timer);
+      clearTimeout(timer); clearInterval(refresh);
     };
-  }, [key, request, enabled, offset, query.term, cacheable, revision]);
+  }, [key, request, enabled, offset, query.term, cacheable, revision, sharedPage, browseRpc]);
   const current = result.request === request ? result :
     cached && cached.expires > Date.now() ? cached.page : undefined;
   async function selectAll(): Promise<Entry[]> {
     const items = new Map<string, Entry>();
     for (let start = 0; start < 500; start += 100) {
-      const { data, error } = await api.rpc("cloud_browse", {
+      const { data, error } = await api.rpc(browseRpc, {
         ...JSON.parse(key),
         page_start: start,
         page_size: 101,

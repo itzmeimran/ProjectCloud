@@ -44,10 +44,17 @@ Deno.serve(async req => {
       await tx`set local role service_role`;
       await tx`select pg_advisory_xact_lock(hashtextextended(${id},341))`;
       if (action === "reserve") {
-        const f = layout(subject,id,data.total,data.partSize,data.segment);
+        let owner = subject;
+        if (data.parent) {
+          const [folder] = await tx`select cloud_private.contribution_owner(${subject},${data.parent},${id}) as owner_id`;
+          owner = folder.owner_id;
+        }
+        const f = layout(owner,id,data.total,data.partSize,data.segment);
         if (!/^[0-9a-f]{64}$/.test(data.sha256) || typeof data.sha256 !== "string") throw Error("Invalid digest");
-        await tx`select cloud_private.reserve(${subject},${id},${data.parent ?? null},${data.name},
+        await tx`select cloud_private.reserve(${owner},${id},${data.parent ?? null},${data.name},
           ${data.kind},${f.total},${f.storedBytes})`;
+        if (owner !== subject) await tx`insert into cloud_private.share_contributions(transfer_id,contributor,folder)
+          values(${id},${subject},${data.parent}) on conflict do nothing`;
         const rows = await tx`select * from cloud_private.file_envelopes where version_id=${id}`;
         if (rows.length) {
           if (rows[0].part_size!==f.partSize || rows[0].segment!==f.segment ||
@@ -62,7 +69,7 @@ Deno.serve(async req => {
       const [r] = await tx`select e.*,t.user_id,t.total_bytes,t.status,u.object_key,u.parent_id,u.expires_at,u.multipart_id,
         u.verified_version from cloud_private.file_envelopes e join cloud_private.uploads u on u.transfer_id=e.version_id
         join public.cloud_transfers t on t.id=e.version_id where e.version_id=${id}`;
-      if (action==="status" && (!r || r.user_id!==subject)) return {status:"missing"};
+      if (action==="status" && !r) return {status:"missing"};
       if (!r) throw Error("Denied");
       const f = layoutOf(r);
       if (action === "review") {
@@ -81,37 +88,55 @@ Deno.serve(async req => {
           select i.id,i.owner_id,i.parent_id,i.trashed_at from public.cloud_items i where id=${id}
           union all select p.id,p.owner_id,p.parent_id,p.trashed_at from public.cloud_items p
             join path c on c.parent_id=p.id and c.owner_id=p.owner_id
-        ) select case when ${subject}::uuid=${r.user_id} then 180 else (
-          select max(least(180,extract(epoch from coalesce(s.expires_at,now()+interval '3 minutes')-now())))
-          from public.cloud_shares s join path p on p.id=s.item_id and p.owner_id=s.owner_id
-          where s.item_id=${id} and s.recipient_id=${subject} and (s.expires_at is null or s.expires_at>now())
-        ) end as ttl from public.cloud_objects o where o.item_id=${id} and o.deleting_at is null
-        and o.b2_version=${r.verified_version} and not exists(select from path where trashed_at is not null)`;
+        ) select case when ${subject}::uuid=${r.user_id} then 180 else cloud_private.share_read_ttl(${subject},${id},${r.user_id}) end as ttl from public.cloud_objects o where o.item_id=${id} and o.deleting_at is null
+        and o.object_key=${r.object_key} and o.b2_version=${r.verified_version} and not exists(select from path where trashed_at is not null)`;
         const ttl = Math.floor(Number(access?.ttl));
         if (!(ttl>=1) || r.status!=="complete") throw Error("Denied");
-        if(action!=="read") return mediaRequest(tx,subject,r,data,ttl,roots,activeKey);
+        if (r.user_id !== subject) {
+          const parts = String(r.object_key).split("/");
+          const scoped = parts[0] === r.user_id && parts.length > 1 &&
+            parts.every((part: string) => part && part !== "." && part !== ".." && !/[\\\x00-\x1f\x7f]/.test(part));
+          const legacy = [`users/${r.user_id}/objects/${id}`, `users/${r.user_id}/files/${id}.enc`, `uploads/${id}`];
+          if (!scoped && !legacy.includes(r.object_key) && !/^uploads\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(r.object_key)) throw Error("Invalid mapping");
+        }
+        if(action!=="read") {
+          const result = await mediaRequest(tx,subject,r,data,ttl,roots,activeKey);
+          if (r.user_id !== subject && "dek" in result)
+            await tx`select cloud_private.record_shared_read(${subject},${r.user_id},${id},${action})`;
+          return result;
+        }
+        if(r.user_id !== subject) await tx`select cloud_private.record_shared_read(${subject},${r.user_id},${id},${action})`;
         return {...spec(f),sha256:r.source_sha256,dek:await keyFor(f,r),url:await b2.signRead(r.object_key,r.verified_version,ttl)};
       }
-      if (r.user_id!==subject) throw Error("Denied");
+      let grantTtl = 180;
+      if (r.user_id!==subject) {
+        const [contribution] = await tx`select cloud_private.share_read_ttl(${subject},c.folder,${r.user_id},'upload') as ttl
+          from cloud_private.share_contributions c where c.transfer_id=${id} and c.contributor=${subject} and c.folder=${r.parent_id}`;
+        grantTtl = Number(contribution?.ttl ?? 0);
+        if (grantTtl<1) {
+          if (action==="status") return {status:"missing"};
+          throw Error("Denied");
+        }
+      }
       if (action==="status") return {status:r.status,verifying:r.status==="running" && !!r.candidate_version};
       if (action==="cancel" || action==="pause") {
-        await tx`select cloud_private.progress(${subject},${id},${action==="cancel"?"cancelled":"paused"},
+        await tx`select cloud_private.progress(${r.user_id},${id},${action==="cancel"?"cancelled":"paused"},
           (select transferred_bytes from public.cloud_transfers where id=${id}))`;
         return {};
       }
       if (!(action==="resume" || r.status!=="paused") || !["paused","queued","running"].includes(r.status))
         throw Error("Inactive");
       const [gate] = await tx`with recursive dest as (
-        select id,parent_id,trashed_at from public.cloud_items where owner_id=${subject} and id=${r.parent_id}
+        select id,parent_id,trashed_at from public.cloud_items where owner_id=${r.user_id} and id=${r.parent_id}
         union all select p.id,p.parent_id,p.trashed_at from public.cloud_items p join dest d on d.parent_id=p.id
-        where owner_id=${subject}
-      ) select 1 from cloud_private.settings,cloud_private.usage where uploads_enabled and user_id=${subject}
+        where owner_id=${r.user_id}
+      ) select 1 from cloud_private.settings,cloud_private.usage where uploads_enabled and user_id=${r.user_id}
       and not over_limit and (${r.parent_id}::uuid is null or exists(select from dest))
       and not exists(select from dest where trashed_at is not null)`;
-      const ttl=Math.min(180,Math.floor((new Date(r.expires_at).getTime()-Date.now())/1000));
+      const ttl=Math.min(grantTtl,Math.floor((new Date(r.expires_at).getTime()-Date.now())/1000));
       if (!gate || ttl<1) throw Error("Inactive");
       if (action==="resume") {
-        await tx`select cloud_private.progress(${subject},${id},'running',(select transferred_bytes from public.cloud_transfers where id=${id}))`;
+        await tx`select cloud_private.progress(${r.user_id},${id},'running',(select transferred_bytes from public.cloud_transfers where id=${id}))`;
         return {};
       }
       if (r.candidate_version) throw Error("Awaiting verification");
@@ -141,7 +166,7 @@ Deno.serve(async req => {
           values(${id},${p.PartNumber},${p.Size},${p.ETag}) on conflict(transfer_id,part_no)
           do update set stored_bytes=excluded.stored_bytes,etag=excluded.etag`;
       }
-      await tx`select cloud_private.progress(${subject},${id},'running',${done})`;
+      await tx`select cloud_private.progress(${r.user_id},${id},'running',${done})`;
       if (action==="list") return {parts:parts.map(p=>p.PartNumber),done};
       if (parts.length!==f.count || parts.some((p,i)=>p.PartNumber!==i+1)) throw Error("Incomplete");
       await b2.complete(r.object_key,upload,parts);
