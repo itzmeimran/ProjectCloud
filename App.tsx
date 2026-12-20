@@ -2,9 +2,9 @@ import { useGalleryBackup } from "./src/services/galleryBackup";
 import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
 import { bindMediaSession } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
-import { Linking, StatusBar } from "react-native";
+import { Linking, PermissionsAndroid, Platform, StatusBar } from "react-native";
 import { useFonts } from "expo-font";
 import { useNavigationContainerRef, NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
@@ -70,6 +70,13 @@ function Shell() {
     return () => clearInterval(timer);
   }, [ready, running, signed, mediaAccount]);
   const locked = useWorkspace((s) => s.locked);
+  const requestedNotifications = useRef(false);
+  useEffect(() => {
+    if (Platform.OS !== "android" || Number(Platform.Version) < 33 ||
+        showStartup || !ready || !signed || locked || !mediaAccount || requestedNotifications.current) return;
+    requestedNotifications.current = true;
+    void PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS).catch(report);
+  }, [showStartup, ready, signed, locked, mediaAccount]);
   useEffect(() => {
     if (!mediaAccount || locked) return;
     let active = true;

@@ -110,6 +110,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             // WorkManager may start before Supabase restores an unlocked session.
             if (Transfers.session?.accessTokenFor(UUID.fromString(job.getString("account")))==null)
                 return Result.retry()
+            Transfers.notifyProgress(c, id, generation, job.getLong("done"))
             if (uploading) upload() else download()
             val delay = if (job.optBoolean("verifying") && job.getString("state") == "running") {
                 minOf(30L, maxOf(1L, 2 * job.optLong("verifyDelay"))).also { job.put("verifyDelay", it) }
@@ -234,6 +235,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         check(current() && Transfers.checkpoint(c,id,job))
         val confirmed = job.getLong("done")
         var lastEvent = 0L
+        var lastNotification = start
         val onProgress: (Long) -> Unit = { bytes ->
             val elapsed = maxOf(1L, SystemClock.elapsedRealtime() - start)
             val speed = (bytes - confirmed) * 1000 / elapsed
@@ -242,6 +244,10 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             if (now - lastEvent >= 200 || bytes == spec.total) {
                 lastEvent = now
                 Transfers.publishProgress(id, job, bytes, speed)
+            }
+            if (now - lastNotification >= 1000) {
+                lastNotification = now
+                Transfers.notifyProgress(c, id, generation, bytes)
             }
         }
         try {
@@ -255,6 +261,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             }
         } catch (failure: Exception) {
             Transfers.publishProgress(id, job, confirmed, 0)
+            Transfers.notifyProgress(c, id, generation, confirmed)
             throw failure
         }
         job.remove("pendingPut")

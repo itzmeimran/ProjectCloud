@@ -47,6 +47,12 @@ object Transfers {
         progress[id] = Sample(generation, done, speed)
     }
 
+    @Synchronized internal fun notifyProgress(c: Context, id: String, generation: Int, done: Long) {
+        val job = read(c, id)
+        if (job.getInt("generation") == generation && job.getString("state") == "running")
+            TransferNotifications.progress(c, id, job, done)
+    }
+
     @Synchronized internal fun release(id: String) {
         progress.remove(id)
         running.remove(id)
@@ -223,6 +229,7 @@ object Transfers {
         job.put("queued", queue)
         if (queue) job.put("queuedAt", System.currentTimeMillis())
         save(c,id,job)
+        TransferNotifications.clear(c, id, job)
         if (!queue) schedule(c,id,job,ExistingWorkPolicy.REPLACE)
         if (upload) fillUploadSlots(c, job.getString("account"))
     }
@@ -232,6 +239,14 @@ object Transfers {
         if (previous.getInt("generation") != job.getInt("generation")) return false
         job.put("wifi", policies(c).getBoolean(job.getString("account"), job.getBoolean("wifi")))
         save(c,id,job)
+        val state = job.getString("state")
+        if ((state == "complete" || state == "failed") && previous.getString("state") != state) {
+            TransferNotifications.result(c, id, job)
+        } else if (state == "running" && (job.getLong("done") != previous.getLong("done") ||
+                job.getLong("total") != previous.getLong("total") ||
+                job.optBoolean("verifying") != previous.optBoolean("verifying"))) {
+            TransferNotifications.progress(c, id, job)
+        }
         if (job.getString("direction") == "upload" && previous.optString("state") == "running" &&
             !previous.optBoolean("verifying") && (job.optString("state") != "running" || job.optBoolean("verifying")))
             fillUploadSlots(c, job.getString("account"))
