@@ -1,5 +1,5 @@
 import { withPlaybackPosition } from "../media/playbackPosition";
-import { setTransferConcurrency, setTransferWifiOnly, enqueueCopies, restoreQueue, enqueue, readQueue, controlQueue } from "./libraryQueue";
+import { observeUploadProgress, setTransferConcurrency, setTransferWifiOnly, enqueueCopies, restoreQueue, enqueue, readQueueBatch, readQueue, controlQueue } from "./libraryQueue";
 import * as library from "./library";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
 import type { Mode } from "../library/Browse";
@@ -15,6 +15,8 @@ export type Appearance = "System" | "Light" | "Dark";
 // Reconcile terminal states, connectivity and background transfers.
 export const tickMs = 3000;
 export const networkWaitLabels = {
+  queue: "Queued",
+  charging: "Waiting for charging",
   wifi: "Waiting for unmetered Wi-Fi",
   network: "Waiting for a connection",
 };
@@ -39,6 +41,7 @@ interface Snapshot {
   concurrency: number;
   positions: Record<string, number>;
   searches: string[];
+  galleryFolders: { uri: string; name: string }[];
   prefs: Record<string, boolean>;
   language: string;
   plan: number;
@@ -58,11 +61,12 @@ interface Snapshot {
 }
 function initial(): Snapshot {
   return {
-    concurrency: 2,
     positions: {},
     searches: [],
     consumed: 0,
     available: 0,
+    galleryFolders: [],
+    concurrency: 2,
     prefs: { "Upload notifications": true, "Wi-Fi only": true },
     language: "English",
     plan: 100,
@@ -148,6 +152,7 @@ function localData(snapshot: Snapshot, endingSession = false) {
     fileMode,
     photoMode,
     jobs,
+    galleryFolders: snapshot.galleryFolders,
     concurrency: snapshot.concurrency,
     positions: endingSession ? {} : snapshot.positions,
     searches: endingSession ? [] : snapshot.searches,
@@ -215,10 +220,11 @@ export interface WorkspaceService {
         | "theme"
         | "grid"
         | "fileMode"
-        | "concurrency"
         | "photoMode"
         | "name"
         | "avatar"
+        | "galleryFolders"
+        | "concurrency"
         | "prefs"
         | "language"
       >
@@ -262,6 +268,19 @@ function publishCompletedThumbnail(account: string, job: Transfer) {
     }));
   }).catch(() => {
     // The persisted completed transfer is the retry record until publication succeeds.
+  });
+}
+
+export function observeSentUploads(account: string) {
+  return observeUploadProgress(sample => {
+    if (!sample.verifying || sample.account !== owner || sample.account !== account) return;
+    void commit(state => ({
+      jobs: state.jobs.map(job => job.id === sample.id && job.direction === "Upload" &&
+        job.status === "Running" && !job.verifying && (job.generation ?? 1) === sample.generation
+        ? { ...job, verifying: true, waitingFor: undefined, progress: 100, transferredBytes: sample.done,
+            file: { ...job.file, size: sample.total }, speed: 0 }
+        : job),
+    })).catch(() => { /* Native status also restores this transition on the next poll. */ });
   });
 }
 
@@ -350,19 +369,14 @@ export const workspace: WorkspaceService = {
     const account = owner;
     const updates = new Map<string, Transfer>();
     const polled = new Map<string, Transfer>();
-    for (const job of useWorkspace
-      .getState()
-      .jobs.filter((j) => j.status === "Running" || j.status === "Cancelling")) {
-      try {
-        const next = await readQueue(job);
-        if (next !== job) {
-          polled.set(job.id, job);
-          updates.set(job.id, next);
-        }
-      } catch {
-        // A temporarily unavailable session or status read does not fail the native job.
-      }
-    }
+    if (!account) return;
+    const active = useWorkspace.getState().jobs.filter(j => j.status === "Running" || j.status === "Cancelling");
+    const snapshots = await readQueueBatch(account, active);
+    active.forEach((job, index) => {
+      if (snapshots[index] === job) return;
+      polled.set(job.id, job);
+      updates.set(job.id, snapshots[index]);
+    });
     if (!updates.size || account !== owner) return;
     await commit((s) => ({ jobs: s.jobs.map((j) => polled.get(j.id) === j ? updates.get(j.id) ?? j : j) }));
     if (account === owner) {
@@ -462,7 +476,6 @@ async function validate() {
     }
     let saved: Partial<Snapshot> = {};
     if (owner !== user.id) {
-      saved.concurrency = 2;
       saved.positions = {};
       saved.searches = [];
       await queue;

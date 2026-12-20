@@ -232,6 +232,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       : page === "Transfers"
         ? navigation.push("Workspace", { tab, queue: true })
         : navigation.navigate("Utility", { page });
+  const openShared = () => navigation.push("Workspace", { tab: "Shared" });
   function toggle(id: string) {
     setIds((current) =>
       current.includes(id) ? current.filter((x) => x !== id) : [...current, id],
@@ -360,6 +361,10 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               </View>
             )}
           </View>
+          {tab === "Files" && !folder && !choosing && (
+            <Action plain small title="Shared" icon={Share2}
+              onPress={openShared} />
+          )}
           {tab === "Favorites" && (
             <Action
               title="Search files"
@@ -534,6 +539,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         </>
       </View>
     );
+  const homeScreen = tab === "Home" && !queue && !account;
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
       <Backdrop />
@@ -589,10 +595,10 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         <View
           style={[
             layout.row,
-            { paddingHorizontal: 22, paddingBottom: 8, minHeight: 56, gap: 6 },
+            { paddingHorizontal: homeScreen ? 20 : 22, paddingBottom: 8, minHeight: homeScreen ? 52 : 56, gap: 6 },
           ]}
         >
-          {folder || queue || account ? (
+          {folder || queue || account || tab === "Shared" ? (
             <Action
               iconOnly
               plain
@@ -601,7 +607,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               onPress={() => navigation.goBack()}
             />
           ) : (
-            <BrandMark size={37} />
+            <BrandMark size={homeScreen ? 32 : 37} />
           )}
           <View style={{ flex: 1 }}>
             <Text
@@ -609,7 +615,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               adjustsFontSizeToFit
               style={{
                 fontFamily: fonts.heading,
-                fontSize: queue || account ? 16 : 21,
+                fontSize: queue || account ? 16 : homeScreen ? 20 : 21,
                 letterSpacing: -1.2,
                 color: c.ink,
               }}
@@ -635,7 +641,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 navigation.navigate("Workspace", { tab: "Profile" })
               }
             >
-              <Avatar name={name} uri={avatar} />
+              <Avatar name={name} uri={avatar} size={34} />
             </ButtonSurface>
           )}
         </View>
@@ -645,7 +651,13 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       ) : queue ? (
         <UploadQueue open={open} />
       ) : tab === "Profile" ? (
-        <Account go={utility} />
+        <Account
+          go={(page) =>
+            page === "Shared"
+              ? navigation.push("Workspace", { tab: "Shared" })
+              : utility(page)
+          }
+        />
       ) : (
         <FlatList
           key={mode + group}
@@ -659,8 +671,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           keyExtractor={(r) => r.items[0].id}
           ListHeaderComponent={header}
           contentContainerStyle={{
-            paddingHorizontal: 22,
-            paddingTop: choosing ? 20 : 12,
+            paddingHorizontal: homeScreen ? 20 : 22,
+            paddingTop: choosing ? 20 : homeScreen ? 10 : 12,
             paddingBottom: 90,
             width: "100%",
             maxWidth: 800,
@@ -980,6 +992,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         </View>
       )}
       <LibraryTabs
+        inset={homeScreen}
         tab={tab}
         onSelect={(tab) => {
           clear();

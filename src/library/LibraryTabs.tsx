@@ -4,7 +4,6 @@ import {
   House,
   Folder,
   Image as ImageIcon,
-  Users,
   UserRound,
 } from "lucide-react-native";
 import { ButtonSurface, fonts, useColors } from "../ui";
@@ -13,21 +12,23 @@ const tabs = {
   Home: House,
   Files: Folder,
   Photos: ImageIcon,
-  Shared: Users,
   Profile: UserRound,
 };
 
 export function LibraryTabs({
   tab,
   onSelect,
+  inset = false,
 }: {
   tab: Tab;
+  inset?: boolean;
   onSelect: (tab: keyof typeof tabs) => void;
 }) {
   const c = useColors();
+  const activeTab = tab === "Shared" ? "Files" : tab;
   return (
     <View
-      style={{
+      style={[{
         flexDirection: "row",
         borderTopWidth: 1,
         paddingHorizontal: 4,
@@ -35,7 +36,7 @@ export function LibraryTabs({
         paddingBottom: 1,
         borderColor: c.line,
         backgroundColor: c.card,
-      }}
+      }, inset && { marginHorizontal: 14, borderWidth: 1, borderRadius: 18, paddingTop: 3, paddingBottom: 3 }]}
     >
       {(Object.keys(tabs) as (keyof typeof tabs)[]).map((t) => {
         const Icon = tabs[t];
@@ -43,27 +44,27 @@ export function LibraryTabs({
           <ButtonSurface
             key={t}
             accessibilityRole="tab"
-            accessibilityState={{ selected: tab === t }}
+            accessibilityState={{ selected: activeTab === t }}
             onPress={() => onSelect(t)}
             style={{
               flex: 1,
-              minHeight: 48,
+              minHeight: inset ? 44 : 48,
               justifyContent: "center",
               borderRadius: 12,
-              backgroundColor: tab === t ? c.tint : "transparent",
+              backgroundColor: activeTab === t ? c.tint : "transparent",
               gap: 3,
               alignItems: "center",
             }}
           >
             <Icon
-              size={20}
-              strokeWidth={tab === t ? 2.5 : 1.7}
-              color={tab === t ? c.accent : c.muted}
+              size={inset ? 18 : 20}
+              strokeWidth={activeTab === t ? 2.5 : 1.7}
+              color={activeTab === t ? c.accent : c.muted}
             />
             <Text
               style={{
                 fontSize: 11,
-                color: tab === t ? c.accent : c.muted,
+                color: activeTab === t ? c.accent : c.muted,
                 fontFamily: fonts.medium,
               }}
             >

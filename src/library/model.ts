@@ -1,6 +1,8 @@
 export type Kind =
   "folder" | "document" | "image" | "video" | "audio" | "other";
 export interface Entry {
+  backupWhileCharging?: boolean;
+  backupVersion?: string;
   deletionPending?: boolean;
   owner?: string;
   sharingSummary?: string;

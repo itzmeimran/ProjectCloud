@@ -2,6 +2,9 @@ package app.cloudspace.storage
 
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import java.util.UUID
 
 class CloudStorageModule : Module() {
@@ -19,6 +22,25 @@ class CloudStorageModule : Module() {
         }
         OnStopObserving { Transfers.onUploadProgress = null }
         OnDestroy { Transfers.onUploadProgress = null }
+        AsyncFunction("galleryChildren") { account: String, tree: String, parent: String? ->
+            requireAccount(account)
+            val root = Uri.parse(tree)
+            require(root.scheme == "content" && DocumentsContract.isTreeUri(root))
+            val directory = parent ?: DocumentsContract.getTreeDocumentId(root)
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(root, directory)
+            val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
+                Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
+            val rows = mutableListOf<Map<String, Any>>()
+            requireNotNull(context.contentResolver.query(children, columns, null, null, null)).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0)
+                    rows.add(mapOf("id" to id, "uri" to DocumentsContract.buildDocumentUriUsingTree(root, id).toString(),
+                        "name" to (cursor.getString(1) ?: id), "mime" to (cursor.getString(2) ?: ""),
+                        "size" to cursor.getLong(3), "modified" to cursor.getLong(4)))
+                }
+            }
+            rows
+        }
         AsyncFunction("enqueue") { request: String -> requireAccount(org.json.JSONObject(request).getString("account")); Transfers.enqueue(context, request) }
         AsyncFunction("setConcurrency") { account: String, limit: Int ->
             requireAccount(account)
