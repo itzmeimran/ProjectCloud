@@ -19,9 +19,11 @@ export function LibraryTabs({
   tab,
   onSelect,
   inset = false,
+  compact = false,
 }: {
   tab: Tab;
   inset?: boolean;
+  compact?: boolean;
   onSelect: (tab: keyof typeof tabs) => void;
 }) {
   const c = useColors();
@@ -36,7 +38,8 @@ export function LibraryTabs({
         paddingBottom: 1,
         borderColor: c.line,
         backgroundColor: c.card,
-      }, inset && { marginHorizontal: 14, borderWidth: 1, borderRadius: 18, paddingTop: 3, paddingBottom: 3 }]}
+      }, (inset || compact) && { marginHorizontal: 14, borderWidth: 1, borderRadius: 18, paddingTop: 3, paddingBottom: 3 },
+      compact && { marginBottom: 2, paddingTop: 1, paddingBottom: 1 }]}
     >
       {(Object.keys(tabs) as (keyof typeof tabs)[]).map((t) => {
         const Icon = tabs[t];
@@ -48,7 +51,7 @@ export function LibraryTabs({
             onPress={() => onSelect(t)}
             style={{
               flex: 1,
-              minHeight: inset ? 44 : 48,
+              minHeight: inset || compact ? 44 : 48,
               justifyContent: "center",
               borderRadius: 12,
               backgroundColor: activeTab === t ? c.tint : "transparent",
@@ -57,13 +60,13 @@ export function LibraryTabs({
             }}
           >
             <Icon
-              size={inset ? 18 : 20}
+              size={compact ? 17 : inset ? 18 : 20}
               strokeWidth={activeTab === t ? 2.5 : 1.7}
               color={activeTab === t ? c.accent : c.muted}
             />
             <Text
               style={{
-                fontSize: 11,
+                fontSize: compact ? 10 : 11,
                 color: activeTab === t ? c.accent : c.muted,
                 fontFamily: fonts.medium,
               }}

@@ -8,23 +8,24 @@ import { StorageRain } from "../library/StorageRain";
 import { Props } from "../routes";
 import { Action, brand, Label, layout, useColors } from "../ui";
 
-export function ProfilePageFrame({ navigation, children }: {
+export function ProfilePageFrame({ navigation, children, compact = false }: {
   navigation: Props<"Utility">["navigation"];
   children: ReactNode;
+  compact?: boolean;
 }) {
   const c = useColors();
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
       <Backdrop />
       <StorageRain />
-      <View style={[layout.row, { paddingHorizontal: 18, minHeight: 54 }]}>
+      <View style={[layout.row, { paddingHorizontal: 18, minHeight: 54 }, compact && { paddingHorizontal: 12, minHeight: 44, gap: 4 }]}>
         <Action iconOnly plain title="Back" icon={ChevronLeft} onPress={navigation.goBack} />
-        <View style={{ flex: 1 }}><Label size={16} strong>{brand}</Label></View>
+        <View style={{ flex: 1 }}><Label size={compact ? 14 : 16} strong>{brand}</Label></View>
         <Action iconOnly plain title="Notifications" icon={Bell}
           onPress={() => navigation.push("Utility", { page: "Notifications" })} />
       </View>
       {children}
-      <LibraryTabs tab="Profile" onSelect={tab => navigation.reset({ index: 0, routes: [{ name: "Workspace", params: { tab } }] })} />
+      <LibraryTabs tab="Profile" compact={compact} onSelect={tab => navigation.reset({ index: 0, routes: [{ name: "Workspace", params: { tab } }] })} />
     </SafeAreaView>
   );
 }

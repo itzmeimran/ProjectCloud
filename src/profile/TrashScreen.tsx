@@ -41,7 +41,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
   };
 
   return (
-    <ProfilePageFrame navigation={navigation}>
+    <ProfilePageFrame navigation={navigation} compact>
       <FlatList
         style={styles.list}
         contentContainerStyle={styles.content}
@@ -70,7 +70,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
                 </View>
               </View>
             ) : library.entries.length > 0 && (
-              <ButtonSurface style={styles.emptyLink} onPress={() => confirm(
+              <ButtonSurface style={styles.emptyLink} hitSlop={{ top: 10, bottom: 2 }} onPress={() => confirm(
                 "Empty trash?",
                 "All trashed items will be scheduled for permanent deletion.",
                 () => emptyTrash().catch(report),
@@ -109,7 +109,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
               ]}
             >
               <View style={[styles.tile, { backgroundColor: c.tint }]}>
-                <Trash2 size={18} color={c.accent} strokeWidth={1.8} />
+                <Trash2 size={16} color={c.accent} strokeWidth={1.8} />
               </View>
               <View style={styles.rowText}>
                 <Label size={13} strong lines={1}>{item.name}</Label>
@@ -139,16 +139,16 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
 
 const styles = StyleSheet.create({
   list: { flex: 1 },
-  content: { width: "100%", maxWidth: 800, alignSelf: "center", paddingHorizontal: 22, paddingTop: 12, paddingBottom: 12 },
-  intro: { marginTop: 12, marginBottom: 16 },
+  content: { width: "100%", maxWidth: 800, alignSelf: "center", paddingHorizontal: 18, paddingTop: 12, paddingBottom: 12 },
+  intro: { marginTop: 10, marginBottom: 12 },
   emptyLink: { alignSelf: "flex-start", minHeight: 34, justifyContent: "center" },
-  linkText: { fontFamily: fonts.bold, fontSize: 12 },
+  linkText: { fontFamily: fonts.bold, fontSize: 11, includeFontPadding: false },
   selection: { gap: 4, marginBottom: 8 },
   selectionActions: { ...layout.row, flexWrap: "wrap", gap: 4 },
   empty: { alignItems: "center", gap: 8, padding: 24, borderWidth: 1, borderRadius: 14 },
-  row: { ...layout.row, gap: 10, paddingHorizontal: 11, paddingVertical: 8, borderWidth: 1, borderBottomWidth: 0 },
-  firstRow: { borderTopLeftRadius: 14, borderTopRightRadius: 14 },
-  lastRow: { borderBottomLeftRadius: 14, borderBottomRightRadius: 14, borderBottomWidth: 1 },
-  tile: { width: 58, height: 58, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  row: { ...layout.row, gap: 8, paddingHorizontal: 9, paddingVertical: 7, borderWidth: 1, borderBottomWidth: 0 },
+  firstRow: { borderTopLeftRadius: 12, borderTopRightRadius: 12 },
+  lastRow: { borderBottomLeftRadius: 12, borderBottomRightRadius: 12, borderBottomWidth: 1 },
+  tile: { width: 49, height: 49, borderRadius: 9, alignItems: "center", justifyContent: "center" },
   rowText: { flex: 1, minWidth: 0, gap: 2 },
 });
