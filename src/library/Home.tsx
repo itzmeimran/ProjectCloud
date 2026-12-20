@@ -218,7 +218,7 @@ export function StorageCard({
   const { width, fontScale } = useWindowDimensions();
   const diameter = Math.min(100, Math.round(width * 0.265));
   const stack = width < 325 || fontScale > 1.35;
-  const { segments, used } = React.useMemo(() => {
+  const { categories, legend, used } = React.useMemo(() => {
     const owned = inventory ?? [];
     const live = new Set(activeFiles(owned));
     const groups = {
@@ -232,17 +232,27 @@ export function StorageCard({
     for (const f of owned) {
       if (f.kind !== "folder") groups[live.has(f) ? f.kind : "trash"].bytes += f.size;
     }
-    const breakdown = Object.values(groups);
-    const known = breakdown.reduce((sum, group) => sum + group.bytes, 0);
+    const categories = Object.values(groups);
+    const known = categories.reduce((sum, group) => sum + group.bytes, 0);
     const reserved = Math.max(0, Math.round(plan * 1e9) - committed - available);
-    if (committed > known) breakdown.push({ label: "Uncategorized", color: "#596680", bytes: committed - known });
-    if (reserved) breakdown.push({ label: "Reserved", color: "#ae7735", bytes: reserved });
-    breakdown.push({ label: "Free", color: c.line, bytes: available });
-    return { segments: breakdown, used: committed };
+    if (committed > known) categories.push({ label: "Uncategorized", color: "#596680", bytes: committed - known });
+    const legend = [...categories];
+    if (reserved) legend.push({ label: "Reserved", color: "#ae7735", bytes: reserved });
+    legend.push({ label: "Free", color: c.line, bytes: available });
+    return { categories, legend, used: committed };
   }, [inventory, committed, available, plan, c.line]);
-  const total = segments.reduce((sum, segment) => sum + segment.bytes, 0);
+  const total = categories.reduce((sum, category) => sum + category.bytes, 0);
   const usedGB = used >= 1e9 ? (used / 1e9).toFixed(1) + " GB" : formatSize(used);
+  const arcs = [];
   let angle = -Math.PI / 2;
+  for (const category of categories) {
+    if (!category.bytes || !total) continue;
+    const start = angle;
+    const sweep = 2 * Math.PI * category.bytes / total;
+    angle += sweep;
+    arcs.push({ ...category, start, sweep, end: angle });
+  }
+  const point = (a: number) => (51 + 46 * Math.cos(a)) + " " + (51 + 46 * Math.sin(a));
   return (
     <View style={[styles.storage, { backgroundColor: c.card, borderColor: c.line }]}>
       <View style={layout.row}>
@@ -254,17 +264,11 @@ export function StorageCard({
       </View>
       <View style={[styles.chartRow, stack && { flexDirection: "column" }]}>
         <View style={{ width: diameter, height: diameter }}>
-          <Svg width={diameter} height={diameter} viewBox="0 0 102 102" accessibilityLabel="Storage usage by file type and free space">
+          <Svg width={diameter} height={diameter} viewBox="0 0 102 102" accessibilityLabel="Storage used by file type">
             <Circle cx={51} cy={51} r={46} stroke={c.line} strokeWidth={8} fill="none" />
-            {segments.map(({ label: key, color, bytes }) => {
-              if (!bytes || !total) return null;
-              const start = angle;
-              const sweep = 2 * Math.PI * bytes / total;
-              angle += sweep;
-              if (key === "Free") return null;
+            {arcs.map(({ label: key, color, bytes, start, sweep, end }) => {
               if (bytes === total) return <Circle key={key} cx={51} cy={51} r={46} stroke={color} strokeWidth={8} fill="none" />;
-              const point = (a: number) => (51 + 46 * Math.cos(a)) + " " + (51 + 46 * Math.sin(a));
-              return <Path key={key} d={`M ${point(start)} A 46 46 0 ${sweep > Math.PI ? 1 : 0} 1 ${point(angle)}`}
+              return <Path key={key} d={`M ${point(start)} A 46 46 0 ${sweep > Math.PI ? 1 : 0} 1 ${point(end)}`}
                 stroke={color} strokeWidth={8} fill="none" />;
             })}
           </Svg>
@@ -274,7 +278,7 @@ export function StorageCard({
           </View>
         </View>
         <View style={[styles.legend, stack && { width: "100%", flex: 0 }]}>
-          {segments.map(({ label: title, color, bytes }) => (
+          {legend.map(({ label: title, color, bytes }) => (
             <View key={title} style={styles.legendItem}>
               <View style={[styles.dot, { backgroundColor: color }]} />
               <View style={{ flex: 1 }}>

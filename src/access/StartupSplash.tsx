@@ -8,9 +8,11 @@ const indicatorWidth = 56;
 export function StartupSplash({
   fontsLoaded,
   reduceMotion,
+  onLayout,
 }: {
   fontsLoaded: boolean;
   reduceMotion: boolean;
+  onLayout: () => void;
 }) {
   const [position] = useState(() => new Animated.Value(-indicatorWidth));
 
@@ -31,7 +33,7 @@ export function StartupSplash({
   }, [position, reduceMotion]);
 
   return (
-    <View style={styles.screen}>
+    <View style={styles.screen} onLayout={onLayout}>
       <StatusBar barStyle="dark-content" />
       <View style={styles.content}>
         <Svg width={90} height={68} viewBox="0 0 90 68" accessible={false}>

@@ -44,10 +44,12 @@ function Shell() {
     Jakarta800: require("./src/assets/Jakarta800.ttf"),
   });
   const [showStartup, setShowStartup] = useState(true);
+  const [startupLaidOut, setStartupLaidOut] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setShowStartup(false), 650);
+    if (!startupLaidOut) return;
+    const timer = setTimeout(() => setShowStartup(false), 1200);
     return () => clearTimeout(timer);
-  }, []);
+  }, [startupLaidOut]);
   useEffect(() => {
     nativeMedia?.clearTemporary().catch(report);
     return observeSession();
@@ -70,13 +72,14 @@ function Shell() {
     return () => clearInterval(timer);
   }, [ready, running, signed, mediaAccount]);
   const locked = useWorkspace((s) => s.locked);
+  const showingSplash = showStartup || (!locked && !error && (!ready || (!fonts && !fontError)));
   const requestedNotifications = useRef(false);
   useEffect(() => {
     if (Platform.OS !== "android" || Number(Platform.Version) < 33 ||
-        showStartup || !ready || !signed || locked || !mediaAccount || requestedNotifications.current) return;
+        showingSplash || !ready || !signed || locked || !mediaAccount || requestedNotifications.current) return;
     requestedNotifications.current = true;
     void PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS).catch(report);
-  }, [showStartup, ready, signed, locked, mediaAccount]);
+  }, [showingSplash, ready, signed, locked, mediaAccount]);
   useEffect(() => {
     if (!mediaAccount || locked) return;
     let active = true;
@@ -132,8 +135,8 @@ function Shell() {
     return () => { active = false; };
   }, [pendingLink,signed,locked,ready,navReady,mediaAccount,nav]);
   const challenge = useWorkspace((s) => s.challenge);
-  if (showStartup || (!locked && !error && (!ready || (!fonts && !fontError))))
-    return <StartupSplash fontsLoaded={fonts} reduceMotion={reduceMotion} />;
+  if (showingSplash)
+    return <StartupSplash fontsLoaded={fonts} reduceMotion={reduceMotion} onLayout={() => setStartupLaidOut(true)} />;
 
   if (locked)
     return (
