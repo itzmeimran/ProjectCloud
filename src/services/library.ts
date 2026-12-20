@@ -153,19 +153,19 @@ export function useLibraryPage(query: Query, enabled = true) {
     let active = true;
     let retries = 0;
     let timer: ReturnType<typeof setTimeout>;
+    let controller: AbortController | undefined;
     const load = async () => {
+      const attempt = new AbortController();
+      controller = attempt;
+      const deadline = setTimeout(() => attempt.abort(), 10000);
       try {
         const { data, error } = await api.rpc(browseRpc, {
           ...JSON.parse(key),
           page_start: offset,
           page_size: 51,
-        });
-        if (active && error && retries < 2 &&
-            (!error.code || /fetch|network|timeout|connection/i.test(error.message) || error.code === "57014")) {
-          timer = setTimeout(load, 400 * ++retries);
-          return;
-        }
-        if (error) throw Error(error.message);
+        }).abortSignal(attempt.signal);
+        if (!active) return;
+        if (error) throw error;
         if (active && offset && !data.length) {
           setPosition({ key, offset: Math.max(0, offset - 50) });
           return;
@@ -181,19 +181,31 @@ export function useLibraryPage(query: Query, enabled = true) {
           setResult(page);
         }
       } catch (e) {
-        if (active)
-          setResult({
-            request,
-            entries: [],
-            more: false,
-            error: e instanceof Error ? e.message : "Library unavailable",
-          });
+        if (!active) return;
+        const failure = e as { code?: string; message?: string } | null;
+        const transient = attempt.signal.aborted || !failure?.code ||
+          failure.code === "57014" || /fetch|network|timeout|connection/i.test(failure.message ?? "");
+        if (retries < 2 && transient) {
+          timer = setTimeout(load, 400 * ++retries);
+          return;
+        }
+        setResult({
+          request,
+          entries: [],
+          more: false,
+          error: attempt.signal.aborted
+            ? "Loading files timed out. Check your connection and try again."
+            : failure?.message ?? "Library unavailable.",
+        });
+      } finally {
+        clearTimeout(deadline);
       }
     };
     const refresh = sharedPage ? setInterval(() => { if (active) invalidateLibrary(); }, 30000) : undefined;
     timer = setTimeout(load, query.term ? 250 : 0);
     return () => {
       active = false;
+      controller?.abort();
       clearTimeout(timer); clearInterval(refresh);
     };
   }, [key, request, enabled, offset, query.term, cacheable, revision, sharedPage, browseRpc]);

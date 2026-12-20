@@ -18,6 +18,7 @@
     },
     "plugins": [
       "./plugins/with-secure-android",
+      "expo-dev-client",
       ["expo-video", { "supportsBackgroundPlayback": true }],
       "expo-local-authentication",
       [

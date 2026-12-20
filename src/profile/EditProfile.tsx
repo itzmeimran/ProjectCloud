@@ -3,11 +3,11 @@ import { Alert, Image, Platform, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { ImagePlus, Save } from "lucide-react-native";
 import type { Props } from "../routes";
-import { Action, Field, Label, layout, report, useColors } from "../ui";
+import { Action, Field, Label, layout, useColors } from "../ui";
 import { api, checked, withIdentity } from "../services/supabase";
 import { useWorkspace, workspace } from "../services/workspace";
 import { Avatar } from "./Avatar";
-import { preparePhoto, discardPhoto } from "./photo";
+import { maxPhotoBytes, photoTypes, type PhotoType, uploadProfilePhoto } from "./profilePhoto";
 import { ProfilePage } from "./ProfilePage";
 
 export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">) {
@@ -17,40 +17,43 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
   const [email, setEmail] = useState(profile.email ?? "");
   const [current, setCurrent] = useState("");
   const [code, setCode] = useState("");
-  const [draft, setDraft] = useState<string>();
+  const [draft, setDraft] = useState<{ uri: string; type: PhotoType }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const changingEmail = email.trim() !== profile.email;
   React.useEffect(
     () => () => {
-      if (Platform.OS === "web" && draft?.startsWith("blob:"))
-        URL.revokeObjectURL(draft);
+      if (Platform.OS === "web" && draft?.uri.startsWith("blob:"))
+        URL.revokeObjectURL(draft.uri);
     },
     [draft],
   );
   async function choosePhoto() {
+    setBusy(true);
+    let candidate: string | undefined;
     try {
-      const types = ["image/jpeg", "image/png", "image/webp"];
+      const types = [...new Set(Object.values(photoTypes))].filter(type => type !== undefined);
       const result = await DocumentPicker.getDocumentAsync({
         type: types,
         base64: false,
+        copyToCacheDirectory: true,
       });
       if (result.canceled) return;
       const file = result.assets[0];
-      if (
-        (file.mimeType
-          ? !types.includes(file.mimeType)
-          : !/\.(jpe?g|png|webp)$/i.test(file.name)) ||
-        (file.size ?? 0) > 10 * 1024 * 1024
-      )
+      candidate = file.uri;
+      const type = types.find(type => type === file.mimeType) ??
+        photoTypes[file.name.split(".").pop()?.toLowerCase() ?? ""];
+      if (!type || (file.size ?? 0) > maxPhotoBytes)
         throw Error("Choose a JPG, PNG or WebP up to 10 MB.");
-      setBusy(true);
       await Image.getSize(file.uri);
-      setDraft(file.uri);
+      setDraft({ uri: file.uri, type });
+      candidate = undefined;
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not open this picture.");
     } finally {
+      if (Platform.OS === "web" && candidate?.startsWith("blob:"))
+        URL.revokeObjectURL(candidate);
       setBusy(false);
     }
   }
@@ -58,9 +61,8 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
     const account = profile.mediaAccount;
     if (!account || busy) return;
     setBusy(true);
-    let avatar;
+    setError("");
     try {
-      avatar = draft ? await preparePhoto(draft) : undefined;
       const requireAccount = () => {
         const current = useWorkspace.getState();
         if (current.mediaAccount !== account || current.locked)
@@ -73,28 +75,31 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
         });
       }
       requireAccount();
-      checked(
-        await api
-          .from("cloud_profiles")
-          .update({ display_name: name.trim() })
-          .eq("user_id", account)
-          .select("user_id")
-          .single(),
-      );
-      requireAccount();
-      await workspace.preferences({
-        name: name.trim(),
-        ...(avatar ? { avatar } : {}),
-      });
+      if (name.trim() !== profile.name) {
+        checked(
+          await api
+            .from("cloud_profiles")
+            .update({ display_name: name.trim() })
+            .eq("user_id", account)
+            .select("user_id")
+            .single(),
+        );
+        requireAccount();
+        await workspace.preferences({ name: name.trim() });
+      }
+      if (draft) {
+        requireAccount();
+        const cloudAvatar = await uploadProfilePhoto(account, draft.uri, draft.type);
+        requireAccount();
+        useWorkspace.setState({ cloudAvatar });
+      }
     } catch (e) {
-      discardPhoto(avatar);
-      setBusy(false);
-      report(e);
+      setError(e instanceof Error ? e.message : "Could not save your profile.");
       return;
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
     if (navigation.isFocused()) navigation.goBack();
-    if (avatar) discardPhoto(profile.avatar);
     if (email.trim() !== profile.email)
       Alert.alert(
         "Check your email",
@@ -106,13 +111,12 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
     <ProfilePage title="Edit profile" navigation={navigation}>
       <View style={panel}>
         <View style={[layout.row, { flexWrap: "wrap" }]}>
-          <Avatar name={name} uri={draft ?? profile.avatar} size={64} />
+          <Avatar name={name} uri={draft?.uri ?? profile.cloudAvatar ?? profile.avatar} size={64} />
           <View style={{ flexGrow: 1, flexBasis: 160, gap: 6 }}>
             <Action outline icon={ImagePlus} title="Change photo" disabled={busy} onPress={choosePhoto} />
             <Label muted size={12}>JPG, PNG or WebP, up to 10 MB.</Label>
           </View>
         </View>
-        {!!error && <Label>{error}</Label>}
       </View>
       <View style={[...panel, { gap: 16 }]}>
         <Field hint="Name" value={name} onChangeText={text => setName(text.slice(0, 50))} />
@@ -123,6 +127,7 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
           <Label muted size={13}>Confirm your new address using the verification email.</Label>
         </>}
       </View>
+      {!!error && <Label>{error}</Label>}
       <Action primary icon={Save} title={busy ? "Please wait…" : "Save changes"} onPress={saveProfile}
         disabled={busy || !name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim()) ||
           (changingEmail && (!current || (profile.twoFactor && !code.trim())))} />

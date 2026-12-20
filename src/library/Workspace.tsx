@@ -105,7 +105,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     ([key, v]) => v !== empty[key as keyof Criteria] && v != null,
   ).length;
   const name = useWorkspace((s) => s.name);
-  const avatar = useWorkspace((s) => s.avatar);
+  const avatar = useWorkspace((s) => s.cloudAvatar ?? s.avatar);
 
   const [query, setQuery] = useState(""),
     [search, setSearch] = useState(!!route.params.search),
@@ -212,6 +212,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     tab !== "Profile",
   );
   const path = usePath(folder);
+  const homeLoadError = recent.error || favorites.error;
   const mediaAccount=useWorkspace(s=>s.mediaAccount);
   const listing = useMemo(() =>
     tab === "Home"
@@ -667,7 +668,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           initialNumToRender={8}
           refreshing={page.busy}
           onRefresh={page.refresh}
-          ListFooterComponent={<PageNavigation page={page} />}
+          ListFooterComponent={
+            <PageNavigation page={tab === "Home" && homeLoadError ? { ...page, error: homeLoadError } : page} />
+          }
           keyExtractor={(r) => r.items[0].id}
           ListHeaderComponent={header}
           contentContainerStyle={{

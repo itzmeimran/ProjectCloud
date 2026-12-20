@@ -27,6 +27,7 @@ export function ImageStage({
   placeholder,
   name,
   step,
+  retrySource,
 }: {
   source: ImageSourcePropType;
   toggle?: () => void;
@@ -35,6 +36,7 @@ export function ImageStage({
   placeholder?: React.ReactNode;
   name: string;
   step: (n: number) => void;
+  retrySource?: () => void;
 }) {
   const frame = useRef({ width: 1, height: 1 });
   const dimensions = useRef<Size | undefined>(undefined);
@@ -166,6 +168,7 @@ export function ImageStage({
   }
   const failure = (
     <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+      {placeholder && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: 0.4 }]}>{placeholder}</View>}
       {toggle && (
         <ButtonSurface
           accessibilityLabel="Toggle photo controls"
@@ -174,7 +177,7 @@ export function ImageStage({
         />
       )}
       <View pointerEvents="none">
-        <Text style={{ color: "white" }}>Image unavailable.</Text>
+        <Text style={{ color: "white" }}>Could not load the full image.</Text>
       </View>
       <Action
         overlay
@@ -182,7 +185,8 @@ export function ImageStage({
         title="Retry"
         onPress={() => {
           setError(false);
-          retry(attempt + 1);
+          if (retrySource) retrySource();
+          else retry(attempt + 1);
         }}
       />
     </View>

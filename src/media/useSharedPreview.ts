@@ -1,15 +1,15 @@
 import { useEffect, useState } from "react";
 import type { Entry } from "../library/model";
 import { sharedDetail } from "../services/sharing";
-import { useMediaAccount } from "./session";
+import { useWorkspace } from "../services/workspace";
 
 // A recipient preview starts with fresh authorization. Unmount its media source
 // when the lease ends, including while a recheck is offline or pending.
-export function useSharedPreview(file?: Entry) {
-  const account = useMediaAccount();
+export function useSharedPreview(file?: Entry, attempt = 0) {
+  const account = useWorkspace(state => state.mediaAccount);
   const id = file?.shared === "with" ? file.id : undefined;
-  const key = JSON.stringify([account, id]);
-  const [allowed, setAllowed] = useState("");
+  const key = JSON.stringify([account, id, attempt]);
+  const [permission, setPermission] = useState<{ key: string; allowed: boolean }>();
   useEffect(() => {
     if (!account || !id) return;
     let active = true;
@@ -19,19 +19,19 @@ export function useSharedPreview(file?: Entry) {
       try {
         const detail = await sharedDetail(id!);
         if (active) {
-          setAllowed(key);
+          setPermission({ key, allowed: true });
           const remaining = detail.expiresAt
             ? Date.parse(detail.expiresAt) - Date.now()
             : 30000;
           const lease = Math.max(1, Math.min(30000, remaining));
           clearTimeout(deadline);
           deadline = setTimeout(() => {
-            if (active) setAllowed("");
+            if (active) setPermission({ key, allowed: false });
           }, lease);
           timer = setTimeout(check, Math.max(1000, lease - 5000));
         }
       } catch {
-        if (active) setAllowed("");
+        if (active) setPermission({ key, allowed: false });
       }
     }
     void check();
@@ -41,5 +41,9 @@ export function useSharedPreview(file?: Entry) {
       clearTimeout(deadline);
     };
   }, [account, id, key]);
-  return !id || allowed === key ? file : undefined;
+  const current = permission?.key === key ? permission : undefined;
+  return {
+    file: !id || current?.allowed ? file : undefined,
+    pending: !!id && !!account && !current,
+  };
 }

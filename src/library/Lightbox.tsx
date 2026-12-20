@@ -1,9 +1,9 @@
-import { nativeMedia } from "../media/native";
+import { supportsCloudPreview } from "../media/useRemoteOriginal";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { ImageStage } from "../media/ImageStage";
 import { manage } from "../services/library";
 import React, { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Platform, View, Text, ScrollView, StatusBar } from "react-native";
+import { ActivityIndicator, View, Text, ScrollView, StatusBar } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   X,
@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   RotateCw,
+  RotateCcw,
   Download,
   Share2,
   Trash2,
@@ -28,10 +29,14 @@ export function Lightbox({
   file,
   photos,
   navigation,
+  sourceFailed,
+  retrySource,
 }: {
   file: Entry;
   photos: Entry[];
   navigation: Props<"Preview">["navigation"];
+  sourceFailed: boolean;
+  retrySource: () => void;
 }) {
   const account = useWorkspace((s) => s.mediaAccount);
   const [visible, setVisible] = useState(false);
@@ -41,6 +46,7 @@ export function Lightbox({
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
   const source = picture(file);
+  const cloudPhoto = !!file.owner && !file.trashed && !file.deletionPending;
   const index = photos.findIndex((p) => p.id === file.id);
   const [menu, open] = useState<"actions" | "share" | null>(null),
     [toast, notify] = useState(""),
@@ -86,6 +92,7 @@ export function Lightbox({
           step={(n) => go(index + n)}
           toggle={toggle}
           reduceMotion={reduceMotion}
+          retrySource={file.uri?.includes(".privateMedia/") ? retrySource : undefined}
         />
       ) : (
         <ButtonSurface
@@ -93,10 +100,18 @@ export function Lightbox({
           onPress={toggle}
           accessibilityLabel="Toggle photo controls"
         >
-          {nativeMedia && Platform.OS === "android" && Number(Platform.Version) >= 26 &&
-            file.owner && account && !file.uri && !file.trashed && !file.deletionPending ? (
+          {cloudPhoto && supportsCloudPreview && account && !sourceFailed ? (
             <ActivityIndicator accessibilityLabel="Loading photo" size="large" color="white" />
-          ) : <Text style={{ color: "white", textAlign: "center" }}>Image unavailable.</Text>}
+          ) : (
+            <View style={{ alignItems: "center", gap: 12, paddingHorizontal: 20 }}>
+              <Text style={{ color: "white", textAlign: "center" }}>
+                {cloudPhoto && !supportsCloudPreview
+                  ? "Open this photo in the CloudSpace Android development build or APK."
+                  : "Could not load this image."}
+              </Text>
+              {sourceFailed && <Action overlay icon={RotateCcw} title="Retry" onPress={retrySource} />}
+            </View>
+          )}
         </ButtonSurface>
       )}
       {visible && (

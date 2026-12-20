@@ -38,7 +38,7 @@ export function Account({ go }: { go: (p: Destination) => void }) {
   const c = useColors();
   const email = useWorkspace((s) => s.email ?? "");
   const name = useWorkspace((s) => s.name);
-  const avatar = useWorkspace(s => s.avatar);
+  const avatar = useWorkspace(s => s.cloudAvatar ?? s.avatar);
   const groups = [
     {
       title: "Account",

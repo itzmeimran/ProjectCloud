@@ -11,6 +11,7 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Access } from "./src/access/Access";
 import { StartupSplash } from "./src/access/StartupSplash";
+import { getProfilePhoto, photoUrlLifetime } from "./src/profile/profilePhoto";
 import { Workspace } from "./src/library/Workspace";
 import { useReducedMotion } from "./src/library/StorageRain";
 import { Preview } from "./src/library/Preview";
@@ -69,6 +70,27 @@ function Shell() {
     return () => clearInterval(timer);
   }, [ready, running, signed, mediaAccount]);
   const locked = useWorkspace((s) => s.locked);
+  useEffect(() => {
+    if (!mediaAccount || locked) return;
+    let active = true;
+    async function refreshPhoto() {
+      const previous = useWorkspace.getState().cloudAvatar;
+      try {
+        const cloudAvatar = await getProfilePhoto(mediaAccount!);
+        const current = useWorkspace.getState();
+        if (active && current.mediaAccount === mediaAccount && current.cloudAvatar === previous)
+          useWorkspace.setState({ cloudAvatar });
+      } catch {
+        // Accounts without a cloud photo keep their local photo or initials.
+      }
+    }
+    void refreshPhoto();
+    const timer = setInterval(refreshPhoto, (photoUrlLifetime - 60) * 1000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [locked, mediaAccount]);
   useEffect(() => {
     if (ready && signed && !locked && mediaAccount) return observeSentUploads(mediaAccount);
   }, [ready, signed, locked, mediaAccount]);

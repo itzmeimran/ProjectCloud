@@ -98,6 +98,7 @@ function clear() {
     mediaAccount:undefined,
     mediaNeighbors:undefined,
     preview: undefined,
+    cloudAvatar: undefined,
     avatar: undefined,
     fileMode: undefined,
     photoMode: undefined,
@@ -111,6 +112,7 @@ function clear() {
 }
 
 interface Workspace extends Snapshot {
+  cloudAvatar?: string;
   preview?: Entry;
   mediaNeighbors?: Entry[];
   mediaAccount?: string;
@@ -480,7 +482,11 @@ async function validate() {
       saved.searches = [];
       await queue;
       const raw = await AsyncStorage.getItem(cacheKey(user.id));
-      if (raw) saved = localData({ ...initial(), ...JSON.parse(raw) });
+      try {
+        if (raw) saved = localData({ ...initial(), ...JSON.parse(raw) });
+      } catch {
+        // A device-cache error must not prevent the verified cloud account from loading.
+      }
       const { data, error } = await api
         .from("cloud_preferences")
         .select("file_mode,photo_mode")

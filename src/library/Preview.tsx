@@ -18,6 +18,7 @@ import {
   FileText,
   Heart,
   Maximize,
+  RotateCcw,
   Share2,
   Trash2,
 } from "lucide-react-native";
@@ -38,7 +39,17 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         ? preview
         : (neighbors?.find((x) => x.id === route.params.id) ??
           live.find((x) => x.id === route.params.id));
-  const f = useRemoteOriginal(useLocalOriginal(useSharedPreview(selected)));
+  const [reload, setReload] = useState({ id: route.params.id, attempt: 0 });
+  const attempt = reload.id === route.params.id ? reload.attempt : 0;
+  const shared = useSharedPreview(selected, attempt);
+  const { file: f, failed: sourceFailed, discard } = useRemoteOriginal(
+    useLocalOriginal(shared.file),
+    attempt,
+  );
+  const retrySource = () => {
+    discard();
+    setReload({ id: route.params.id, attempt: attempt + 1 });
+  };
   const [menu, setMenu] = useState<"actions" | "share" | null>(null);
   const video = useRef<VideoView>(null);
   const document = !!f && (f.kind === "document" || isPdf(f));
@@ -64,7 +75,8 @@ export function Preview({ route, navigation }: Props<"Preview">) {
   if (!f)
     return (
       <Page>
-        <Label>File unavailable.</Label>
+        <Label>{shared.pending ? "Checking access…" : "File unavailable."}</Label>
+        {selected?.shared === "with" && !shared.pending && <Action icon={RotateCcw} title="Retry" onPress={retrySource} />}
         <Action
           icon={ChevronLeft}
           title="Back to library"
@@ -78,6 +90,8 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         file={f}
         photos={neighbors?.some((x) => x.id === f.id) ? neighbors : [f]}
         navigation={navigation}
+        sourceFailed={sourceFailed}
+        retrySource={retrySource}
       />
     );
 
