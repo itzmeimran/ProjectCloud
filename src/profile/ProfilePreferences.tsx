@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { StyleSheet, Switch, Text, View } from "react-native";
+import { Linking, Platform, StyleSheet, Switch, Text, View } from "react-native";
 import { Check } from "lucide-react-native";
 import { chooseGalleryMedia } from "../library/Controls";
 import { Import } from "../library/Import";
@@ -37,6 +37,9 @@ export function ProfilePreferences({ page, navigation }: {
         {toggle("Upload notifications", "Upload notifications", true)}
         {toggle("Sharing notifications", "Sharing notifications")}
         {toggle("Storage alerts", "Storage alerts")}
+        {Platform.OS === "android" && <ButtonSurface style={outline} onPress={() => Linking.openSettings().catch(report)}>
+          <Label size={14} strong>Open Android app settings</Label>
+        </ButtonSurface>}
       </ProfilePage>
     );
   }

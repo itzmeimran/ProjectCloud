@@ -46,6 +46,12 @@ object Transfers {
         progress[id] = Sample(generation, done, speed)
     }
 
+    @Synchronized internal fun notifyProgress(c: Context, id: String, generation: Int, done: Long) {
+        val job = read(c, id)
+        if (job.getInt("generation") == generation && job.getString("state") == "running")
+            TransferNotifications.progress(c, id, job, done)
+    }
+
     @Synchronized internal fun release(id: String) {
         progress.remove(id)
         running.remove(id)
@@ -178,13 +184,23 @@ object Transfers {
         job.put("state",state).put("generation",job.getInt("generation")+1)
         job.put("speed",0).remove("etaSeconds")
         save(c,id,job)
+        TransferNotifications.clear(c, id, job)
         schedule(c,id,job,ExistingWorkPolicy.REPLACE)
     }
 
     @Synchronized internal fun checkpoint(c: Context, id: String, job: JSONObject): Boolean {
-        if (read(c,id).getInt("generation") != job.getInt("generation")) return false
+        val previous = read(c,id)
+        if (previous.getInt("generation") != job.getInt("generation")) return false
         job.put("wifi", policies(c).getBoolean(job.getString("account"), job.getBoolean("wifi")))
         save(c,id,job)
+        val state = job.getString("state")
+        if ((state == "complete" || state == "failed") && previous.getString("state") != state) {
+            TransferNotifications.result(c, id, job)
+        } else if (state == "running" && (job.getLong("done") != previous.getLong("done") ||
+                job.getLong("total") != previous.getLong("total") ||
+                job.optBoolean("verifying") != previous.optBoolean("verifying"))) {
+            TransferNotifications.progress(c, id, job)
+        }
         return true
     }
 

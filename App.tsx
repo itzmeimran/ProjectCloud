@@ -1,14 +1,15 @@
 import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
 import { bindMediaSession, useMediaAccount } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
-import React, { useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
-import { Linking, ActivityIndicator, StatusBar, View } from "react-native";
+import { Linking, PermissionsAndroid, Platform, StatusBar } from "react-native";
 import { useFonts } from "expo-font";
 import { useNavigationContainerRef, NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Access } from "./src/access/Access";
+import { StartupSplash } from "./src/access/StartupSplash";
 import { Workspace } from "./src/library/Workspace";
 import { useReducedMotion } from "./src/library/StorageRain";
 import { Preview } from "./src/library/Preview";
@@ -39,6 +40,13 @@ function Shell() {
     Jakarta700: require("./src/assets/Jakarta700.ttf"),
     Jakarta800: require("./src/assets/Jakarta800.ttf"),
   });
+  const [showStartup, setShowStartup] = useState(true);
+  const [startupLaidOut, setStartupLaidOut] = useState(false);
+  useEffect(() => {
+    if (!startupLaidOut) return;
+    const timer = setTimeout(() => setShowStartup(false), 1200);
+    return () => clearTimeout(timer);
+  }, [startupLaidOut]);
   useEffect(() => {
     nativeMedia?.clearTemporary().catch(report);
     return observeSession();
@@ -61,6 +69,14 @@ function Shell() {
     return () => clearInterval(timer);
   }, [ready, running, signed, nativeAccount, mediaAccount]);
   const locked = useWorkspace((s) => s.locked);
+  const showingSplash = showStartup || (!locked && !error && (!ready || (!fonts && !fontError)));
+  const requestedNotifications = useRef(false);
+  useEffect(() => {
+    if (Platform.OS !== "android" || Number(Platform.Version) < 33 ||
+        showingSplash || !ready || !signed || locked || !mediaAccount || requestedNotifications.current) return;
+    requestedNotifications.current = true;
+    void PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS).catch(report);
+  }, [showingSplash, ready, signed, locked, mediaAccount]);
   useEffect(()=>()=>{nativeMedia?.clearTemporary().catch(report);},[mediaAccount,locked]);
   useEffect(() => bindMediaSession(locked ? undefined : mediaAccount), [mediaAccount, locked]);
   const nav = useNavigationContainerRef<Routes>();
@@ -92,6 +108,9 @@ function Shell() {
     return () => { active = false; };
   }, [pendingLink,signed,locked,ready,navReady,mediaAccount,nav]);
   const challenge = useWorkspace((s) => s.challenge);
+  if (showingSplash)
+    return <StartupSplash fontsLoaded={fonts} reduceMotion={reduceMotion} onLayout={() => setStartupLaidOut(true)} />;
+
   if (locked)
     return (
       <SafeAreaView style={layout.body}>
@@ -100,37 +119,16 @@ function Shell() {
         <Action icon={LogOut} title="Sign out" onPress={() => auth.logout().catch(report)} />
       </SafeAreaView>
     );
-  if (!ready || (!fonts && !fontError))
+  if (error && (!ready || (!fonts && !fontError)))
     return (
       <SafeAreaView style={[layout.body, { flex: 1, backgroundColor: c.bg }]}>
         <Label strong>{brand}</Label>
         <Label size={28} strong>
           Your workspace
         </Label>
-        {error ? (
-          <>
-            <Label>{error}</Label>
-            <Action icon={RotateCcw} title="Retry" onPress={() => workspace.load()} />
-            <Action
-              icon={LogOut}
-              title="Sign out"
-              onPress={() => auth.logout().catch(report)}
-            />
-          </>
-        ) : (
-          <View
-            style={[
-              layout.card,
-              {
-                height: 140,
-                backgroundColor: c.tint,
-                justifyContent: "center",
-              },
-            ]}
-          >
-            <ActivityIndicator color={c.accent} />
-          </View>
-        )}
+        <Label>{error}</Label>
+        <Action icon={RotateCcw} title="Retry" onPress={() => workspace.load()} />
+        <Action icon={LogOut} title="Sign out" onPress={() => auth.logout().catch(report)} />
       </SafeAreaView>
     );
   return (

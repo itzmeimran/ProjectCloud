@@ -25,6 +25,10 @@ class CloudStorageModule : Module() {
             Transfers.setConcurrency(context, account, limit)
         }
         AsyncFunction("setWifiOnly") { account: String, wifi: Boolean -> requireAccount(account); Transfers.setWifiOnly(context, account, wifi) }
+        AsyncFunction("setUploadNotifications") { account: String, enabled: Boolean ->
+            requireAccount(account)
+            TransferNotifications.setUploadsEnabled(context, account, enabled)
+        }
         AsyncFunction("command") { id: String, action: String -> requireJob(id); Transfers.command(context, id, action) }
         AsyncFunction("status") { id: String ->
             val job = Transfers.read(context, id)

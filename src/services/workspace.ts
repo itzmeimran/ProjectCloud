@@ -1,5 +1,5 @@
 import { withPlaybackPosition } from "../media/playbackPosition";
-import { setTransferConcurrency, setTransferWifiOnly, enqueueCopies, restoreQueue, enqueue, readQueue, controlQueue } from "./libraryQueue";
+import { setTransferConcurrency, setTransferWifiOnly, setUploadNotifications, enqueueCopies, restoreQueue, enqueue, readQueue, controlQueue } from "./libraryQueue";
 import * as library from "./library";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
 import type { Mode } from "../library/Browse";
@@ -178,6 +178,25 @@ function endSession() {
   return cleanup;
 }
 
+function transferNotices(current: Snapshot, jobs: Transfer[]) {
+  const before = new Map(current.jobs.map(job => [job.id, job.status]));
+  const notices: Snapshot["notices"] = [];
+  for (const job of jobs) {
+    const previous = before.get(job.id);
+    if (!previous || previous === job.status || (job.status !== "Complete" && job.status !== "Failed")) continue;
+    if (job.direction === "Upload" && current.prefs["Upload notifications"] === false) continue;
+    const result = job.status === "Complete" ? "complete" : "failed";
+    notices.push({
+      id: `${job.id}:${job.generation ?? 1}:${result}`,
+      text: `${job.direction} ${result} · ${job.file.name}`,
+      read: false,
+    });
+  }
+  if (!notices.length) return current.notices;
+  const ids = new Set(notices.map(notice => notice.id));
+  return [...notices, ...current.notices.filter(notice => !ids.has(notice.id))].slice(0, 100);
+}
+
 function commit(update: (current: Snapshot) => Partial<Snapshot>) {
   const id = owner,
     version = generation;
@@ -194,6 +213,7 @@ function commit(update: (current: Snapshot) => Partial<Snapshot>) {
     if (!signedIn || !id || generation !== version || !ready || failure)
       throw Error("Workspace is unavailable.");
     const changes = update(current);
+    if (changes.jobs) changes.notices = transferNotices(current, changes.jobs);
     const next = { ...current, ...changes };
     await AsyncStorage.setItem(cacheKey(id), JSON.stringify(localData(next)));
     if (version !== generation) return;
@@ -269,6 +289,7 @@ export async function recoverTransfers(account: string) {
   const ticket = generation;
   if (owner !== account) return;
   const before = useWorkspace.getState().jobs;
+  await setUploadNotifications(account, useWorkspace.getState().prefs["Upload notifications"] !== false);
   await setTransferWifiOnly(account, !!useWorkspace.getState().prefs["Wi-Fi only"]);
   const recovered = await restoreQueue(account, before);
   if (ticket !== generation || owner !== account) return;
@@ -326,6 +347,10 @@ export const workspace: WorkspaceService = {
     }
     if (values.prefs && values.prefs["Wi-Fi only"] !== useWorkspace.getState().prefs["Wi-Fi only"]) {
       await setTransferWifiOnly(owner, !!values.prefs["Wi-Fi only"]);
+    }
+    if (values.prefs && values.prefs["Upload notifications"] !== useWorkspace.getState().prefs["Upload notifications"]) {
+      await setUploadNotifications(account, values.prefs["Upload notifications"] !== false);
+      if (owner !== account) throw Error("Account changed.");
     }
     await commit(() => values);
   },

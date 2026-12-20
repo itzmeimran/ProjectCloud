@@ -32,6 +32,7 @@ interface NativeQueue {
   addListener?(name: "uploadProgress", listener: (sample: UploadProgress) => void): { remove(): void };
   setConcurrency?(account: string, limit: number): Promise<void>;
   setWifiOnly(account: string, wifi: boolean): Promise<void>;
+  setUploadNotifications?(account: string, enabled: boolean): Promise<void>;
   enqueue(request: string): Promise<string>;
   status(id: string): Promise<string | null>;
   list(account: string): Promise<string[]>;
@@ -65,6 +66,9 @@ export async function setTransferConcurrency(account: string, limit: number) {
 }
 export async function setTransferWifiOnly(account: string, wifi: boolean) {
   await optionalQueue()?.setWifiOnly(account, wifi);
+}
+export async function setUploadNotifications(account: string, enabled: boolean) {
+  await optionalQueue()?.setUploadNotifications?.(account, enabled);
 }
 export async function enqueueCopies(
   account: string,
