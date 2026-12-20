@@ -8,16 +8,19 @@ const indicatorWidth = 56;
 export function StartupSplash({
   fontsLoaded,
   reduceMotion,
-  onLayout,
+  complete,
+  onComplete,
 }: {
   fontsLoaded: boolean;
   reduceMotion: boolean;
-  onLayout: () => void;
+  complete: boolean;
+  onComplete: () => void;
 }) {
   const [position] = useState(() => new Animated.Value(-indicatorWidth));
+  const [fill] = useState(() => new Animated.Value(indicatorWidth / trackWidth));
 
   useEffect(() => {
-    if (reduceMotion) return;
+    if (complete || reduceMotion) return;
     position.setValue(-indicatorWidth);
     const sweep = Animated.loop(
       Animated.timing(position, {
@@ -30,10 +33,30 @@ export function StartupSplash({
     );
     sweep.start();
     return () => sweep.stop();
-  }, [position, reduceMotion]);
+  }, [complete, position, reduceMotion]);
+
+  useEffect(() => {
+    if (!complete) return;
+    if (reduceMotion) {
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(onComplete);
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    fill.setValue(indicatorWidth / trackWidth);
+    const finish = Animated.timing(fill, {
+      toValue: 1,
+      duration: 160,
+      easing: Easing.out(Easing.cubic),
+      isInteraction: false,
+      useNativeDriver: Platform.OS !== "web",
+    });
+    finish.start(({ finished }) => { if (finished) onComplete(); });
+    return () => finish.stop();
+  }, [complete, fill, onComplete, reduceMotion]);
 
   return (
-    <View style={styles.screen} onLayout={onLayout}>
+    <View style={styles.screen}>
       <StatusBar barStyle="dark-content" />
       <View style={styles.content}>
         <Svg width={90} height={68} viewBox="0 0 90 68" accessible={false}>
@@ -66,11 +89,18 @@ export function StartupSplash({
         <Text style={[styles.title, fontsLoaded && styles.brandFont]}>CloudSpace</Text>
         <View
           accessibilityRole="progressbar"
-          accessibilityLabel="Loading CloudSpace"
-          accessibilityState={{ busy: true }}
-          style={[styles.track, reduceMotion && styles.staticTrack]}
+          accessibilityLabel={complete ? "CloudSpace ready" : "Loading CloudSpace"}
+          accessibilityState={{ busy: !complete }}
+          accessibilityValue={complete ? { min: 0, max: 100, now: 100 } : undefined}
+          style={styles.track}
         >
-          {!reduceMotion && (
+          {complete ? (
+            <Animated.View
+              style={[styles.indicator, styles.fullIndicator, { transform: [{ scaleX: reduceMotion ? 1 : fill }] }]}
+            />
+          ) : reduceMotion ? (
+            <View style={[styles.indicator, styles.staticIndicator]} />
+          ) : (
             <Animated.View
               style={[styles.indicator, { transform: [{ translateX: position }] }]}
             />
@@ -112,13 +142,12 @@ const styles = StyleSheet.create({
     marginTop: 27,
     backgroundColor: "#DFDDFF",
   },
-  staticTrack: {
-    backgroundColor: "#5040F9",
-  },
   indicator: {
     width: indicatorWidth,
     height: "100%",
     borderRadius: 2,
     backgroundColor: "#5040F9",
   },
+  fullIndicator: { width: trackWidth },
+  staticIndicator: { alignSelf: "center" },
 });

@@ -2,9 +2,9 @@ import { useGalleryBackup } from "./src/services/galleryBackup";
 import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
 import { bindMediaSession } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
-import { Linking, PermissionsAndroid, Platform, StatusBar } from "react-native";
+import { Linking, PermissionsAndroid, Platform, StatusBar, StyleSheet, View } from "react-native";
 import { useFonts } from "expo-font";
 import { useNavigationContainerRef, NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
@@ -43,13 +43,6 @@ function Shell() {
     Jakarta700: require("./src/assets/Jakarta700.ttf"),
     Jakarta800: require("./src/assets/Jakarta800.ttf"),
   });
-  const [showStartup, setShowStartup] = useState(true);
-  const [startupLaidOut, setStartupLaidOut] = useState(false);
-  useEffect(() => {
-    if (!startupLaidOut) return;
-    const timer = setTimeout(() => setShowStartup(false), 1200);
-    return () => clearTimeout(timer);
-  }, [startupLaidOut]);
   useEffect(() => {
     nativeMedia?.clearTemporary().catch(report);
     return observeSession();
@@ -72,7 +65,16 @@ function Shell() {
     return () => clearInterval(timer);
   }, [ready, running, signed, mediaAccount]);
   const locked = useWorkspace((s) => s.locked);
-  const showingSplash = showStartup || (!locked && !error && (!ready || (!fonts && !fontError)));
+  const canOpen = ready && (fonts || !!fontError);
+  const [navReady, setNavReady] = useState(false);
+  const [splashFinished, setSplashFinished] = useState(false);
+  const finishSplash = useCallback(() => setSplashFinished(true), []);
+  const showingSplash = !canOpen || !splashFinished;
+  useEffect(() => {
+    if (canOpen && !locked) return;
+    setNavReady(false);
+    setSplashFinished(false);
+  }, [canOpen, locked]);
   const requestedNotifications = useRef(false);
   useEffect(() => {
     if (Platform.OS !== "android" || Number(Platform.Version) < 33 ||
@@ -107,7 +109,6 @@ function Shell() {
   useEffect(()=>()=>{nativeMedia?.clearTemporary().catch(report);},[mediaAccount,locked]);
   useEffect(() => bindMediaSession(locked ? undefined : mediaAccount), [mediaAccount, locked]);
   const nav = useNavigationContainerRef<Routes>();
-  const [navReady, setNavReady] = React.useState(false);
   const [pendingLink, setPendingLink] = React.useState<string>();
   useEffect(() => {
     let active = true;
@@ -122,7 +123,7 @@ function Shell() {
     return () => { active = false; subscription.remove(); };
   }, []);
   useEffect(() => {
-    if (!pendingLink || !signed || locked || !ready || !navReady || !mediaAccount || !nav.isReady()) return;
+    if (!pendingLink || !signed || locked || showingSplash || !mediaAccount || !nav.isReady()) return;
     let active = true;
     sharedDetail(pendingLink).then(({file}) => {
       if (!active || useWorkspace.getState().mediaAccount !== mediaAccount) return;
@@ -133,10 +134,8 @@ function Shell() {
       }
     }).catch(e => { if (active) report(e); }).finally(() => { if (active) setPendingLink(undefined); });
     return () => { active = false; };
-  }, [pendingLink,signed,locked,ready,navReady,mediaAccount,nav]);
+  }, [pendingLink,signed,locked,showingSplash,mediaAccount,nav]);
   const challenge = useWorkspace((s) => s.challenge);
-  if (showingSplash)
-    return <StartupSplash fontsLoaded={fonts} reduceMotion={reduceMotion} onLayout={() => setStartupLaidOut(true)} />;
 
   if (locked)
     return (
@@ -146,7 +145,7 @@ function Shell() {
         <Action icon={LogOut} title="Sign out" onPress={() => auth.logout().catch(report)} />
       </SafeAreaView>
     );
-  if (error && (!ready || (!fonts && !fontError)))
+  if (error && !canOpen)
     return (
       <SafeAreaView style={[layout.body, { flex: 1, backgroundColor: c.bg }]}>
         <Label strong>{brand}</Label>
@@ -158,7 +157,7 @@ function Shell() {
         <Action icon={LogOut} title="Sign out" onPress={() => auth.logout().catch(report)} />
       </SafeAreaView>
     );
-  return (
+  const navigation = canOpen && (
     <NavigationContainer ref={nav} onReady={() => setNavReady(true)}
       theme={{
         ...DefaultTheme,
@@ -238,7 +237,30 @@ function Shell() {
       </Stack.Navigator>
     </NavigationContainer>
   );
+  return (
+    <View style={styles.app}>
+      <View
+        style={styles.app}
+        pointerEvents={showingSplash ? "none" : "auto"}
+        accessibilityElementsHidden={showingSplash}
+        importantForAccessibility={showingSplash ? "no-hide-descendants" : "auto"}
+      >
+        {navigation}
+      </View>
+      {showingSplash && (
+        <View style={StyleSheet.absoluteFill}>
+          <StartupSplash
+            fontsLoaded={fonts}
+            reduceMotion={reduceMotion}
+            complete={canOpen && navReady}
+            onComplete={finishSplash}
+          />
+        </View>
+      )}
+    </View>
+  );
 }
+const styles = StyleSheet.create({ app: { flex: 1 } });
 export default function App() {
   return (
     <SafeAreaProvider>
