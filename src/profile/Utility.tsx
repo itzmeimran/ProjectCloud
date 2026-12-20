@@ -132,7 +132,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
         data={remote ? library.entries : data}
         refreshing={remote ? library.busy : page === "Duplicates" && !inventory}
         onRefresh={library.refresh}
-        ListFooterComponent={remote ? <PageNavigation page={library} /> : null}
+        ListFooterComponent={remote ? <PageNavigation page={library} /> : undefined}
 
         keyExtractor={(f) => f.id}
 

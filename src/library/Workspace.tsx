@@ -670,7 +670,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           ListEmptyComponent={
             page.busy ? (
               <Label muted>Loading files…</Label>
-            ) : page.error || tab === "Home" ? null : (
+            ) : page.error || tab === "Home" ? undefined : (
               <Label muted>
                 {query
                   ? "No files match your search."

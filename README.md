@@ -4,7 +4,7 @@ Project Cloud is an Android-first React Native and TypeScript application for ex
 
 ## Run locally
 
-Use Node 22.13 or newer in the Node 22 line, npm, a compatible JDK and the Android SDK. The native project targets Android SDK 36. Connect a device with USB debugging or start an Android Virtual Device.
+Use Node 22.13 or newer in the Node 22 line and npm. Native Android builds also require a compatible JDK and the Android SDK. Connect a device with USB debugging or start an Android Virtual Device to install a native debug build.
 
 ```sh
 npm ci
@@ -12,6 +12,12 @@ npm run android
 ```
 
 Expo generates the Android project on first run. The debug application uses Metro. For subsequent sessions, run `npm start` and open the installed app. For a USB-connected device, `adb reverse tcp:8081 tcp:8081` forwards Metro. Native dependency changes require rebuilding the app.
+
+### Preview on Android with Expo Go
+
+Connect the laptop and phone to the same Wi-Fi network. Start Metro with `npm.cmd start -- --go --lan` in PowerShell and scan the QR code with Expo Go for SDK 58. You can also enter the `exp://` address shown by Expo. You can scan the LAN QR code on Android without signing in to Expo CLI.
+
+To check the connection, open `http://<laptop-wifi-ip>:8081/status` in the phone's browser. Metro responds with `packager-status:running` when the port is reachable. If another checkout is using port 8081, stop that Expo session first. Testing custom native modules such as background transfers and media processing requires the Android debug app.
 
 | Command | Purpose |
 | --- | --- |

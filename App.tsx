@@ -147,11 +147,7 @@ function Shell() {
         },
       }}
     >
-      <StatusBar
-        translucent
-        backgroundColor="transparent"
-        barStyle={c.bg === "#101724" ? "light-content" : "dark-content"}
-      />
+      <StatusBar barStyle={c.bg === "#101724" ? "light-content" : "dark-content"} />
       <Stack.Navigator
         screenOptions={{
           headerTintColor: c.ink,

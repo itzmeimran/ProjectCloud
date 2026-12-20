@@ -94,7 +94,7 @@ export function GalleryThumbnail({
 
 const styles = StyleSheet.create({
   placeholder: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
   },

@@ -267,7 +267,7 @@ export function StorageCard({
                 stroke={color} strokeWidth={8} fill="none" />;
             })}
           </Svg>
-          <View style={[StyleSheet.absoluteFillObject, styles.chartCenter]}>
+          <View style={[StyleSheet.absoluteFill, styles.chartCenter]}>
             <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.heading, fontSize: diameter * 0.18 }}>{formatSize(used)}</Text>
             <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.muted, fontFamily: fonts.body, fontSize: 10 }}>used of {plan} GB</Text>
           </View>

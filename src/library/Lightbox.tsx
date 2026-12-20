@@ -45,7 +45,7 @@ export function Lightbox({
   const [menu, open] = useState<"actions" | "share" | null>(null),
     [toast, notify] = useState(""),
     [width, measure] = useState(0);
-  const strip = useRef<ScrollView>(null);
+  const strip = useRef<React.ComponentRef<typeof ScrollView>>(null);
   useEffect(() => {
     if (toast) {
       const timer = setTimeout(() => notify(""), 1800);

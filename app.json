@@ -14,7 +14,6 @@
         "foregroundImage": "./assets/android-launcher-foreground.png",
         "backgroundColor": "#FFFFFF"
       },
-      "edgeToEdgeEnabled": true,
       "allowBackup": false
     },
     "plugins": [

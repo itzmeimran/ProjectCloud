@@ -86,7 +86,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
             <Label strong>Trash is empty</Label>
             <Label size={13} muted center>Deleted items will appear here.</Label>
           </View>
-        ) : null}
+        ) : undefined}
         ListFooterComponent={<PageNavigation page={library} />}
         renderItem={({ item, index }) => {
           const first = index === 0;
