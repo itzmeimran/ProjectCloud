@@ -2,14 +2,15 @@ import { useGalleryBackup } from "./src/services/galleryBackup";
 import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
 import { bindMediaSession } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
-import { Linking, ActivityIndicator, StatusBar, View } from "react-native";
+import { Linking, StatusBar } from "react-native";
 import { useFonts } from "expo-font";
 import { useNavigationContainerRef, NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Access } from "./src/access/Access";
+import { StartupSplash } from "./src/access/StartupSplash";
 import { Workspace } from "./src/library/Workspace";
 import { useReducedMotion } from "./src/library/StorageRain";
 import { Preview } from "./src/library/Preview";
@@ -41,6 +42,11 @@ function Shell() {
     Jakarta700: require("./src/assets/Jakarta700.ttf"),
     Jakarta800: require("./src/assets/Jakarta800.ttf"),
   });
+  const [showStartup, setShowStartup] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setShowStartup(false), 650);
+    return () => clearTimeout(timer);
+  }, []);
   useEffect(() => {
     nativeMedia?.clearTemporary().catch(report);
     return observeSession();
@@ -97,6 +103,9 @@ function Shell() {
     return () => { active = false; };
   }, [pendingLink,signed,locked,ready,navReady,mediaAccount,nav]);
   const challenge = useWorkspace((s) => s.challenge);
+  if (showStartup || (!locked && !error && (!ready || (!fonts && !fontError))))
+    return <StartupSplash fontsLoaded={fonts} reduceMotion={reduceMotion} />;
+
   if (locked)
     return (
       <SafeAreaView style={layout.body}>
@@ -105,37 +114,16 @@ function Shell() {
         <Action icon={LogOut} title="Sign out" onPress={() => auth.logout().catch(report)} />
       </SafeAreaView>
     );
-  if (!ready || (!fonts && !fontError))
+  if (error && (!ready || (!fonts && !fontError)))
     return (
       <SafeAreaView style={[layout.body, { flex: 1, backgroundColor: c.bg }]}>
         <Label strong>{brand}</Label>
         <Label size={28} strong>
           Your workspace
         </Label>
-        {error ? (
-          <>
-            <Label>{error}</Label>
-            <Action icon={RotateCcw} title="Retry" onPress={() => workspace.load()} />
-            <Action
-              icon={LogOut}
-              title="Sign out"
-              onPress={() => auth.logout().catch(report)}
-            />
-          </>
-        ) : (
-          <View
-            style={[
-              layout.card,
-              {
-                height: 140,
-                backgroundColor: c.tint,
-                justifyContent: "center",
-              },
-            ]}
-          >
-            <ActivityIndicator color={c.accent} />
-          </View>
-        )}
+        <Label>{error}</Label>
+        <Action icon={RotateCcw} title="Retry" onPress={() => workspace.load()} />
+        <Action icon={LogOut} title="Sign out" onPress={() => auth.logout().catch(report)} />
       </SafeAreaView>
     );
   return (
