@@ -21,6 +21,10 @@ import { activeFiles, Entry, formatSize, Kind } from "./model";
 import { useWorkspace } from "../services/workspace";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { useStorageFiles } from "../services/library";
+
+const legendIconSize = 14;
+const legendIconGap = 5;
+
 export type AddMode = "add" | "folder" | "gallery" | "scan";
 interface Props {
   files: Entry[];
@@ -275,8 +279,26 @@ export function StorageCard({
             })}
           </Svg>
           <View style={[StyleSheet.absoluteFill, styles.chartCenter]}>
-            <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.heading, fontSize: diameter * 0.18 }}>{formatSize(used)}</Text>
-            <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.muted, fontFamily: fonts.body, fontSize: 10 }}>used of {plan} GB</Text>
+            <View style={styles.chartLabels}>
+              <Text
+                adjustsFontSizeToFit
+                minimumFontScale={0.65}
+                maxFontSizeMultiplier={1}
+                numberOfLines={1}
+                style={[styles.chartLabel, { color: c.ink, fontFamily: fonts.heading, fontSize: Math.min(14, diameter * 0.16) }]}
+              >
+                {formatSize(used)}
+              </Text>
+              <Text
+                adjustsFontSizeToFit
+                minimumFontScale={0.65}
+                maxFontSizeMultiplier={1}
+                numberOfLines={1}
+                style={[styles.chartLabel, { color: c.muted, fontFamily: fonts.body, fontSize: Math.min(9, diameter * 0.10) }]}
+              >
+                used of {plan} GB
+              </Text>
+            </View>
           </View>
         </View>
         <View style={styles.legend}>
@@ -286,9 +308,13 @@ export function StorageCard({
               : "—";
             return (
               <View key={title} style={styles.legendItem}>
-                <Icon size={14} strokeWidth={1.8} color={color} style={styles.legendIcon} />
-                <View style={styles.legendText}>
-                  <Label muted size={11}>{title}</Label>
+                <View style={styles.legendHeading}>
+                  <Icon size={legendIconSize} strokeWidth={1.8} color={color} style={styles.legendIcon} />
+                  <View style={styles.legendTitle}>
+                    <Label muted size={11}>{title}</Label>
+                  </View>
+                </View>
+                <View style={styles.legendAmount}>
                   <Label strong size={12}>{amount}</Label>
                 </View>
               </View>
@@ -312,9 +338,13 @@ const styles = StyleSheet.create({
   storageManage: { minHeight: 36 },
   chartRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingBottom: 4 },
   chart: { flexShrink: 0 },
-  chartCenter: { alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },
+  chartCenter: { alignItems: "center", justifyContent: "center" },
+  chartLabels: { width: "70%" },
+  chartLabel: { textAlign: "center", includeFontPadding: false },
   legend: { flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", rowGap: 12 },
-  legendItem: { width: "50%", flexDirection: "row", alignItems: "flex-start", gap: 5, paddingRight: 6 },
-  legendIcon: { flexShrink: 0, marginTop: 1 },
-  legendText: { flex: 1, minWidth: 0 },
+  legendItem: { width: "50%", paddingRight: 6 },
+  legendHeading: { flexDirection: "row", alignItems: "center", gap: legendIconGap },
+  legendIcon: { flexShrink: 0 },
+  legendTitle: { flex: 1, minWidth: 0 },
+  legendAmount: { paddingLeft: legendIconSize + legendIconGap },
 });
