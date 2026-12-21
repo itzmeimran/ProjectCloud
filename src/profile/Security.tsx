@@ -11,7 +11,9 @@ import { auth, useWorkspace, workspace } from "../services/workspace";
 export function Security({ navigation }: Pick<Props<"Utility">, "navigation">) {
   const c = useColors();
   const [panel, setPanel] = useState<"factor" | "delay" | "sessions" | null>(null);
-  const { twoFactor, email, lockMinutes } = useWorkspace();
+  const twoFactor = useWorkspace(s => s.twoFactor);
+  const email = useWorkspace(s => s.email);
+  const lockMinutes = useWorkspace(s => s.lockMinutes);
   const [setup, setSetup] = useState<{
     id: string;
     secret: string;

@@ -1,14 +1,13 @@
 import { isPdf } from "../library/model";
-import { useLocalOriginal } from "./useLocalOriginal";
+import { completedTransfer, useLocalOriginal } from "./useLocalOriginal";
 import React, { useEffect, useState } from "react";
 import { Image, StyleSheet, View } from "react-native";
 import type { Entry } from "../library/model";
 import { picture, localUri } from "../library/media";
 import { nativeMedia } from "./native";
-import { ThumbnailPool } from "./thumbnailPool";
+import { galleryPool as pool } from "./thumbnailPool";
 import { useMediaAccount } from "./session";
 import { useWorkspace } from "../services/workspace";
-const pool = new ThumbnailPool();
 
 export function GalleryThumbnail({
   file,
@@ -37,12 +36,11 @@ export function GalleryThumbnail({
     !!file.owner && !file.trashed && !file.deletionPending && owner === account;
   const canCreateVideoThumbnail = allowVideoGeneration && remote && kind === "video" && file.owner === account;
   const upload = useWorkspace((s) =>
-    remote && file.owner === account && (kind === "image" || canCreateVideoThumbnail) ? s.jobs.find((job) =>
-      job.direction === "Upload" && job.status === "Complete" && job.file.id === file.id &&
-      job.file.owner === owner,
-    ) : undefined,
+    remote && file.owner === account && (kind === "image" || canCreateVideoThumbnail)
+      ? completedTransfer(s.jobs, "Upload", file.id) : undefined,
   );
-  const uploadedSource = canCreateVideoThumbnail ? localUri(upload?.file.uri) : undefined;
+  const uploadedSource = upload?.file.owner === owner ? localUri(upload.file.uri) : undefined;
+  const retain = remote && file.owner === account && !file.shared && !file.uri;
   const key = JSON.stringify([
     owner,
     file.id,
@@ -72,8 +70,14 @@ export function GalleryThumbnail({
       { owner, file: file.id, version: key },
       edge,
       async () => {
-        if (source)
-          return (await engine.thumbnail(owner, source, kind, edge)).uri;
+        const local = source ?? (kind === "image" ? uploadedSource : undefined);
+        if (local) {
+          try {
+            return (await engine.thumbnail(owner, local, kind, edge)).uri;
+          } catch (error) {
+            if (!remote || useMediaAccount.getState() !== owner) throw error;
+          }
+        }
         try {
           return await engine.fetchThumbnail(owner, file.id, wifi);
         } catch (error) {
@@ -100,6 +104,7 @@ export function GalleryThumbnail({
         return thumbnail.uri;
       },
       (uri) => engine.release(owner, uri),
+      retain,
     );
     lease.ready
       .then((uri) => {
@@ -110,7 +115,7 @@ export function GalleryThumbnail({
       active = false;
       lease.release();
     };
-  }, [source, uploadedSource, kind, owner, file.id, key, edge, remote, canCreateVideoThumbnail, wifi]);
+  }, [source, uploadedSource, kind, owner, file.id, key, edge, remote, canCreateVideoThumbnail, wifi, retain]);
   const image =
     loaded?.key === key
       ? { uri: loaded.uri }

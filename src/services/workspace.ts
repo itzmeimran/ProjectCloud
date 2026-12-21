@@ -12,6 +12,7 @@ import * as SecureStore from "expo-secure-store";
 import * as LocalAuthentication from "expo-local-authentication";
 import { api, checked } from "./supabase";
 import { useOffline, watchConnection } from "./connection";
+import type { BackgroundTransfers } from "./libraryQueue";
 
 export type Appearance = "System" | "Light" | "Dark";
 // Reconcile terminal states, connectivity and background transfers.
@@ -88,11 +89,22 @@ function initial(): Snapshot {
 let owner = "";
 let generation = 0;
 let validation = 0;
+const accountFreshMs = 60_000;
+const modesFreshMs = 5 * 60_000;
+let verifiedAt = 0;
+let modesReadAt = 0;
+let modesVersion = 0;
+let nameVersion = 0;
+let checking: { ticket: number; task: Promise<void> } | undefined;
 let unlocked = "";
 let backgroundAt = 0;
 const cacheKey = (id: string) => "cloudspace.workspace." + id;
 const lockKey = (id: string) => "cloudspace.lock." + id;
-function clear() {
+let transfers: BackgroundTransfers | undefined;
+function clear(keepQueuedTransfers = false) {
+  verifiedAt = modesReadAt = 0;
+  modesVersion++;
+  if (!keepQueuedTransfers) transfers?.clearTransferSession();
   library.setLibraryOwner("");
   clearThumbnailStore();
   clearTimeout(thumbnailTimer);
@@ -381,11 +393,16 @@ export const workspace: WorkspaceService = {
       if (owner !== account) throw Error("Account changed.");
     }
     if (values.fileMode || values.photoMode) {
+      const ticket = generation;
+      modesVersion++;
       const { error } = await api
         .from("cloud_preferences")
         .update({ file_mode: values.fileMode, photo_mode: values.photoMode })
         .eq("user_id", owner);
       if (error) throw Error(error.message);
+      if (owner !== account || generation !== ticket) throw Error("Account changed.");
+      modesVersion++;
+      modesReadAt = Date.now();
     }
     if (values.prefs && values.prefs["Wi-Fi only"] !== useWorkspace.getState().prefs["Wi-Fi only"]) {
       await setTransferWifiOnly(owner, !!values.prefs["Wi-Fi only"]);
@@ -394,6 +411,8 @@ export const workspace: WorkspaceService = {
       await setUploadNotifications(account, values.prefs["Upload notifications"] !== false);
       if (owner !== account) throw Error("Account changed.");
     }
+    if (owner !== account) throw Error("Account changed.");
+    if (values.name !== undefined) nameVersion++;
     await commit(() => values);
   },
   async transfer(direction, files, onQueued) {
@@ -498,9 +517,44 @@ export const workspace: WorkspaceService = {
   share: library.share,
 };
 let connection: ReturnType<typeof watchConnection> | undefined;
-async function validate() {
-  if (useOffline.getState()) return;
+// Only a live, unlocked workspace may reuse a successful check on a short
+// resume. Explicit refreshes, account changes, unlock and reconnect verify again.
+function validate(force = true): Promise<void> {
+  if (useOffline.getState()) return Promise.resolve();
+  if (checking?.ticket === validation) return checking.task;
+  const age = Date.now() - verifiedAt;
+  if (!force && owner && owner === sessionOwner && useWorkspace.getState().signedIn &&
+      age >= 0 && age < accountFreshMs) return Promise.resolve();
   const ticket = ++validation;
+  const task = verifyAccount(ticket).finally(() => {
+    if (checking?.ticket === ticket) checking = undefined;
+  });
+  checking = { ticket, task };
+  return task;
+}
+
+async function syncModes(account: string) {
+  const age = Date.now() - modesReadAt;
+  if (modesReadAt && age >= 0 && age < modesFreshMs) return;
+  modesReadAt = Date.now();
+  const ticket = ++modesVersion;
+  const { data, error } = await api.from("cloud_preferences")
+    .select("file_mode,photo_mode").eq("user_id", account).maybeSingle();
+  if (ticket !== modesVersion || owner !== account) return;
+  if (error || !data) {
+    modesReadAt = 0;
+    return;
+  }
+  modesReadAt = Date.now();
+  const current = useWorkspace.getState();
+  const fileMode = data.file_mode ?? current.fileMode;
+  const photoMode = data.photo_mode ?? current.photoMode;
+  if (fileMode !== current.fileMode || photoMode !== current.photoMode)
+    useWorkspace.setState({ fileMode, photoMode });
+}
+
+async function verifyAccount(ticket: number) {
+  const nameAtStart = nameVersion;
   try {
     const { session } = checked(await api.auth.getSession());
     if (ticket !== validation) return;
@@ -514,13 +568,16 @@ async function validate() {
     if (sessionOwner && sessionOwner !== user.id) await endSession();
     if (ticket !== validation) return;
     sessionOwner = user.id;
-    const factors = checked(await api.auth.mfa.listFactors()).totp;
-    const level = checked(await api.auth.mfa.getAuthenticatorAssuranceLevel());
-    if (ticket !== validation) return;
-    if (factors.length && level.currentLevel !== "aal2") {
-      clear();
-      useWorkspace.setState({ challenge: factors[0].id });
-      return;
+    // listFactors() calls getUser() again. Use the same verified response.
+    const factor = user.factors?.find(f => f.factor_type === "totp" && f.status === "verified");
+    if (factor) {
+      const level = checked(await api.auth.mfa.getAuthenticatorAssuranceLevel());
+      if (ticket !== validation) return;
+      if (level.currentLevel !== "aal2") {
+        clear();
+        useWorkspace.setState({ challenge: factor.id });
+        return;
+      }
     }
     const result = await api.rpc("cloud_account");
     if (ticket !== validation) return;
@@ -541,7 +598,7 @@ async function validate() {
         : await SecureStore.getItemAsync(lockKey(user.id));
     if (ticket !== validation) return;
     if (setting !== null && unlocked !== user.id) {
-      clear();
+      clear(true);
       useWorkspace.setState({ locked: true });
       return;
     }
@@ -556,27 +613,20 @@ async function validate() {
       } catch {
         // A device-cache error must not prevent the verified cloud account from loading.
       }
-      const { data, error } = await api
-        .from("cloud_preferences")
-        .select("file_mode,photo_mode")
-        .eq("user_id", user.id)
-        .maybeSingle();
-      if (!error && data) {
-        saved.fileMode = data.file_mode ?? saved.fileMode;
-        saved.photoMode = data.photo_mode ?? saved.photoMode;
-      }
     }
     if (ticket !== validation) return;
+    const changedUsage = owner === user.id && useWorkspace.getState().consumed !== row.committed_bytes;
     owner = user.id;
+    verifiedAt = Date.now();
     library.setLibraryOwner(owner);
     useWorkspace.setState({
       ...saved,
-      name: row.display_name,
+      name: nameAtStart === nameVersion ? row.display_name : useWorkspace.getState().name,
       email: user.email,
       plan: row.quota_bytes / 1e9,
       consumed: row.committed_bytes,
       available: row.available_bytes,
-      twoFactor: !!factors.length,
+      twoFactor: !!factor,
       lockMinutes: setting === null ? -1 : Number(setting),
       locked: false,
       challenge: "",
@@ -585,6 +635,9 @@ async function validate() {
       mediaAccount:user.id,
       signedIn: true,
     });
+    // A slow preferences read must not stall the verified account or its queue.
+    void syncModes(owner).catch(() => { /* Retry on the next account check. */ });
+    if (changedUsage) library.refreshLibrary();
   } catch {
     if (ticket !== validation) return;
     // A failed request can arrive before Android's connectivity callback.
@@ -598,26 +651,45 @@ async function validate() {
     });
   }
 }
-export function observeSession(network?: Parameters<typeof watchConnection>[0]) {
+export function observeSession(network?: Parameters<typeof watchConnection>[0], background?: BackgroundTransfers) {
   let active = true;
+  transfers = background;
+  let refreshing = false;
+  const request = background?.addListener("transferSessionNeeded", ({ account }) => {
+    if (!active || refreshing || account !== sessionOwner || useOffline.getState()) return;
+    refreshing = true;
+    // Native service timers still run with the screen locked. Let Supabase's
+    // existing session lock serialize any token rotation with the foreground.
+    void api.auth.getSession().then(({ data, error }) => {
+      if (!active || account !== sessionOwner || error) return;
+      const session = data.session;
+      if (session?.user.id !== account || !session.expires_at) {
+        background.clearTransferSession();
+        return;
+      }
+      background.renewTransferSession(account, session.access_token, session.expires_at);
+    }).catch(() => { /* The next service check can retry after network recovery. */ })
+      .finally(() => { refreshing = false; });
+  });
   connection = network && watchConnection(network, () => {
     if (active && AppState.currentState !== "background") void validate();
   });
   const { data } = api.auth.onAuthStateChange((event, session) => {
-    validation++;
+    const repeat = event === "INITIAL_SESSION" && !!session && sessionOwner === session.user.id;
+    if (!repeat) validation++;
     if (!session || (sessionOwner && sessionOwner !== session.user.id)) {
       void endSession();
     }
     if (session)
       setTimeout(() => {
-        if (active && AppState.currentState !== "background") void validate();
+        if (active && AppState.currentState !== "background") void validate(!repeat);
       }, 0);
   });
   if (AppState.currentState === "active") void api.auth.startAutoRefresh();
   // A server-side revocation can arrive while the user keeps the app open.
   const recheck = setInterval(() => {
     if (active && AppState.currentState === "active" && owner) void validate();
-  }, 60000);
+  }, accountFreshMs);
   const sub = AppState.addEventListener("change", (state) => {
     if (state === "active") {
       if (backgroundAt && Date.now() - backgroundAt >= lastLockMinutes * 60000)
@@ -625,7 +697,7 @@ export function observeSession(network?: Parameters<typeof watchConnection>[0]) 
       backgroundAt = 0;
       void api.auth.startAutoRefresh();
       void connection?.refresh();
-      void validate();
+      void validate(false);
     } else if (state === "background") {
       validation++;
       void api.auth.stopAutoRefresh();
@@ -633,13 +705,16 @@ export function observeSession(network?: Parameters<typeof watchConnection>[0]) 
       if (lockMinutes >= 0) {
         backgroundAt = Date.now();
         lastLockMinutes = lockMinutes;
-        clear();
+        clear(true);
         useWorkspace.setState({ ready: false });
       }
     }
   });
   return () => {
     active = false;
+    request?.remove();
+    background?.clearTransferSession();
+    transfers = undefined;
     connection?.stop();
     connection = undefined;
     clearInterval(recheck);

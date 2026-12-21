@@ -27,6 +27,8 @@ class CloudMediaModule : Module() {
     // SecureStore uses Expo's shared serial queue before each authenticated request.
     // Keep preview I/O and cleanup ordered without blocking session reads.
     val previews = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
+    // Publishing an upload can wait on the provider. Let visible cells render meanwhile.
+    val publication = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
     Events("audioDisconnected")
     OnStartObserving {
       val filter=android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)
@@ -79,7 +81,7 @@ class CloudMediaModule : Module() {
       require(image.parentFile == space(account).canonicalFile && image.isFile)
       require(width in 1..2048 && height in 1..2048)
       RemoteMedia(context,account,ticket,wifi).publish(image,width,height)
-    }.runOnQueue(previews)
+    }.runOnQueue(publication)
     AsyncFunction("completedDownload") { account:String, job:String, item:String ->
       val record = org.json.JSONObject(app.cloudspace.storage.Transfers.status(context,job))
       require(record.getString("account")==account && record.getString("version")==item)

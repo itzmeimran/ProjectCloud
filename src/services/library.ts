@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { api } from "./supabase";
 import { watchPage, type PageState } from "./pageLoader";
 import { useOffline } from "./connection";
-import { kindFromName, type Change, type Entry, type Kind } from "../library/model";
+import { watchScroll, type ScrollPage } from "./scrollPage";
+import { kindFromName, storageTotals, type Change, type Entry, type Kind } from "../library/model";
+import { galleryPool } from "../media/thumbnailPool";
 
 type Item = {
   id: string;
@@ -66,29 +68,40 @@ export async function uploadConflictFile(owner: string, parent: string | null, n
   return entry({ item: data as Item, favorite: false, accessed_at: null, children: null, received: false, deletion_pending: false });
 }
 
-type Page = { entries: Entry[]; more: boolean };
+type Page = ScrollPage<Entry>;
 const pageSize = 50;
 // Never cache recipient grants or results that can mix owned and shared files.
 const ownedScopes = new Set([
   "folder", "photos", "album", "screenshots", "favorite_photos", "recent_photos",
   "all", "favorites", "uploads", "recent",
 ]);
-const pages = new Map<string, { page: Page; expires: number }>();
+const pages = new Map<string, { page: Page; expires: number; refresh: number }>();
 function cachedPage(request: string) {
   const hit = pages.get(request);
   return hit && hit.expires > Date.now() ? hit.page : undefined;
 }
-const version = create(() => ({ value: 0, owner: "", refresh: 0 }));
-export function refreshLibrary() {
-  version.setState(s => ({ refresh: s.refresh + 1 }));
+const version = create(() => ({ value: 0, owner: "", refresh: 0, manual: 0, access: 0 }));
+type Totals = ReturnType<typeof storageTotals>;
+type StorageStamp = { owner: string; revision: number; refresh: number; time: number };
+let summary: StorageResult | undefined;
+let inventory: StorageResult | undefined;
+const storageFreshMs = 60000;
+const uploadRefreshMs = 30000;
+export function refreshLibrary(manual = false) {
+  version.setState(s => ({ refresh: s.refresh + 1, manual: s.manual + Number(manual) }));
 }
 export function setLibraryOwner(owner: string) {
   if (version.getState().owner === owner) return;
   pages.clear();
+  galleryPool.clear();
+  summary = undefined;
+  inventory = undefined;
   version.setState(s => ({ owner, value: s.value + 1 }));
 }
 export function invalidateLibrary() {
   pages.clear();
+  inventory = undefined;
+  galleryPool.clear();
   version.setState(s => ({ value: s.value + 1 }));
 }
 export async function manage(command: Change, selected: Entry[] = []) {
@@ -148,7 +161,8 @@ export async function manage(command: Change, selected: Entry[] = []) {
 export async function recordAccess(id: string) {
   const { error } = await api.rpc("cloud_manage", { op: "access", ids: [id] });
   if (error) throw Error(error.message);
-  refreshLibrary();
+  // Opening a preview only changes access ordering, never storage usage.
+  version.setState(s => ({ access: s.access + 1 }));
 }
 type Query = {
   scope: string;
@@ -160,7 +174,7 @@ type Query = {
   since_at?: string;
   until_at?: string;
 };
-export function useLibraryPage(query: Query, enabled = true) {
+export function useLibraryPage(query: Query, enabled = true, infinite = false, limit = pageSize) {
   const offline = useOffline();
   const revision = version(s => s.value);
   const owner = version(s => s.owner);
@@ -169,49 +183,71 @@ export function useLibraryPage(query: Query, enabled = true) {
   const offset = position.key === key ? position.offset : 0;
   const sharedPage = ["received", "received_folder", "sent"].includes(query.scope);
   const browseRpc = sharedPage ? "cloud_shared_browse" : "cloud_browse";
-  const request = JSON.stringify([owner, revision, key, offset]);
+  const request = JSON.stringify([owner, revision, key, offset, infinite, limit]);
   const cacheable = !!owner && ownedScopes.has(query.scope);
-  const [result, setResult] = useState<PageState<Page> & { request: string }>();
+  const byAccess = query.scope === "recent" || query.scope === "recent_photos" || query.ordering === "Accessed";
+  const [result, setResult] = useState<PageState<Page> & { request: string; appending?: boolean; manual: boolean }>();
+  const scroll = useRef<ReturnType<typeof watchScroll<Entry>> | undefined>(undefined);
+  const retained = useRef<{ request: string; page: Page } | undefined>(undefined);
+  const manualRefresh = useRef(false);
   const delay = query.term ? 250 : 0;
 
   useEffect(() => {
     if (!enabled || !owner || offline) return;
-    const loader = watchPage<Page>(async signal => {
+    const stamp = () => version.getState().refresh + (byAccess ? version.getState().access : 0);
+    const hit = cacheable ? pages.get(request) : undefined;
+    const cached = retained.current?.request === request ? retained.current.page : hit?.page;
+    const fresh = !!hit && hit.page === cached && hit.expires > Date.now() && hit.refresh === stamp();
+    let readStamp = stamp();
+    async function read(start: number, signal: AbortSignal) {
+      readStamp = stamp();
       const { data, error } = await api.rpc(browseRpc, {
         ...JSON.parse(key),
-        page_start: offset,
-        page_size: pageSize + 1,
+        page_start: start,
+        page_size: limit + 1,
       }).abortSignal(signal);
       if (error) throw error;
       const rows = data as Row[];
-      return { entries: rows.slice(0, pageSize).map(entry), more: rows.length > pageSize };
-    }, state => {
+      return { entries: rows.slice(0, limit).map(entry), more: rows.length > limit };
+    }
+    function publish(state: PageState<Page> & { appending?: boolean }) {
       if (revision !== version.getState().value) return;
       const { page, loading, error } = state;
+      if (!loading) manualRefresh.current = false;
       if (!loading && !error && page && offset && !page.entries.length) {
-        setPosition({ key, offset: Math.max(0, offset - pageSize) });
+        setPosition({ key, offset: Math.max(0, offset - limit) });
         return;
       }
       if (cacheable && !loading) {
+        retained.current = page ? { request, page } : undefined;
         if (!page) pages.delete(request);
-        else if (!error) {
+        else if (!error && page !== cached) {
           pages.delete(request);
-          pages.set(request, { page, expires: Date.now() + 30000 });
+          if (page.entries.length <= 250) pages.set(request, { page, expires: Date.now() + 30000, refresh: readStamp });
           if (pages.size > 16) pages.delete(pages.keys().next().value!);
         }
       }
-      setResult({ request, ...state });
-    }, { delay, keepPrevious: cacheable, cached: cachedPage(request) });
+      setResult({ request, ...state, manual: manualRefresh.current });
+    }
+    const options = { delay, keepPrevious: cacheable, cached, fresh };
+    const feed = infinite ? watchScroll(read, publish, options) : undefined;
+    scroll.current = feed;
+    const loader = feed ?? watchPage<Page>(signal => read(offset, signal), publish, options);
     const unsubscribe = version.subscribe((next, previous) => {
-      if (next.refresh !== previous.refresh) loader.refresh();
+      if (next.refresh !== previous.refresh || (byAccess && next.access !== previous.access)) {
+        if (feed) feed.changed();
+        else loader.refresh();
+      }
     });
     const poll = sharedPage ? setInterval(loader.refresh, 30000) : undefined;
     return () => {
       unsubscribe();
       clearInterval(poll);
       loader.stop();
+      manualRefresh.current = false;
+      scroll.current = undefined;
     };
-  }, [key, request, enabled, owner, offset, delay, cacheable, revision, sharedPage, browseRpc, offline]);
+  }, [key, request, enabled, owner, offset, delay, cacheable, revision, sharedPage, browseRpc, offline, infinite, limit, byAccess]);
 
   const state = enabled && result?.request === request ? result : undefined;
   const current = offline
@@ -240,54 +276,118 @@ export function useLibraryPage(query: Query, enabled = true) {
     offline,
     error: offline ? "" : state?.error ?? "",
     busy: enabled && !offline && !current && (state?.loading ?? true),
-    refreshing: !offline && !!current && !!state?.loading,
+    refreshing: !offline && !!current && !!state?.loading && !state.appending && state.manual,
+    loadingMore: !offline && !!state?.appending,
+    more: infinite && current?.more && !offline && !state?.error ? () => scroll.current?.more() : undefined,
     next:
-      current?.more
-        ? () => setPosition({ key, offset: offset + pageSize })
+      !infinite && current?.more
+        ? () => setPosition({ key, offset: offset + limit })
         : undefined,
     previous:
       offset > 0
-        ? () => setPosition({ key, offset: Math.max(0, offset - pageSize) })
+        ? () => setPosition({ key, offset: Math.max(0, offset - limit) })
         : undefined,
-    refresh: refreshLibrary,
+    refresh: () => {
+      manualRefresh.current = true;
+      if (infinite) scroll.current?.refresh();
+      else refreshLibrary(true);
+    },
   };
 }
-export function useStorageFiles(enabled: boolean, keepWhileRefreshing = false) {
+// Home needs only category totals. Storage and Duplicates share the detailed
+// inventory, which can also populate Home without a second scan.
+async function scanStorage(owner: string, signal: AbortSignal, details: boolean) {
+  const files: Entry[] = [];
+  const items: Parameters<typeof storageTotals>[0] = [];
+  let cursor: string | undefined;
+  while (!signal.aborted) {
+    const table = api.from("cloud_items");
+    const query = details
+      ? table.select("id,owner_id,parent_id,name,kind,size_bytes,mime_type,created_at,modified_at,trashed_at")
+      : table.select("id,parent_id,kind,name,size_bytes,trashed_at");
+    query.eq("owner_id", owner).order("id").limit(500);
+    if (cursor) query.gt("id", cursor);
+    const { data, error } = await query.abortSignal(signal);
+    if (error) throw error;
+    const rows = data as Item[];
+    for (const row of rows) {
+      if (details) files.push(entry({ item: row, favorite: false, accessed_at: null, children: null, received: false, deletion_pending: false }));
+      else items.push({
+        id: row.id, parent: row.parent_id, size: row.size_bytes, trashed: !!row.trashed_at,
+        kind: row.kind === "other" ? kindFromName(row.name) : row.kind,
+      });
+    }
+    if (rows.length < 500) break;
+    cursor = rows[rows.length - 1].id;
+  }
+  return { files, totals: storageTotals(details ? files : items) };
+}
+
+type StorageResult = StorageStamp & { totals: Totals; files?: Entry[]; failed?: boolean };
+function useStorageCache(enabled: boolean, details: boolean) {
   const offline = useOffline();
   const owner = version(s => s.owner);
   const revision = version(s => s.value);
-  const refresh = version(s => s.refresh);
-  const [result, setResult] = useState<{ owner: string; revision: number; refresh: number; files: Entry[]; error?: string }>();
+  const [result, setResult] = useState<StorageResult>();
   useEffect(() => {
     if (!enabled || !owner || offline) return;
-    const controller = new AbortController();
-    async function load() {
-      const files: Entry[] = [];
-      let cursor: string | undefined;
-      while (!controller.signal.aborted) {
-        let query = api.from("cloud_items")
-          .select("id,owner_id,parent_id,name,kind,size_bytes,mime_type,created_at,modified_at,trashed_at")
-          .eq("owner_id", owner).order("id").limit(500);
-        if (cursor) query = query.gt("id", cursor);
-        const { data, error } = await query.abortSignal(controller.signal);
-        if (controller.signal.aborted) return;
-        if (error) throw Error(error.message);
-        const rows = data as Item[];
-        for (const item of rows) {
-          files.push(entry({ item, favorite: false, accessed_at: null, children: null, received: false, deletion_pending: false }));
-        }
-        if (rows.length < 500) break;
-        cursor = rows[rows.length - 1].id;
-      }
-      if (!controller.signal.aborted) setResult({ owner, revision, refresh, files });
+    const cached = details ? inventory : summary;
+    let next = cached?.revision === revision ? cached.time + uploadRefreshMs : 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let loader: ReturnType<typeof watchPage<StorageResult>> | undefined;
+    async function read(signal: AbortSignal): Promise<StorageResult> {
+      const refresh = version.getState().refresh;
+      const { files, totals } = await scanStorage(owner, signal, details);
+      return { owner, revision, refresh, time: Date.now(), totals, files: details ? files : undefined };
     }
-    load().catch(() => {
-      if (!controller.signal.aborted) setResult({ owner, revision, refresh, files: [], error: "Could not load storage details." });
+    function schedule(immediate = false) {
+      if (timer && !immediate) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        next = Date.now() + uploadRefreshMs;
+        if (loader) return loader.refresh();
+        loader = watchPage(read, state => {
+          if (state.loading || version.getState().value !== revision) return;
+          if (!state.page) {
+            if (details) inventory = undefined;
+            else summary = undefined;
+            setResult({ owner, revision, refresh: 0, time: 0, totals: storageTotals([]), failed: true });
+            return;
+          }
+          if (!state.error) {
+            const { files, ...stamp } = state.page;
+            summary = stamp;
+            if (files) inventory = files.length <= 5000 ? state.page : undefined;
+          }
+          setResult(state.page);
+        }, { keepPrevious: true, cached, timeout: 30000 });
+      }, immediate ? 0 : Math.max(details ? 0 : 350, next - Date.now()));
+    }
+    if (!cached || cached.revision !== revision || cached.refresh !== version.getState().refresh ||
+        Date.now() - cached.time >= storageFreshMs) schedule();
+    const unsubscribe = version.subscribe((s, prev) => {
+      if (s.refresh !== prev.refresh) schedule(s.manual !== prev.manual);
     });
-    return () => controller.abort();
-  }, [enabled, owner, revision, refresh, offline]);
-  if (!enabled || result?.owner !== owner || result.revision !== revision) return;
-  return result.refresh === refresh || keepWhileRefreshing ? result : undefined;
+    return () => { unsubscribe(); clearTimeout(timer); loader?.stop(); };
+  }, [enabled, details, owner, revision, offline]);
+  if (!enabled || !owner) return;
+  const cached = details ? inventory : summary;
+  if (result?.owner === owner && result.revision === revision &&
+      (!cached || result.time >= cached.time)) return result;
+  return cached?.owner === owner ? cached : undefined;
+}
+
+export function useHomeStorage(enabled: boolean) {
+  const result = useStorageCache(enabled, false);
+  const offline = useOffline();
+  return { totals: result?.failed ? undefined : result?.totals, loading: !offline && !result };
+}
+
+export function useStorageFiles(enabled: boolean) {
+  const result = useStorageCache(enabled, true);
+  if (result?.failed) return { files: [], error: "Could not load storage details." };
+  return result?.files ? { files: result.files } : undefined;
 }
 export function usePath(id?: string) {
   const [path, setPath] = useState<{

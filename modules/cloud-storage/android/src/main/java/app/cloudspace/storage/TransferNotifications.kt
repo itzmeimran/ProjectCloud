@@ -18,6 +18,7 @@ internal object TransferNotifications {
     private const val PROGRESS = "transfer_progress"
     private const val RESULTS = "transfer_results"
     private const val ID = 1
+    const val SERVICE_ID = 7401
     private const val SUMMARY = "queue"
     private val lastUpdate = mutableMapOf<String, Long>()
     private val failures = mutableSetOf<String>()
@@ -57,7 +58,14 @@ internal object TransferNotifications {
             lastUpdate[account] = now
         }
         val failed = finished && failures.remove(account)
-        // Reuse the same silent notification through verification and completion.
+        if (!finished && BackgroundTransfers.grant?.account == account) {
+            withManager(context) { manager ->
+                manager.cancel(tag(SUMMARY, job, PROGRESS), ID)
+                manager.notify(SERVICE_ID, foreground(context, slots.localRemaining))
+            }
+            return
+        }
+        // Use a tagged result once the mandatory foreground notification ends.
         post(context, SUMMARY, job, PROGRESS) { builder ->
             builder.setSmallIcon(when {
                 failed -> android.R.drawable.stat_notify_error
@@ -79,6 +87,13 @@ internal object TransferNotifications {
 
     @Synchronized
     fun downloadProgress(context: Context, id: String, job: JSONObject, done: Long = job.getLong("done")) {
+        if (BackgroundTransfers.grant?.account == job.getString("account")) {
+            withManager(context) { manager ->
+                manager.cancel(tag(id, job, PROGRESS), ID)
+                manager.notify(SERVICE_ID, foreground(context, BackgroundTransfers.remaining))
+            }
+            return
+        }
         post(context, id, job, PROGRESS) { builder ->
             val total = job.getLong("total")
             val percent = if (total > 0) (100.0 * done / total).toInt().coerceIn(0, 100) else 0
@@ -115,6 +130,24 @@ internal object TransferNotifications {
 
     private fun tag(id: String, job: JSONObject, channel: String) =
         "${job.getString("direction")}:${job.getString("account")}:$id:$channel"
+
+    @Suppress("DEPRECATION")
+    fun foreground(context: Context, remaining: Int): Notification {
+        val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(NotificationChannel(PROGRESS, "Transfer progress", NotificationManager.IMPORTANCE_LOW))
+            Notification.Builder(context, PROGRESS)
+        } else Notification.Builder(context)
+        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+            builder.setContentIntent(PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE))
+        }
+        val detailed = BackgroundTransfers.grant?.let { preferences(context).getBoolean(it.account, true) } == true
+        return builder.setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("Project Cloud transfers")
+            .setContentText(if (detailed) "$remaining remaining" else "Transfer in progress")
+            .setOnlyAlertOnce(true).setShowWhen(false).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setOngoing(true).setPriority(Notification.PRIORITY_LOW).build()
+    }
 
     private fun cancel(context: Context, id: String, job: JSONObject, channel: String) =
         withManager(context) { it.cancel(tag(id, job, channel), ID) }

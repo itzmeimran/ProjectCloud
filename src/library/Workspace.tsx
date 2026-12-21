@@ -1,6 +1,7 @@
 import { LibraryTabs } from "./LibraryTabs";
 import { useLibraryPage, usePath } from "../services/library";
 import { PageNavigation } from "./PageNavigation";
+import { nearEnd } from "../services/scrollPage";
 import { Avatar } from "../profile/Avatar";
 import { AccountSettings } from "../profile/AccountDialog";
 import { UploadQueue } from "./UploadQueue";
@@ -21,10 +22,11 @@ import {
 } from "./Browse";
 
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useIsFocused } from "@react-navigation/native";
 import {
   BackHandler,
+  ActivityIndicator,
   StyleSheet,
   useWindowDimensions,
   FlatList,
@@ -158,12 +160,12 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   const history = useWorkspace((s) => s.searches);
   const recent = useLibraryPage(
     { scope: "recent", ordering: "Accessed" },
-    browsing && tab === "Home",
+    browsing && tab === "Home", false, 2,
   );
-  const favorites = useLibraryPage({ scope: "favorites" }, browsing && tab === "Home");
+  const favorites = useLibraryPage({ scope: "favorites" }, browsing && tab === "Home", false, 3);
   const albums = useLibraryPage(
     { scope: "all", category: "folder", ordering: "Name" },
-    browsing && photo && collection === "Albums",
+    browsing && photo && collection === "Albums", true,
   );
   const photoOrdering = photoSort ?? (collection === "Recent" ? "Accessed" : photoSorts[0]);
   const groupByDate = photo && (photoOrdering.startsWith("Date taken") || photoOrdering === "Accessed");
@@ -216,8 +218,11 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             : undefined,
       until_at: to != null ? new Date(tomorrow(to)).toISOString() : undefined,
     },
-    browsing,
+    browsing, photo || tab === "Files" || tab === "Favorites", tab === "Home" ? 2 : photo && mode === "Compact list" ? 100 : 50,
   );
+  const scrollY = useRef(0);
+  const albumX = useRef(0);
+  const dragging = useRef(false);
   const path = usePath(browsing ? folder : undefined);
   const homeLoadError = recent.error || favorites.error;
   const mediaAccount=useWorkspace(s=>s.mediaAccount);
@@ -282,19 +287,15 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   const useGrid = columns > 1 || mode === "Single preview";
   const rows = useMemo(() => {
     const result: { label?: string; items: Entry[] }[] = [];
+    const formatter = groupByDate ? new Intl.DateTimeFormat("en-US", group === "Year"
+      ? { year: "numeric" } : group === "Month" ? { month: "long", year: "numeric" }
+        : { month: "long", day: "numeric", year: "numeric" }) : undefined;
     let previous = "",
       row: (typeof result)[number] | undefined;
     for (const f of listing) {
       const date = photoOrdering === "Accessed" ? f.accessed : f.capturedAt;
-      const label = groupByDate
-        ? date ? new Date(date).toLocaleDateString(
-            "en-US",
-            group === "Year"
-              ? { year: "numeric" }
-              : group === "Month"
-                ? { month: "long", year: "numeric" }
-                : { month: "long", day: "numeric", year: "numeric" },
-          ) : "Date unavailable"
+      const label = formatter
+        ? date ? formatter.format(date) : "Date unavailable"
         : "";
       if (
         !row ||
@@ -320,6 +321,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   const header =
     tab === "Home" ? (
       <Home
+        focused={browsing}
         files={[
           ...new Map(
             [...recent.entries, ...favorites.entries, ...page.entries].map(
@@ -465,7 +467,12 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             </ScrollView>
           )}
           {tab === "Photos" && collection === "Albums" && (
-            <ScrollView horizontal contentContainerStyle={{ gap: 4 }}>
+            <ScrollView horizontal contentContainerStyle={{ gap: 4 }} scrollEventThrottle={64}
+              onScroll={({ nativeEvent: e }) => {
+                if (nearEnd(e.contentOffset.x, albumX.current, e.layoutMeasurement.width, e.contentSize.width))
+                  albums.more?.();
+                albumX.current = e.contentOffset.x;
+              }}>
               {[null, ...albums.entries.map((f) => f.id)].map((id) => (
                 <Action
                   key={id ?? "root"}
@@ -477,7 +484,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                   onPress={() => setAlbum(id)}
                 />
               ))}
-              <PageNavigation page={albums} />
+              {albums.loadingMore && <ActivityIndicator color={c.accent} />}
+              {!!albums.error && <PageNavigation page={albums} />}
             </ScrollView>
           )}
           {tab === "Shared" && mediaAccount && <Text selectable style={{color:c.ink}}>My recipient code · {mediaAccount}</Text>}
@@ -672,15 +680,25 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         />
       ) : (
         <FlatList
-          key={mode + group}
+          key={mode + group + tab + collection + album}
           data={rows}
+          scrollEventThrottle={64}
+          onScrollBeginDrag={event => { dragging.current = true; scrollY.current = event.nativeEvent.contentOffset.y; }}
+          onMomentumScrollEnd={() => { dragging.current = false; }}
+          onScroll={({ nativeEvent: e }) => {
+            if (dragging.current && nearEnd(e.contentOffset.y, scrollY.current, e.layoutMeasurement.height, e.contentSize.height))
+              page.more?.();
+            scrollY.current = e.contentOffset.y;
+          }}
           windowSize={5}
           maxToRenderPerBatch={6}
           initialNumToRender={8}
           refreshing={page.refreshing}
           onRefresh={page.offline ? undefined : page.refresh}
           ListFooterComponent={
-            <PageNavigation page={tab === "Home" && homeLoadError ? { ...page, error: homeLoadError } : page} />
+            page.loadingMore ? <ActivityIndicator accessibilityLabel="Loading more" style={{ padding: 14 }} color={c.accent} />
+              : tab === "Home" ? <PageNavigation page={{ error: homeLoadError || page.error, refresh: page.refresh }} />
+              : tab === "Shared" || page.error ? <PageNavigation page={page} /> : undefined
           }
           keyExtractor={(r) => r.items[0].id}
           ListHeaderComponent={header}
@@ -694,9 +712,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           }}
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
-            page.busy ? (
+            tab === "Home" ? undefined : page.busy ? (
               <Label muted>{photo ? "Loading photos…" : "Loading files…"}</Label>
-            ) : page.error || tab === "Home" ? undefined : page.offline ? (
+            ) : page.error ? undefined : page.offline ? (
               <Label muted>Connect to the internet to load this view.</Label>
             ) : (
               <Label muted>
@@ -755,7 +773,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                       overflow: "hidden",
                     }}
                   >
-                    {mediaAccount && <GalleryThumbnail square file={f} owner={mediaAccount} edge={128} icon={<Icon color={c.accent} size={28}/>}/>}
+                    {mediaAccount && <GalleryThumbnail square allowVideoGeneration={false} file={f} owner={mediaAccount} edge={128} icon={<Icon color={c.accent} size={28}/>}/>}
                     {selected && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `${c.accent}59` }]} />}
                     {(f.kind === "video" || selected) && (
                       <View
@@ -784,7 +802,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               }
               const visual =
                 (image || f.kind==="video" || f.kind==="audio" || isPdf(f)) && mediaAccount ? (
-                  <GalleryThumbnail file={f} owner={mediaAccount} edge={mode==="Small grid"?128:mode==="Large grid"?512:256} icon={<Icon color={c.accent} size={28}/>}/>
+                  <GalleryThumbnail file={f} owner={mediaAccount} allowVideoGeneration={false} edge={mode==="Small grid"?128:256} icon={<Icon color={c.accent} size={28}/>}/>
                 ) : (
                   <Icon
                     strokeWidth={1.65}
@@ -1055,8 +1073,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       )}
       {panel === "selection" && (
         <Sheet dense title="Selection options" close={() => show(null)}>
-          <Tool title="Select page" icon={ListChecks} onPress={() => {
-            setIds(listing.map(file => file.id));
+          <Tool title={listing.length > 500 ? "Select first 500" : "Select loaded items"} icon={ListChecks} onPress={() => {
+            setIds(listing.slice(0, 500).map(file => file.id));
             show(null);
           }} />
           <Tool title="Select all" icon={ListChecks} onPress={() => {

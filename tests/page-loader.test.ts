@@ -3,6 +3,24 @@ import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { watchPage, type PageState } from "../src/services/pageLoader";
 
+test("a fresh owned page opens without fetching and explicit refresh still works", async () => {
+  let reads = 0;
+  const states: PageState<string>[] = [];
+  const loader = watchPage(async () => String(++reads), state => states.push(state),
+    { keepPrevious: true, cached: "saved", fresh: true });
+  try {
+    await wait(0);
+    assert.deepEqual(states, [{ page: "saved", loading: false, error: "" }]);
+    assert.equal(reads, 0);
+    loader.refresh();
+    await wait(5);
+    assert.equal(reads, 1);
+    assert.equal(states.at(-1)?.page, "1");
+  } finally {
+    loader.stop();
+  }
+});
+
 test("upload bursts leave the first read alive and schedule a single fresh page", async () => {
   let reads = 0;
   let finish!: (value: string) => void;

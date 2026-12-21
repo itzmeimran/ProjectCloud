@@ -28,7 +28,7 @@ class Fixture: Application() {
   }
  }
 }
-class Reply(u:URL,val dir:File):HttpsURLConnection(u) {
+open class Reply(u:URL,val dir:File):HttpsURLConnection(u) {
  val request=ByteArrayOutputStream()
  override fun getOutputStream()=request
  override fun connect(){}
@@ -116,7 +116,7 @@ class Reply(u:URL,val dir:File):HttpsURLConnection(u) {
   Log.i(TAG,"$action $status receipts=$receipts")
   when(action){
    "read" -> {
-    val old=File(dir,"original").readText()==id
+    val old=File(dir,"original").takeIf { it.exists() }?.readText()==id
     check(old || (File(dir,"version").readText()==id && status=="complete"))
     val key=File(dir,if(old) "oldkey" else "key").readText()
     val path=if(old) "uploads/$id" else "$account/Trips/Day%202/copy.mp4"
@@ -169,6 +169,7 @@ class Reply(u:URL,val dir:File):HttpsURLConnection(u) {
     }
     Log.i(TAG,"PASS sha256=$hash")
     state.writeText("complete")
+    answer.put("status","complete")
    }
   }
   return answer.toString().byteInputStream()

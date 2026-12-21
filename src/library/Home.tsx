@@ -9,7 +9,6 @@ import {
   FolderPlus,
   Trash2,
   Clock3,
-  CircleHelp,
   HardDrive,
 
   Image as PhotoIcon,
@@ -18,10 +17,10 @@ import {
 } from "lucide-react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 import { ButtonSurface, Action, fonts, Label, layout, useColors } from "../ui";
-import { activeFiles, Entry, formatSize, Kind } from "./model";
+import { storageTotals, Entry, formatSize, Kind } from "./model";
 import { useWorkspace } from "../services/workspace";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
-import { useStorageFiles } from "../services/library";
+import { useHomeStorage } from "../services/library";
 
 const legendIconSize = 14;
 const legendIconGap = 5;
@@ -58,6 +57,7 @@ function StorageReveal({ ready, fraction }: { ready: boolean; fraction: number }
 
 export type AddMode = "add" | "folder" | "gallery" | "scan";
 interface Props {
+  focused: boolean;
   files: Entry[];
   open: (f: Entry) => void;
   add: (m: AddMode) => void;
@@ -70,6 +70,7 @@ interface Props {
   uploads: () => void;
 }
 export function Home({
+  focused,
   files,
   open,
   add,
@@ -84,7 +85,7 @@ export function Home({
   const c = useColors(),
     name = useWorkspace((s) => s.name);
   const account = useWorkspace(s => s.mediaAccount);
-  const inventory = useStorageFiles(true, true);
+  const summary = useHomeStorage(focused);
   const h = new Date().getHours();
   function section(title: string, action?: () => void) {
     return (
@@ -121,7 +122,12 @@ export function Home({
           },
         ]}
       >
-        {f.kind === "folder" ? (
+        {account && (f.kind === "image" || f.kind === "video") ? (
+          <View style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: c.tint }}>
+            <GalleryThumbnail file={f} owner={account} edge={128} allowVideoGeneration={false}
+              icon={<PhotoIcon size={20} color={c.accent} />} />
+          </View>
+        ) : f.kind === "folder" ? (
           <Folder size={21} color={c.accent} />
         ) : (
           <FileText size={21} color={c.accent} />
@@ -156,8 +162,7 @@ export function Home({
         <Search size={17} color={c.muted} />
         <Label size={13} muted>Search files and folders</Label>
       </ButtonSurface>
-      <StorageCard storage={storage} inventory={inventory?.error ? undefined : inventory?.files}
-        loading={!inventory} />
+      <StorageCard storage={storage} totals={summary.totals} loading={summary.loading} />
       {section("Quick actions")}
       <View style={styles.quickRow}>
         {quick.map(({ title, mode, icon: Icon }) => (
@@ -192,7 +197,7 @@ export function Home({
                 backgroundColor: c.tint,
               }}
             >
-              {account && <GalleryThumbnail file={f} owner={account} edge={256} square
+              {account && <GalleryThumbnail file={f} owner={account} edge={256} square allowVideoGeneration={false}
                 icon={f.kind === "folder" ? <Folder color={c.accent} /> : <FileText color={c.accent} />} />}
             </View>
             <View style={{ padding: 10 }}>
@@ -246,10 +251,12 @@ export function StorageCard({
   storage,
   label = "Manage",
   inventory,
+  totals,
   loading = false,
 }: {
   storage?: () => void;
   inventory?: Entry[];
+  totals?: ReturnType<typeof storageTotals>;
   loading?: boolean;
   label?: string;
 }) {
@@ -259,9 +266,8 @@ export function StorageCard({
   const plan = useWorkspace(s => s.plan);
   const { width } = useWindowDimensions();
   const diameter = Math.min(108, Math.round(width * 0.26));
+  const usage = React.useMemo(() => totals ?? (inventory && storageTotals(inventory)), [totals, inventory]);
   const breakdown = React.useMemo(() => {
-    const owned = inventory ?? [];
-    const live = new Set(activeFiles(owned));
     const groups = {
       image: { label: "Images", color: "#8054c4", bytes: 0, icon: PhotoIcon },
       video: { label: "Videos", color: "#d63863", bytes: 0, icon: Video },
@@ -270,22 +276,18 @@ export function StorageCard({
       other: { label: "Other files", color: "#347bcc", bytes: 0, icon: File },
       trash: { label: "Trash", color: "#727e90", bytes: 0, icon: Trash2 },
     };
-    for (const f of owned) {
-      if (f.kind !== "folder") groups[live.has(f) ? f.kind : "trash"].bytes += f.size;
-    }
+    if (usage) for (const key of Object.keys(groups) as (keyof typeof groups)[]) groups[key].bytes = usage[key];
     const segments = Object.values(groups);
-    const known = segments.reduce((sum, group) => sum + group.bytes, 0);
     const reserved = Math.max(0, Math.round(plan * 1e9) - committed - available);
-    if (committed > known) segments.push({ label: "Uncategorized", color: "#596680", bytes: committed - known, icon: CircleHelp });
     if (reserved) segments.push({ label: "Reserved", color: "#ae7735", bytes: reserved, icon: Clock3 });
     segments.push({ label: "Free", color: c.line, bytes: available, icon: HardDrive });
     return segments;
-  }, [inventory, committed, available, plan, c.line]);
-  const total = breakdown.reduce((sum, segment) => sum + segment.bytes, 0);
+  }, [usage, committed, available, plan, c.line]);
+  const total = Math.max(Math.round(plan * 1e9), breakdown.reduce((sum, segment) => sum + segment.bytes, 0));
   const arcs = [];
   let angle = -Math.PI / 2;
   for (const segment of breakdown) {
-    if (!segment.bytes || !total || segment.label === "Free") continue;
+    if (!usage || !segment.bytes || !total || segment.label === "Free") continue;
     const start = angle;
     const sweep = 2 * Math.PI * segment.bytes / total;
     angle += sweep;
@@ -310,7 +312,7 @@ export function StorageCard({
               return <Path key={key} d={`M ${point(start)} A 46 46 0 ${sweep > Math.PI ? 1 : 0} 1 ${point(end)}`}
                 stroke={color} strokeWidth={8} fill="none" />;
             })}
-            <StorageReveal ready={!loading} fraction={total ? 1 - available / total : 0} />
+            <StorageReveal ready={!!usage} fraction={(angle + Math.PI / 2) / (2 * Math.PI)} />
           </Svg>
           <View style={[StyleSheet.absoluteFill, styles.chartCenter]}>
             <View style={styles.chartLabels}>
@@ -337,7 +339,7 @@ export function StorageCard({
         </View>
         <View style={styles.legend}>
           {breakdown.map(({ label: title, color, bytes, icon: Icon }) => {
-            const amount = inventory || title === "Free" || title === "Reserved" || title === "Uncategorized"
+            const amount = usage || title === "Free" || title === "Reserved"
               ? formatSize(bytes)
               : "—";
             return (
@@ -356,6 +358,7 @@ export function StorageCard({
           })}
         </View>
       </View>
+      {!usage && <Label muted size={12}>{loading ? "Calculating storage…" : "Storage breakdown unavailable."}</Label>}
     </View>
   );
 }

@@ -4,12 +4,13 @@ import { bindMediaSession } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
-import { Linking, PermissionsAndroid, Platform, StatusBar, StyleSheet, View } from "react-native";
+import { AppState, Linking, PermissionsAndroid, Platform, StatusBar, StyleSheet, View } from "react-native";
 import { useFonts } from "expo-font";
 import * as Network from "expo-network";
 import { ConnectionBanner } from "./src/ConnectionBanner";
 import { BrandMark } from "./src/BrandMark";
 import { useOffline } from "./src/services/connection";
+import { backgroundTransfers } from "./src/services/libraryQueue";
 import { useNavigationContainerRef, NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -50,7 +51,7 @@ function Shell() {
   });
   useEffect(() => {
     nativeMedia?.clearTemporary().catch(report);
-    return observeSession(Network);
+    return observeSession(Network, backgroundTransfers());
   }, []);
   useEffect(() => {
     if (!ready || !running || !signed || !mediaAccount) return;
@@ -90,7 +91,19 @@ function Shell() {
   useEffect(() => {
     if (!mediaAccount || locked) return;
     let active = true;
+    let pending = false;
+    let due = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     async function refreshPhoto() {
+      if (!active || pending || useOffline.getState() || AppState.currentState === "background") return;
+      clearTimeout(timer);
+      const remaining = due - Date.now();
+      if (remaining > 0) {
+        timer = setTimeout(refreshPhoto, remaining);
+        return;
+      }
+      pending = true;
+      due = Date.now() + (photoUrlLifetime - 60) * 1000;
       const previous = useWorkspace.getState().cloudAvatar;
       try {
         const cloudAvatar = await getProfilePhoto(mediaAccount!);
@@ -99,13 +112,21 @@ function Shell() {
           useWorkspace.setState({ cloudAvatar });
       } catch {
         // Accounts without a cloud photo keep their local photo or initials.
+      } finally {
+        pending = false;
+        if (active) timer = setTimeout(refreshPhoto, Math.max(1000, due - Date.now()));
       }
     }
     void refreshPhoto();
-    const timer = setInterval(refreshPhoto, (photoUrlLifetime - 60) * 1000);
+    const resume = AppState.addEventListener("change", state => {
+      if (state === "active") void refreshPhoto();
+    });
+    const reconnect = useOffline.subscribe(offline => { if (!offline) void refreshPhoto(); });
     return () => {
       active = false;
-      clearInterval(timer);
+      clearTimeout(timer);
+      resume.remove();
+      reconnect();
     };
   }, [locked, mediaAccount]);
   useEffect(() => {

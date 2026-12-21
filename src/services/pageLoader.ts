@@ -5,9 +5,10 @@ export type PageState<T> = { page?: T; loading: boolean; error: string };
 export function watchPage<T>(
   read: (signal: AbortSignal) => Promise<T>,
   publish: (state: PageState<T>) => void,
-  { cached, keepPrevious = false, delay = 0, timeout = 10000, retryDelay = 400 }: {
+  { cached, fresh = false, keepPrevious = false, delay = 0, timeout = 10000, retryDelay = 400 }: {
     keepPrevious?: boolean;
     cached?: T;
+    fresh?: boolean;
     delay?: number;
     timeout?: number;
     retryDelay?: number;
@@ -71,7 +72,8 @@ export function watchPage<T>(
     publish({ page: last, loading: true, error: "" });
     timer = setTimeout(() => void load(), delay);
   }
-  refresh();
+  if (fresh && last !== undefined) publish({ page: last, loading: false, error: "" });
+  else refresh();
   return {
     refresh,
     stop() {

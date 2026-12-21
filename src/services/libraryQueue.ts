@@ -54,6 +54,16 @@ function optionalQueue() {
     require("expo-modules-core") as typeof Expo;
   return requireOptionalNativeModule<NativeQueue>("CloudStorage");
 }
+export interface BackgroundTransfers {
+  addListener(event: "transferSessionNeeded", listener: (event: { account: string }) => void): { remove(): void };
+  renewTransferSession(account: string, token: string, expires: number): void;
+  clearTransferSession(): void;
+}
+export function backgroundTransfers() {
+  const engine = optionalQueue() as (NativeQueue & Partial<BackgroundTransfers>) | null;
+  return engine?.renewTransferSession && engine.clearTransferSession && engine.addListener
+    ? engine as BackgroundTransfers : undefined;
+}
 export function observeUploadProgress(listener: (sample: UploadProgress) => void) {
   const subscription = optionalQueue()?.addListener?.("uploadProgress", listener);
   return () => subscription?.remove();

@@ -10,7 +10,9 @@ import { Security } from "./Security";
 import { StorageScreen } from "./StorageScreen";
 import { TrashScreen } from "./TrashScreen";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
+import { useIsFocused } from "@react-navigation/native";
+import { useShallow } from "zustand/react/shallow";
 
 import { FlatList, View } from "react-native";
 
@@ -41,16 +43,20 @@ import { useWorkspace, workspace } from "../services/workspace";
 export function Utility({ route, navigation }: Props<"Utility">) {
   const { page } = route.params,
     c = useColors(),
-    state = useWorkspace(),
+    state = useWorkspace(useShallow(s => ({
+      files: s.files, consumed: s.consumed, plan: s.plan, language: s.language,
+      notices: page === "Notifications" ? s.notices : undefined,
+    }))),
     [help, setHelp] = useState("");
 
   const remote = page === "Recent" || page === "Recent uploads";
+  const focused = useIsFocused();
   const library = useLibraryPage(
     {
       scope: page === "Recent" ? "recent" : "uploads",
       ordering: page === "Recent" ? "Accessed" : "Created",
     },
-    remote,
+    remote && focused,
   );
   const prefs = (values: Parameters<typeof workspace.preferences>[0]) =>
     workspace.preferences(values).catch(report);
@@ -59,8 +65,9 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
   const card = [layout.card, { backgroundColor: c.card }];
 
-  const inventory = useStorageFiles(page === "Duplicates" || page === "Storage", page === "Storage");
-  const live = activeFiles(inventory?.files ?? state.files);
+  const inventory = useStorageFiles(focused && (page === "Duplicates" || page === "Storage"));
+  const live = useMemo(() => page === "Duplicates" || page === "Offline files"
+    ? activeFiles(inventory?.files ?? state.files) : [], [inventory?.files, state.files, page]);
   const used = state.consumed;
 
   const open = (f: Entry, localOnly = false) => {
@@ -185,7 +192,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
       {page === "Notifications" && (
         <>
-          {state.notices.some((n) => !n.read) && (
+          {state.notices?.some((n) => !n.read) && (
             <Action
               icon={MailCheck}
               title="Mark all read"
@@ -194,7 +201,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
             />
           )}
 
-          {state.notices.length ? (
+          {state.notices?.length ? (
             state.notices.map((n) => (
               <View key={n.id} style={card}>
                 <Label strong={!n.read}>{n.text}</Label>

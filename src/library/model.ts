@@ -58,7 +58,7 @@ export function makeEntry(
     trashed: false,
   };
 }
-export function subtree(files: Entry[], roots: string[]): Set<string> {
+export function subtree(files: Pick<Entry, "id" | "parent">[], roots: string[]): Set<string> {
   const children = new Map<string, string[]>();
   for (const file of files)
     if (file.parent) {
@@ -198,12 +198,21 @@ function uniqueName(files: Entry[], parent: string | null, base: string) {
   while (names.has(name.toLowerCase())) name = base + " (" + ++n + ")";
   return name;
 }
-export function activeFiles(files: Entry[]) {
+export function activeFiles<T extends Pick<Entry, "id" | "parent" | "trashed">>(files: T[]) {
   const hidden = subtree(
     files,
     files.filter((f) => f.trashed).map((f) => f.id),
   );
   return files.filter((f) => !hidden.has(f.id));
+}
+
+export function storageTotals(files: Pick<Entry, "id" | "parent" | "trashed" | "size" | "kind">[]) {
+  const totals = { image: 0, video: 0, document: 0, audio: 0, other: 0, trash: 0 };
+  const live = new Set(activeFiles(files));
+  for (const file of files) {
+    if (file.kind !== "folder") totals[live.has(file) ? file.kind : "trash"] += file.size;
+  }
+  return totals;
 }
 
 export function isPdf(file: Pick<Entry, "mime" | "name">) {

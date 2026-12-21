@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { Alert, Image, Platform, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { Pencil } from "lucide-react-native";
@@ -11,7 +12,8 @@ import { maxPhotoBytes, photoTypes, type PhotoType, uploadProfilePhoto } from ".
 
 export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">) {
   const c = useColors();
-  const profile = useWorkspace();
+  const profile = useWorkspace(useShallow(({ name, email, mediaAccount, cloudAvatar, avatar, twoFactor }) =>
+    ({ name, email, mediaAccount, cloudAvatar, avatar, twoFactor })));
   const [name, setName] = useState(profile.name);
   const [email, setEmail] = useState(profile.email ?? "");
   const [current, setCurrent] = useState("");

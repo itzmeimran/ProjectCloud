@@ -2,15 +2,31 @@
 
 The Android Files screen reads metadata from Supabase. The existing Open Design list, grid, thumbnail-size controls, selection menus, bottom sheets and navigation render those rows. The storage module owns bytes, encryption keys, provider versions and verified cleanup.
 
+## Account and storage caching
+
+Screens read verified identity and quota from the shared workspace. Concurrent account checks share one request sequence. A quick return to an unlocked workspace reuses verification for up to 60 seconds. The foreground session check still runs every minute for revocation and quota changes. Sign-in, unlock, reconnect and explicit verification run fresh checks. Lock, sign-out and account changes clear private in-memory data. Identity, quota and MFA status stay out of AsyncStorage.
+
+File and photo view preferences load separately after verification and refresh after five minutes at the next account check. Profile photo links renew one minute before their ten-minute expiry while the app is active and online. Screens subscribe to the profile fields they display so upload byte updates can leave them unchanged.
+
+Storage and Duplicates share the last successful inventory for 60 seconds for up to 5,000 entries. Larger inventories stay on the current screen. A detailed scan also supplies Home's category totals. Reopening a stale view starts a background refresh. File mutations invalidate the inventory, and opening a preview only refreshes lists ordered by access time.
+
 ## Browsing
 
 Expo Network reports device reachability independently of storage requests. A disconnected device keeps its already verified workspace and current owned pages in memory. A fresh launch or a locked session waits for session checks before showing private contents. Reconnection resumes validation and page reads. The connection banner and first storage chart reveal respect reduced motion.
 
-Files and Photos request metadata when the screen is in focus. A completed upload triggers a refresh. If a read is underway, upload notifications coalesce into one follow-up read. Up to 16 owned pages stay in memory for 30 seconds for quick navigation. During a refresh the current owned page stays visible, including after a temporary failure. Shared results and global searches never use this fallback. Account changes, locking and file mutations clear the page cache.
+Files and Photos request metadata when the screen is in focus. Forward scrolling near the end loads another page, with one request in flight. A completed upload can refresh the first page. Once someone scrolls into later pages, the list keeps its place until a manual refresh. The cache holds up to 16 owned lists of at most 250 entries for 30 seconds. The current screen can retain a longer list while opening a preview. Shared results and global searches stay out of this cache. Account changes, locking and file mutations clear the page cache.
+
+Home requests only the visible recent, favorite and uploaded rows. Its storage chart reads a smaller set of metadata columns separately in 500-row chunks. Uploads trigger at most one chart refresh per 30 seconds. The legend waits for a complete scan or uses the previous totals for this account.
+
+The gallery uses small local previews or the published encrypted thumbnail. The pool reuses up to 36 idle private thumbnail files for 45 seconds. Lock, account changes and library invalidation release idle previews. Publishing new thumbnails runs on its own Android I/O queue. Opening a photo loads the full image.
+
+## Background transfers
+
+Android starts one data sync foreground service for active local uploads and downloads. WorkManager owns the durable jobs, network and charging constraints, part retries and checkpoints. Locking the workspace clears playback access. The worker can retain an expiring credential in memory for queued transfers. A background download must match a running job and version. Cloud copies and interactive media reads cannot use that credential. Session renewal uses the existing SDK session for the same account. Sign-out, account switch, an empty queue, service timeout or process exit discards the grant. Reopening the authenticated workspace recovers unfinished jobs.
 
 Each read has a 10-second deadline covering both session lookup and the network request. Temporary failures trigger one automatic retry. On Android, preview work and import scanning each run on their own serial I/O queue so they cannot hold up Expo SecureStore session reads. A newly uploaded image can appear before its thumbnail is ready. The gallery requests the thumbnail again when publication completes.
 
-`cloud_browse` joins item metadata to the owner's favorite and access state. The client requests 51 results, displays 50 and uses the extra result to enable the next page. Scope, kind, literal case-insensitive substring, modification window, minimum size and ordering run on PostgreSQL. UUID breaks sort ties. Folders appear first in folder listings. Offset pagination can shift if another device edits a collection between requests. Refresh starts a new read. Select all follows the active query up to the 500-item transaction limit and asks for a narrower selection if it exceeds that limit.
+`cloud_browse` joins item metadata to the owner's favorite and access state. The client requests one extra row to detect more results. The usual list size is 50, or 100 in the compact photo grid. Scope, kind, literal case-insensitive substring, modification window, minimum size and ordering run on PostgreSQL. UUID breaks sort ties. Folders appear first in folder listings. Offset pagination can shift if another device edits a collection between requests. Appends deduplicate by ID. Refresh starts a new read. Select all follows the active query up to the 500-item transaction limit and asks for a narrower selection if it exceeds that limit.
 
 The client debounces typing and discards superseded responses. Submitted search terms stay in screen memory. Home fetches recent, starred and uploaded items separately. Current folder and global search use different scopes. Global search also includes items named in an active recipient grant. Shared folder browsing exposes individually granted children. Sharing policy for inherited editor access belongs to the sharing service.
 

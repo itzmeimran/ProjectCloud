@@ -22,12 +22,25 @@ class CloudStorageModule : Module() {
         // Scanning imports can read entire files. Keep Expo's SecureStore queue free.
         val imports = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
         val transfers = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
-        Events("uploadProgress")
+        Events("uploadProgress", "transferSessionNeeded")
+        OnCreate {
+            BackgroundTransfers.refresh = { account ->
+                sendEvent("transferSessionNeeded", mapOf("account" to account))
+            }
+        }
+        Function("renewTransferSession") { account: String, token: String, expires: Double ->
+            BackgroundTransfers.renew(account, token, expires.toLong())
+        }
+        Function("clearTransferSession") { BackgroundTransfers.clear() }
         OnStartObserving {
             Transfers.onUploadProgress = { sample -> sendEvent("uploadProgress", sample) }
         }
         OnStopObserving { Transfers.onUploadProgress = null }
-        OnDestroy { Transfers.onUploadProgress = null }
+        OnDestroy {
+            BackgroundTransfers.refresh = null
+            BackgroundTransfers.clear()
+            Transfers.onUploadProgress = null
+        }
         AsyncFunction("folderDisplayName") { account: String, tree: String ->
             requireAccount(account)
             val root = Uri.parse(tree)

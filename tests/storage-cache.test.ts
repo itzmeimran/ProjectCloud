@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import Module, { createRequire } from "node:module";
+import { mock, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+
+test("Storage, Duplicates and Home reuse the same account inventory until stale or invalidated", async () => {
+  // Simulate a fresh screen mount each time, with no retained component state.
+  let cleanup: (() => void) | undefined;
+  const hooks = {
+    useCallback: (get: () => unknown) => get,
+    useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get(),
+    useDebugValue() {},
+    useState: () => [undefined, () => {}],
+    useEffect: (effect: () => () => void) => { cleanup = effect(); },
+  };
+  const reads: string[] = [];
+  const api = {
+    async rpc() { return { error: null }; },
+    from() {
+      let owner = "";
+      return {
+        select() { return this; },
+        eq(_: string, id: string) { owner = id; return this; },
+        order() { return this; },
+        limit() { return this; },
+        async abortSignal() {
+          reads.push(owner);
+          return { data: [{ id: owner, owner_id: owner, kind: "image", name: "a.jpg", size_bytes: 23 }] };
+        },
+      };
+    },
+  };
+  const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
+  const original = loader._load;
+  mock.method(loader, "_load", function (this: unknown, name: string, ...args: unknown[]) {
+    if (name === "react") return hooks;
+    if (name === "./supabase") return { api };
+    return original.call(this, name, ...args);
+  });
+  try {
+    const library = createRequire(__filename)("../src/services/library") as typeof import("../src/services/library");
+    const mount = () => {
+      cleanup?.();
+      return library.useStorageFiles(true);
+    };
+    library.setLibraryOwner("alice");
+    assert.equal(mount(), undefined);
+    await wait(20);
+    assert.equal(mount()?.files[0].id, "alice");
+    await library.recordAccess("alice");
+    await wait(10);
+    cleanup?.();
+    assert.equal(library.useHomeStorage(true).totals?.image, 23);
+    assert.deepEqual(reads, ["alice"]);
+    const time = Date.now() + 61000;
+    mock.method(Date, "now", () => time);
+    assert.equal(mount()?.files[0].id, "alice");
+    await wait(20);
+    assert.deepEqual(reads, ["alice", "alice"]);
+    library.invalidateLibrary();
+    assert.equal(mount(), undefined);
+    await wait(20);
+    library.setLibraryOwner("");
+    library.setLibraryOwner("bob");
+    assert.equal(mount(), undefined);
+    await wait(20);
+    assert.equal(mount()?.files[0].id, "bob");
+    assert.deepEqual(reads, ["alice", "alice", "alice", "bob"]);
+  } finally {
+    cleanup?.();
+    mock.restoreAll();
+  }
+});

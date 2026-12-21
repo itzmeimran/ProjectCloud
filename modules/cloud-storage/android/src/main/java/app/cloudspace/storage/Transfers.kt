@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 
 interface StorageSession {
     val endpoint: URL
+    val expiresAtSeconds: Long get() = 0L
     fun accessTokenFor(account: UUID): String?
 }
 
@@ -82,8 +83,11 @@ object Transfers {
             file.failWrite(stream)
             throw e
         }
-        if (job.optString("direction") == "upload")
-            indexes[job.getString("account")]?.recordJob(id, job)
+        val account = job.getString("account")
+        indexes[account]?.let { index ->
+            index.recordJob(id, job)
+            BackgroundTransfers.update(account, index.localRemaining)
+        }
     }
 
     private fun policies(c: Context) = c.getSharedPreferences("transfer-network", Context.MODE_PRIVATE)
@@ -111,21 +115,34 @@ object Transfers {
     private val indexes = mutableMapOf<String, UploadSlots>()
 
     private fun UploadSlots.recordJob(id: String, job: JSONObject) {
+        if (job.optString("direction") == "download") {
+            download(id, job.getString("version"), job.optString("state") == "running")
+            return
+        }
         update(id, job.optString("kind") == "image", job.optString("state") == "running",
-            job.optBoolean("queued"), job.optBoolean("verifying"))
+            job.optBoolean("queued"), job.optBoolean("verifying"), job.has("source") && !job.has("copyFrom"))
     }
 
     private fun uploads(c: Context, account: String) = indexes.getOrPut(account) {
         val index = UploadSlots()
         File(c.noBackupFilesDir, "transfers").listFiles().orEmpty().mapNotNull { dir ->
             val job = runCatching { read(c, dir.name) }.getOrNull() ?: return@mapNotNull null
-            if (job.optString("account") == account && job.optString("direction") == "upload" &&
+            if (job.optString("account") == account &&
                 job.optString("state") == "running") dir.name to job else null
         }.sortedBy { it.second.optLong("queuedAt") }.forEach { (id, job) -> index.recordJob(id, job) }
         index
     }
 
     @Synchronized fun waitingUploads(c: Context, account: String) = uploads(c, account).waitingIds()
+    @Synchronized internal fun queuedDownload(account: String, id: String, version: String) =
+        indexes[account]?.hasDownload(id, version) == true
+
+    // Only user-facing entry points can start a data sync service. WorkManager
+    // checkpoints may update or finish it, but must never launch it in the background.
+    private fun startTransfers(c: Context, account: String) {
+        val slots = uploads(c, account)
+        if (slots.localRemaining > 0) BackgroundTransfers.start(c, account, slots, session)
+    }
 
     // Save admission before scheduling so list() can restore it after a crash.
     private fun fillUploadSlots(c: Context, account: String) {
@@ -183,7 +200,10 @@ object Transfers {
         if (direction == "upload") job.put("queued", true).put("queuedAt", System.currentTimeMillis())
         directory(c,id).mkdirs()
         save(c,id,job)
-        if (direction == "upload") fillUploadSlots(c, account) else schedule(c,id,job,ExistingWorkPolicy.REPLACE)
+        if (direction == "upload") {
+            fillUploadSlots(c, account)
+        } else schedule(c,id,job,ExistingWorkPolicy.REPLACE)
+        startTransfers(c, account)
         return id
     }
 
@@ -222,6 +242,7 @@ object Transfers {
 
     @Synchronized fun list(c: Context, account: String): List<String> {
         fillUploadSlots(c, account)
+        startTransfers(c, account)
         return File(c.noBackupFilesDir,"transfers").listFiles().orEmpty().mapNotNull { dir ->
             val job = runCatching { read(c,dir.name) }.getOrNull() ?: return@mapNotNull null
             if (job.optString("account") != account) return@mapNotNull null
@@ -263,7 +284,11 @@ object Transfers {
         if (upload) TransferNotifications.uploads(c, job, uploads(c, job.getString("account")))
         else TransferNotifications.clear(c, id, job)
         if (!queue) schedule(c,id,job,ExistingWorkPolicy.REPLACE)
-        if (upload) fillUploadSlots(c, job.getString("account"))
+        if (upload) {
+            val account = job.getString("account")
+            fillUploadSlots(c, account)
+        }
+        if (state == "running") startTransfers(c, job.getString("account"))
     }
 
     @Synchronized internal fun checkpoint(c: Context, id: String, job: JSONObject): Boolean {

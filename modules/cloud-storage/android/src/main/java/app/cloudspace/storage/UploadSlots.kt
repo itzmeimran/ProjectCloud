@@ -10,12 +10,21 @@ internal class UploadSlots {
     private val photos = Lane()
     private val others = Lane()
     private val checking = mutableSetOf<String>()
+    private val local = mutableSetOf<String>()
+    private val downloads = mutableMapOf<String, String>()
+    val localRemaining get() = local.size + downloads.size
+    fun download(id: String, version: String, running: Boolean) {
+        if (running) downloads[id] = version else downloads.remove(id)
+    }
+    fun hasDownload(id: String, version: String) = downloads[id] == version
     val active get() = photos.active.size + others.active.size
     val queued get() = photos.waiting.size + others.waiting.size
     val verifying get() = checking.size
     val remaining get() = active + queued + verifying
 
-    fun update(id: String, photo: Boolean, running: Boolean, waiting: Boolean, verifying: Boolean) {
+    fun update(id: String, photo: Boolean, running: Boolean, waiting: Boolean, verifying: Boolean,
+               localSource: Boolean = true) {
+        if (running && localSource) local.add(id) else local.remove(id)
         val lane = if (photo) photos else others
         if (running && verifying) checking.add(id) else checking.remove(id)
         if (running && !verifying && waiting) lane.waiting.add(id) else lane.waiting.remove(id)

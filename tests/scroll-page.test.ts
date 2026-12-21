@@ -1,0 +1,81 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { setTimeout as wait } from "node:timers/promises";
+import { nearEnd, watchScroll, type ScrollPage } from "../src/services/scrollPage";
+import { storageTotals } from "../src/library/model";
+
+test("storage counts images, other files and nested trash once, excluding folder size", () => {
+  const item = { parent: null, size: 100, trashed: false };
+  assert.deepEqual(storageTotals([
+    { ...item, kind: "folder", id: "folder", trashed: true },
+    { ...item, kind: "image", id: "child", parent: "folder" },
+    { ...item, kind: "image", id: "image", size: 40 },
+    { ...item, kind: "other", id: "other", size: 10 },
+  ]), { image: 40, video: 0, document: 0, audio: 0, other: 10, trash: 100 });
+});
+
+const entries = (...ids: string[]) => ids.map(id => ({ id }));
+test("fresh cached photos skip the first read and can append on scroll", async () => {
+  const starts: number[] = [];
+  const feed = watchScroll(async start => {
+    starts.push(start);
+    return { entries: entries("c"), more: false };
+  }, () => {}, { keepPrevious: true, fresh: true, cached: { entries: entries("a", "b"), more: true, offset: 2 } });
+  await wait(5);
+  assert.deepEqual(starts, []);
+  feed.more();
+  await wait(5);
+  assert.deepEqual(starts, [2]);
+  feed.stop();
+});
+test("only forward movement near the end qualifies, never initial layout", () => {
+  assert.equal(nearEnd(0, 0, 600, 320), false);
+  assert.equal(nearEnd(230, 0, 600, 2300), false);
+  assert.equal(nearEnd(1450, 1600, 600, 2300), false);
+  assert.equal(nearEnd(1450, 1400, 600, 2300), true);
+});
+
+test("infinite browsing appends once, deduplicates a moving boundary and keeps its place during uploads", async () => {
+  const starts: number[] = [];
+  let last: ScrollPage<{ id: string }> | undefined;
+  const feed = watchScroll(async start => {
+    starts.push(start);
+    return { entries: start === 0 ? entries("a","b") : start === 2 ? entries("b","c") : entries("d"), more: start < 4 };
+  }, state => { last = state.page; }, { keepPrevious: true });
+  await wait(15);
+  assert.deepEqual(starts, [0]);
+  for (let i = 0; i < 20; i++) feed.more();
+  assert.deepEqual(last?.entries, entries("a","b"));
+  await wait(15);
+  feed.changed();
+  await wait(15);
+  assert.deepEqual(starts, [0,2]);
+  feed.more();
+  await wait(15);
+  feed.more();
+  await wait(15);
+  assert.deepEqual(starts, [0,2,4]);
+  assert.deepEqual(last?.entries, entries("a","b","c","d"));
+  feed.stop();
+});
+
+test("a failed append preserves the first page and retries the same offset", async () => {
+  let fail = true;
+  const starts: number[] = [];
+  let rows: string[] = [];
+  const feed = watchScroll(async start => {
+    starts.push(start);
+    if (start && fail) throw Error("network");
+    return { entries: entries(String(start)), more: true };
+  }, state => { rows = state.page?.entries.map(row => row.id) ?? []; }, { keepPrevious: true, retryDelay: 1 });
+  await wait(15);
+  feed.more();
+  await wait(25);
+  assert.deepEqual(rows, ["0"]);
+  fail = false;
+  feed.refresh();
+  await wait(15);
+  assert.deepEqual(starts, [0,1,1,1]);
+  assert.deepEqual(rows, ["0","1"]);
+  feed.stop();
+});

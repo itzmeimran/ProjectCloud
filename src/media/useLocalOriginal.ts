@@ -3,17 +3,29 @@ import type { Entry } from "../library/model";
 import { useWorkspace } from "../services/workspace";
 import { nativeMedia } from "./native";
 
+type Jobs = ReturnType<typeof useWorkspace.getState>["jobs"];
+const completed = new WeakMap<Jobs, Map<string, Jobs[number]>>();
+// All mounted cells share one index for each immutable queue snapshot.
+export function completedTransfer(jobs: Jobs, direction: "Upload" | "Download", id: string) {
+  let index = completed.get(jobs);
+  if (!index) {
+    index = new Map();
+    for (const job of jobs) {
+      if (job.status !== "Complete") continue;
+      const key = job.direction + job.file.id;
+      if (!index.has(key)) index.set(key, job);
+    }
+    completed.set(jobs, index);
+  }
+  return index.get(direction + id);
+}
+
 // Only the worker can promote a completed private download after integrity verification.
 export function useLocalOriginal(file?: Entry) {
   const account = useWorkspace((s) => s.mediaAccount);
   const job = useWorkspace(
     (s) =>
-      s.jobs.find(
-        (j) =>
-          j.status === "Complete" &&
-          j.direction === "Download" &&
-          j.file.id === file?.id,
-      )?.id,
+      file && completedTransfer(s.jobs, "Download", file.id)?.id,
   );
   const [result, setResult] = useState<{ key: string; uri: string }>();
   const key = JSON.stringify([account, job, file?.id]);

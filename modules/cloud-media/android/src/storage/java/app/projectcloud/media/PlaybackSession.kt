@@ -5,10 +5,12 @@ import app.cloudspace.storage.Transfers
 import java.net.URL
 import java.util.UUID
 
-/** The unlocked workspace supplies the same short-lived identity to transfers and playback. */
+/** The unlocked workspace supplies this short-lived identity. Only the active
+ * transfer service may retain its own in-memory copy across a screen lock. */
 class PlaybackSession(override val endpoint:URL, val account:UUID):StorageSession {
   @Volatile private var token:String?=null
   @Volatile private var expiry=0L
+  override val expiresAtSeconds:Long get()=expiry
 
   fun update(value:String, expiresAt:Long) {
     token=value

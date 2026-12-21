@@ -1,4 +1,5 @@
 import { ProfilePage } from "./ProfilePage";
+import { useIsFocused } from "@react-navigation/native";
 import React, { useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { Archive, ChevronRight, Copy, Ellipsis, FileText, Image, Music, Trash2, Video } from "lucide-react-native";
@@ -34,7 +35,8 @@ export function StorageScreen({ navigation, inventory, open }: {
 }) {
   const c = useColors();
   const [selected, setSelected] = useState<Entry>();
-  const largest = useLibraryPage({ scope: "uploads", ordering: "Size" });
+  const focused = useIsFocused();
+  const largest = useLibraryPage({ scope: "uploads", ordering: "Size" }, focused, false, 5);
   const groups = useMemo(() => {
     const files = inventory?.files ?? [];
     const live = new Set(activeFiles(files));
@@ -45,7 +47,7 @@ export function StorageScreen({ navigation, inventory, open }: {
       totals.set(type, (totals.get(type) ?? 0) + file.size);
     }
     return [...totals].sort((a, b) => b[1] - a[1]);
-  }, [inventory]);
+  }, [inventory?.files]);
   const sum = groups.reduce((total, [, bytes]) => total + bytes, 0);
   const panel = [styles.panel, { backgroundColor: c.card, borderColor: c.line }];
   const go = (page: Props<"Utility">["route"]["params"]["page"]) => navigation.push("Utility", { page });

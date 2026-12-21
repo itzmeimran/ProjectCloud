@@ -34,11 +34,24 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
 
     private fun current() = !isStopped && Transfers.read(c,id).getInt("generation")==generation
 
+    private fun credentials(action: String): Pair<java.net.URL, String>? {
+        val account = job.getString("account")
+        val session = Transfers.session
+        session?.accessTokenFor(UUID.fromString(account))?.let { return session.endpoint to it }
+        val grant = BackgroundTransfers.grant ?: return null
+        val localUpload = job.optString("direction") == "upload" && job.has("source") && !job.has("copyFrom")
+        val now = System.currentTimeMillis() / 1000
+        val token = if (job.optString("direction") == "download" && !job.has("copyFrom")) {
+            val queued = Transfers.queuedDownload(account, id, job.getString("version"))
+            grant.forDownload(account, queued, action, now)
+        } else grant.forUpload(account, localUpload, action, now)
+        if (token == null) return null
+        return grant.endpoint to token
+    }
+
     private fun api(action: String, fields: JSONObject = JSONObject()): JSONObject {
         check(current())
-        val session = requireNotNull(Transfers.session)
-        val token = requireNotNull(session.accessTokenFor(UUID.fromString(job.getString("account"))))
-        val endpoint = session.endpoint
+        val (endpoint, token) = requireNotNull(credentials(action))
         require(endpoint.protocol=="https")
         val conn = endpoint.openConnection() as HttpsURLConnection
         connection = conn
@@ -118,8 +131,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 if (cm?.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)!=true)
                     return Result.retry()
             }
-            // WorkManager may start before Supabase restores an unlocked session.
-            if (Transfers.session?.accessTokenFor(UUID.fromString(job.getString("account")))==null)
+            if (credentials(if (uploading) "status" else "read") == null)
                 return Result.retry()
             job.remove("storageLimit")
             if (job.remove("storageRetry") != null && !Transfers.checkpoint(c,id,job)) return Result.success()

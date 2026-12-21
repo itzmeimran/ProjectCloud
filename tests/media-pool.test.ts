@@ -3,6 +3,28 @@ import test from "node:test";
 import { ThumbnailPool } from "../src/media/thumbnailPool";
 import { GalleryPages } from "../src/media/gallery";
 const identity = { owner: "first", file: "file", version: "one" };
+test("owned thumbnails stay warm across navigation and expire on lock", async () => {
+  const pool = new ThumbnailPool();
+  const released: string[] = [];
+  let calls = 0;
+  const open = () => pool.acquire(identity, 128, async () => String(++calls), async uri => released.push(uri), true);
+  const first = open();
+  assert.equal(await first.ready, "1");
+  first.release();
+  await Promise.resolve();
+  const second = open();
+  assert.equal(await second.ready, "1");
+  second.release();
+  await Promise.resolve();
+  pool.clear();
+  assert.deepEqual(released, ["1"]);
+  const third = open();
+  assert.equal(await third.ready, "2");
+  pool.clear();
+  third.release();
+  await Promise.resolve();
+  assert.deepEqual(released, ["1", "2"]);
+});
 test("virtualized cells share one file and release it after the last subscriber", async () => {
   const pool = new ThumbnailPool();
   let renders = 0,

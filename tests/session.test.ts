@@ -70,6 +70,8 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
   let updateNetwork: (state: { isInternetReachable: boolean }) => void = () => {};
   let reachable = true;
   let accountChecks = 0;
+  let userChecks = 0;
+  let preferenceReads = 0;
   let subject = "alice",
     enrolled = false,
     revoked = false,
@@ -97,13 +99,19 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
   });
   mock.method(globalThis, "fetch", async (url: string) => {
     const path = new URL(url).pathname;
-    if (path.endsWith("/user")) return Response.json(user());
+    if (path.endsWith("/user")) {
+      userChecks++;
+      return Response.json(user());
+    }
     if (path.endsWith("/token")) {
       refreshes++;
       return Response.json(session());
     }
     if (path.endsWith("/logout")) return new Response(null, { status: 204 });
-    if (path.endsWith("/cloud_preferences")) return Response.json({file_mode:"Detailed list",photo_mode:null});
+    if (path.endsWith("/cloud_preferences")) {
+      preferenceReads++;
+      return Response.json({file_mode:"Detailed list",photo_mode:null});
+    }
     if (path.endsWith("/cloud_account")) {
       accountChecks++;
       return Response.json(
@@ -130,6 +138,13 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     await workspace.load();
     assert.equal(refreshes, 1);
     assert.equal(state().signedIn, true);
+    const usersBefore = userChecks;
+    const checksBefore = accountChecks;
+    await Promise.all(Array.from({ length: 20 }, () => workspace.load()));
+    assert.equal(userChecks, usersBefore + 1);
+    assert.equal(accountChecks, checksBefore + 1);
+    assert.equal(preferenceReads, 1);
+    assert.equal(state().fileMode, "Detailed list");
     await workspace.savePosition("alice", "fixture", 23);
     await workspace.savePosition("bob", "wrong", 12);
     assert.deepEqual(state().positions, {fixture: 23});
@@ -144,12 +159,28 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     const key = "cloudspace.workspace.alice";
     assert.ok(!plain.get(key)?.includes("alice@example.test"));
     await auth.configureLock(0);
+    let requestToken!: (event: { account: string }) => void;
+    let renewed = 0;
+    let cleared = 0;
+    let removed = false;
     const stop = observeSession({
       getNetworkStateAsync: async () => ({ isInternetReachable: reachable }),
       addNetworkStateListener: listener => {
         updateNetwork = listener;
         return { remove() {} };
       },
+    }, {
+      addListener(_, listener) {
+        requestToken = listener;
+        return { remove() { removed = true; } };
+      },
+      renewTransferSession(account, token, expires) {
+        assert.equal(account, "alice");
+        assert.equal(token, session().access_token);
+        assert.ok(expires > Date.now() / 1000);
+        renewed++;
+      },
+      clearTransferSession() { cleared++; },
     });
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
@@ -161,8 +192,10 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       assert.equal(accountChecks, checks);
       assert.equal(state().signedIn, true);
       assert.equal(state().failure, "");
+      const beforeLock = cleared;
       transition("background");
       assert.equal(state().signedIn, false);
+      assert.equal(cleared, beforeLock);
       transition("active");
       await workspace.load();
       assert.equal(state().ready, false);
@@ -173,6 +206,16 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       assert.equal(useOffline.getState(), false);
       assert.ok(accountChecks > checks);
       assert.equal(state().locked, true);
+      assert.equal(cleared, beforeLock);
+      requestToken({account:"bob"});
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(renewed, 0);
+      requestToken({account:"alice"});
+      await new Promise(resolve => setTimeout(resolve, 35));
+      assert.equal(renewed, 1);
+      assert.equal(state().signedIn, false);
+      assert.equal(state().locked, true);
+      assert.equal(state().mediaAccount, undefined);
       credentialAccepted = false;
       await assert.rejects(auth.unlock(), /verification was cancelled/);
       assert.equal(state().signedIn, false);
@@ -180,8 +223,25 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       await auth.unlock();
       assert.equal(state().signedIn, true);
       await auth.configureLock(-1);
+      const afterUnlock = accountChecks;
+      transition("background");
+      transition("active");
+      await new Promise(resolve => setTimeout(resolve, 35));
+      assert.equal(accountChecks, afterUnlock, "short resume reuses the verified account");
+      const now = Date.now();
+      const clock = mock.method(Date, "now", () => now + 61000);
+      try {
+        transition("background");
+        transition("active");
+        await new Promise(resolve => setTimeout(resolve, 40));
+        assert.equal(accountChecks, afterUnlock + 1, "stale account is revalidated on resume");
+      } finally {
+        clock.mock.restore();
+      }
     } finally {
       stop();
+      assert.ok(removed);
+      assert.ok(cleared > 0);
     }
     // A pre-upgrade snapshot may include server-derived fields and completed jobs.
     plain.set(
