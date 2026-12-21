@@ -15,6 +15,7 @@ export interface Entry {
   size: number;
   modified: number;
   created?: number;
+  capturedAt?: number;
   favorite: boolean;
   trashed: boolean;
   trashedAt?: number;

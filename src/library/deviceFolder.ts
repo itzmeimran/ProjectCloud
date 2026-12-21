@@ -1,37 +1,32 @@
-import { Directory } from "expo-file-system";
 import { StorageAccessFramework as saf } from "expo-file-system/legacy";
-import { Entry, kindFromName, makeEntry } from "./model";
+import { galleryStorage } from "../services/galleryBackup";
+import { kindFromName, makeEntry, type Entry } from "./model";
 
-function displayName(uri: string) {
-  const tail = decodeURIComponent(uri.slice(uri.lastIndexOf("/") + 1));
-  return tail.split(/[:/]/).filter(Boolean).pop() || "Imported folder";
-}
-export async function pickFolder(parent: string | null): Promise<Entry[]> {
+export async function pickFolder(account: string | undefined, parent: string | null): Promise<Entry[]> {
+  if (!account || !galleryStorage?.folderDisplayName || !galleryStorage.galleryChildren)
+    throw Error("Folder uploads require the updated Android app.");
   const grant = await saf.requestDirectoryPermissionsAsync();
   if (!grant.granted) return [];
-  const source = new Directory(grant.directoryUri);
-  const root = makeEntry(displayName(source.uri), "folder", parent);
+  const tree = grant.directoryUri;
+  const name = await galleryStorage.folderDisplayName(account, tree);
+  if (!name?.trim()) throw Error("The folder provider did not return a folder name.");
+
+  const root = makeEntry(name, "folder", parent);
   const entries = [root];
-  const pending = [{ source, parent: root.id }];
-  const visited = new Set<string>();
+  const pending: { directory: string | null; parent: string }[] = [{ directory: null, parent: root.id }];
+  const visited = new Set<string | null>([null]);
   while (pending.length) {
-    const directory = pending.pop()!;
-    if (visited.has(directory.source.uri)) continue;
-    visited.add(directory.source.uri);
-    for (const child of directory.source.list()) {
-      const name = displayName(child.uri);
-      const item = makeEntry(
-        name,
-        child instanceof Directory ? "folder" : kindFromName(name),
-        directory.parent,
-        child instanceof Directory ? 0 : child.size,
-      );
-      if (child instanceof Directory)
-        pending.push({ source: child, parent: item.id });
+    const { directory, parent } = pending.pop()!;
+    for (const child of await galleryStorage.galleryChildren(account, tree, directory)) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      const kind = child.mime === "vnd.android.document/directory" ? "folder"
+        : child.mime.startsWith("image/") ? "image"
+          : child.mime.startsWith("video/") ? "video" : kindFromName(child.name);
+      const item = makeEntry(child.name, kind, parent, child.size);
+      if (kind === "folder") pending.push({ directory: child.id, parent: item.id });
       else item.uri = child.uri;
       entries.push(item);
-      if (entries.length % 32 === 0)
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
   }
   return entries;

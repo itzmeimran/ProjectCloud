@@ -62,6 +62,11 @@ Deno.serve(async req => {
         if (!/^[0-9a-f]{64}$/.test(data.sha256) || typeof data.sha256 !== "string") throw Error("Invalid digest");
         await tx`select cloud_private.reserve(${owner},${id},${data.parent ?? null},${data.name},
           ${data.kind},${f.total},${f.storedBytes})`;
+        if ((data.kind === "image" || data.kind === "video") && typeof data.capturedAt === "number" &&
+            Number.isSafeInteger(data.capturedAt) && data.capturedAt > 0 && data.capturedAt <= Date.now() + 86_400_000) {
+          await tx`update cloud_private.uploads set captured_at=${new Date(data.capturedAt).toISOString()}
+            where transfer_id=${id} and captured_at is null`;
+        }
         if (owner !== subject) await tx`insert into cloud_private.share_contributions(transfer_id,contributor,folder)
           values(${id},${subject},${data.parent}) on conflict do nothing`;
         const rows = await tx`select * from cloud_private.file_envelopes where version_id=${id}`;

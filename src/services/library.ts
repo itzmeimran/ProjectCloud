@@ -12,6 +12,7 @@ type Item = {
   size_bytes: number;
   mime_type: string | null;
   created_at: string;
+  captured_at?: string | null;
   modified_at: string;
   trashed_at: string | null;
 };
@@ -44,6 +45,7 @@ function entry({
     size: i.size_bytes,
     modified: Date.parse(i.modified_at),
     created: Date.parse(i.created_at),
+    capturedAt: i.captured_at ? Date.parse(i.captured_at) : undefined,
     favorite,
     trashed: !!i.trashed_at,
     trashedAt: i.trashed_at ? Date.parse(i.trashed_at) : undefined,

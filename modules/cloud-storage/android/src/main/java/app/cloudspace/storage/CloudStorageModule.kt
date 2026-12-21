@@ -5,6 +5,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import java.security.MessageDigest
 import java.util.UUID
 
 class CloudStorageModule : Module() {
@@ -22,6 +23,31 @@ class CloudStorageModule : Module() {
         }
         OnStopObserving { Transfers.onUploadProgress = null }
         OnDestroy { Transfers.onUploadProgress = null }
+        AsyncFunction("folderDisplayName") { account: String, tree: String ->
+            requireAccount(account)
+            val root = Uri.parse(tree)
+            require(root.scheme == "content" && DocumentsContract.isTreeUri(root))
+            val document = DocumentsContract.buildDocumentUriUsingTree(root, DocumentsContract.getTreeDocumentId(root))
+            context.contentResolver.query(document, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }
+        AsyncFunction("uploadFingerprint") { account: String, source: String ->
+            requireAccount(account)
+            val uri = Uri.parse(source)
+            require(uri.scheme == "file" || uri.scheme == "content")
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(128 * 1024)
+            requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            requireAccount(account)
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }
         AsyncFunction("galleryChildren") { account: String, tree: String, parent: String? ->
             requireAccount(account)
             val root = Uri.parse(tree)

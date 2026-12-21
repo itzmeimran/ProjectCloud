@@ -8,6 +8,7 @@ import { Backdrop } from "../Artwork";
 import {
   groups,
   sorts,
+  photoSorts,
   modes,
   FilterSheet,
   Tool,
@@ -93,6 +94,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         : (s.fileMode ?? (s.grid ? "Medium grid" : "Detailed list")),
     );
   const [group, setGroup] = useState<(typeof groups)[number]>("Month");
+  const [photoSort, setPhotoSort] = useState<(typeof photoSorts)[number]>();
   const [panel, show] = useState<"view" | "sort" | "filters" | "group" | "selection" | null>(
     null,
   );
@@ -160,6 +162,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     { scope: "all", category: "folder", ordering: "Name" },
     photo && collection === "Albums",
   );
+  const photoOrdering = photoSort ?? (collection === "Recent" ? "Accessed" : photoSorts[0]);
+  const groupByDate = photo && (photoOrdering.startsWith("Date taken") || photoOrdering === "Accessed");
   const page = useLibraryPage(
     {
       scope:
@@ -180,7 +184,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                   : tab === "Home"
                     ? "uploads"
                     : photo
-                      ? "photos"
+                      ? collection === "Recent" ? "recent_photos" : "photos"
                       : location
                         ? "folder"
                         : route.params.search
@@ -191,7 +195,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       parent:
         photo && collection === "Albums" ? album : location || folder || null,
       term: query.trim(),
-      ordering: photo && collection==="Recent" ? "Accessed" : photo || tab === "Home" ? "Created" : sort,
+      ordering: photo ? photoOrdering : tab === "Home" ? "Created" : sort,
       category:
         photo && collection === "Videos"
           ? "video"
@@ -220,7 +224,6 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       : photo
         ? page.entries.filter(
             (f) =>
-              (collection !== "Recent" || !!f.accessed) &&
               (collection !== "Favorites" || f.favorite) &&
               (collection !== "Videos" || f.kind === "video") &&
               (collection !== "Screenshots" || /screenshot/i.test(f.name)) &&
@@ -279,15 +282,16 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     let previous = "",
       row: (typeof result)[number] | undefined;
     for (const f of listing) {
-      const label = photo
-        ? new Date(f.created ?? f.modified).toLocaleDateString(
+      const date = photoOrdering === "Accessed" ? f.accessed : f.capturedAt;
+      const label = groupByDate
+        ? date ? new Date(date).toLocaleDateString(
             "en-US",
             group === "Year"
               ? { year: "numeric" }
               : group === "Month"
                 ? { month: "long", year: "numeric" }
                 : { month: "long", day: "numeric", year: "numeric" },
-          )
+          ) : "Date unavailable"
         : "";
       if (
         !row ||
@@ -301,7 +305,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       row.items.push(f);
     }
     return result;
-  }, [listing, photo, group, masonry, columns]);
+  }, [listing, groupByDate, photoOrdering, group, masonry, columns]);
   const choosing = selecting || (ids.length > 0 && !sheet);
   const title =
     tab === "Home"
@@ -521,11 +525,10 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 onPress={() => show("view")}
               />
               {photo ? (
-                <Tool
-                  title={group}
-                  icon={Clock}
-                  onPress={() => show("group")}
-                />
+                <>
+                  <Tool title="Sort" icon={ArrowDownWideNarrow} onPress={() => show("sort")} />
+                  {groupByDate && <Tool title={group} icon={Clock} onPress={() => show("group")} />}
+                </>
               ) : (
                 <>
                   {tab === "Files" && (
@@ -1069,17 +1072,24 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 ? "Photo layout"
                 : "File layout"
               : panel === "sort"
-                ? "Sort files"
+                ? photo ? "Sort photos and videos" : "Sort files"
                 : "Group photos"
           }
           close={() => show(null)}
         >
           <Options
-            items={panel === "view" ? modes : panel === "sort" ? sorts : groups}
-            selected={panel === "view" ? mode : panel === "sort" ? sort : group}
+            items={panel === "view" ? modes : panel === "sort" ? photo
+              ? collection === "Recent" ? ["Recently opened", ...photoSorts] : photoSorts
+              : sorts : groups}
+            selected={panel === "view" ? mode : panel === "sort" ? photo
+              ? photoOrdering === "Accessed" ? "Recently opened" : photoOrdering
+              : sort : group}
             photo={photo}
             choose={(v) => {
-              if (panel === "sort") setSort(v as typeof sort);
+              if (panel === "sort") {
+                if (photo) setPhotoSort(v === "Recently opened" ? undefined : v as (typeof photoSorts)[number]);
+                else setSort(v as typeof sort);
+              }
               else if (panel === "group") setGroup(v as typeof group);
               else
                 workspace

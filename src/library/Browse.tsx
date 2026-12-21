@@ -23,6 +23,7 @@ export const modes = [
 ] as const;
 export type Mode = (typeof modes)[number];
 export const sorts = ["Name", "Name descending", "Size", "Modified", "Created", "Oldest", "Accessed", "Type"] as const;
+export const photoSorts = ["Date taken (newest)", "Date taken (oldest)", "Largest first", "Smallest first", "Name A to Z", "Name Z to A"] as const;
 export const groups = ["Day", "Month", "Year"] as const;
 export function Tool({
   title,

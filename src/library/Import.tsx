@@ -2,13 +2,14 @@ import { api } from "../services/supabase";
 import { useLibraryPage, usePath } from "../services/library";
 import { PageNavigation } from "./PageNavigation";
 import { Choice, Options } from "./Browse";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Upload, X } from "lucide-react-native";
 import { Entry, formatSize } from "./model";
 import { View } from "react-native";
 import { Action, Label, layout, report } from "../ui";
 import { useWorkspace, workspace } from "../services/workspace";
+import { findDuplicateUploads } from "../services/libraryQueue";
 async function findExisting(parent: string | null, names: string[]) {
   const found = new Set<string>();
   for (let offset = 0; offset < names.length; offset += 500) {
@@ -34,8 +35,21 @@ export function Import({
 }) {
   const state = useWorkspace(),
     [target, setTarget] = useState(parent),
-    [policy, setPolicy] = useState<"rename" | "skip">("rename"),
+    [policy, setPolicy] = useState<"rename" | "skip">(),
     [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const folderIds = useMemo(() => new Set(entries.filter(file => file.kind === "folder").map(file => file.id)), [entries]);
+  const rootNames = useMemo(() => entries.filter(file => !file.parent || !folderIds.has(file.parent)).map(file => file.name), [entries, folderIds]);
+  const [sourceCheck, setSourceCheck] = useState<{ entries: Entry[]; duplicates: Set<string> }>();
+  const sourceDuplicates = sourceCheck?.entries === entries ? sourceCheck.duplicates : undefined;
+  const account = state.mediaAccount;
+  useEffect(() => {
+    let current = true;
+    void findDuplicateUploads(account, entries).then(duplicates => {
+      if (current) setSourceCheck({ entries, duplicates });
+    });
+    return () => { current = false; };
+  }, [account, entries]);
   const destinations = useLibraryPage({
     scope: "folder",
     parent: target,
@@ -46,36 +60,52 @@ export function Import({
   const [conflict, setConflict] = useState<{ target: string | null; entries: Entry[] } | null>(null);
   useEffect(() => {
     let current = true;
-    findExisting(target, entries.map(file => file.name)).then(found => {
+    setPolicy(undefined);
+    findExisting(target, rootNames).then(found => {
       if (current) setConflict(found.size ? { target, entries } : null);
     }).catch(() => { /* Submit retries the destination lookup. */ });
     return () => { current = false; };
-  }, [entries, target]);
+  }, [entries, rootNames, target]);
   async function submit() {
+    if (submitting.current || !sourceDuplicates || (duplicate && !policy)) return;
+    submitting.current = true;
     setBusy(true);
     try {
       const existing = reservedNames();
-      const found = await findExisting(target, entries.map(file => file.name));
+      const found = await findExisting(target, rootNames);
       if (found.size && !duplicate) {
         setConflict({ target, entries });
         return;
       }
       for (const name of found) existing.add(name);
+      const siblingNames = new Map<string | null, Set<string>>([[target, existing]]);
+      const skipped = new Set<string>();
       const batch: Entry[] = [];
       for (const file of entries) {
+        const nested = !!file.parent && folderIds.has(file.parent);
+        const parent = nested ? file.parent : target;
+        if (parent && skipped.has(parent)) {
+          skipped.add(file.id);
+          continue;
+        }
+        const names = siblingNames.get(parent) ?? new Set<string>();
+        siblingNames.set(parent, names);
         let name = file.name;
-        if (existing.has(name.toLowerCase()) && policy === "skip") continue;
+        if (policy === "skip" && (names.has(name.toLowerCase()) || sourceDuplicates.has(file.id))) {
+          skipped.add(file.id);
+          continue;
+        }
         let n = 1;
-        const dot = name.lastIndexOf(".");
+        const dot = file.kind === "folder" ? -1 : name.lastIndexOf(".");
         const base = dot > 0 ? name.slice(0, dot) : name;
         const ext = dot > 0 ? name.slice(dot) : "";
         while (
-          existing.has(name.toLowerCase()) ||
-          (n > 1 && (await findExisting(target, [name])).size > 0)
+          names.has(name.toLowerCase()) ||
+          (!nested && n > 1 && (await findExisting(target, [name])).size > 0)
         )
           name = base + " (" + ++n + ")" + ext;
-        existing.add(name.toLowerCase());
-        batch.push({ ...file, name, parent: target });
+        names.add(name.toLowerCase());
+        batch.push({ ...file, name, parent });
       }
       if (!batch.length)
         throw Error(
@@ -86,6 +116,7 @@ export function Import({
     } catch (e) {
       report(e);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -104,12 +135,15 @@ export function Import({
         .map((j) => j.file.name.toLowerCase()),
     ]);
   }
-  const existing = reservedNames();
+  const siblings = new Map<string | null, Set<string>>([[target, reservedNames()]]);
   const totalBytes = entries.reduce((s, e) => s + e.size, 0);
-  const duplicate = (conflict?.target === target && conflict.entries === entries) || entries.some((f) => {
-    const key = f.name.toLowerCase();
-    if (existing.has(key)) return true;
-    existing.add(key);
+  const duplicate = !!sourceDuplicates?.size || (conflict?.target === target && conflict.entries === entries) || entries.some(file => {
+    const parent = file.parent && folderIds.has(file.parent) ? file.parent : target;
+    const names = siblings.get(parent) ?? new Set<string>();
+    siblings.set(parent, names);
+    const key = file.name.toLowerCase();
+    if (names.has(key)) return true;
+    names.add(key);
     return false;
   });
   return (
@@ -143,17 +177,18 @@ export function Import({
         />
         <PageNavigation page={destinations} />
       </View>
+      {!sourceDuplicates && <Label muted>Checking for duplicate files…</Label>}
       {duplicate && (
         <View pointerEvents={busy ? "none" : "auto"}>
-          <Label strong>Duplicate names</Label>
+          <Label strong>Duplicates found</Label>
           <Options items={["Keep both", "Skip duplicates"]}
-            selected={policy === "rename" ? "Keep both" : "Skip duplicates"}
+            selected={policy === "rename" ? "Keep both" : policy === "skip" ? "Skip duplicates" : ""}
             choose={value => setPolicy(value === "Keep both" ? "rename" : "skip")} />
         </View>
       )}
       <View style={layout.row}>
         <Action outline icon={X} title="Cancel" style={{ flex: 1 }} disabled={busy} onPress={cancel} />
-        <Action primary icon={Upload} title="Upload" style={{ flex: 1 }} disabled={busy} onPress={submit} />
+        <Action primary icon={Upload} title="Upload" style={{ flex: 1 }} disabled={busy || !sourceDuplicates || (duplicate && !policy)} onPress={submit} />
       </View>
     </>
   );

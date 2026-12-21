@@ -36,6 +36,7 @@ interface NativeQueue {
   setConcurrency?(account: string, limit: number): Promise<void>;
   setWifiOnly(account: string, wifi: boolean): Promise<void>;
   setUploadNotifications?(account: string, enabled: boolean): Promise<void>;
+  uploadFingerprint?(account: string, source: string): Promise<string>;
   enqueue(request: string): Promise<string>;
   status(id: string): Promise<string | null>;
   list(account: string): Promise<string[]>;
@@ -74,6 +75,31 @@ export async function setTransferWifiOnly(account: string, wifi: boolean) {
 
 export async function setUploadNotifications(account: string, enabled: boolean) {
   await optionalQueue()?.setUploadNotifications?.(account, enabled);
+}
+
+export async function findDuplicateUploads(account: string | undefined, entries: Entry[]) {
+  const files = entries.filter(file => file.kind !== "folder" && file.uri);
+  const sizes = new Map<number, number>();
+  for (const file of files) sizes.set(file.size, (sizes.get(file.size) ?? 0) + 1);
+  const native = optionalQueue();
+  const hashes = new Set<string>();
+  const sources = new Set<string>();
+  const duplicates = new Set<string>();
+  const unknownSizes = sizes.has(0);
+  for (const file of files) {
+    const uri = file.uri!;
+    if (sources.has(uri)) {
+      duplicates.add(file.id);
+      continue;
+    }
+    sources.add(uri);
+    if ((!unknownSizes && sizes.get(file.size) === 1) || !account || !native?.uploadFingerprint) continue;
+    const hash = await native.uploadFingerprint(account, uri).catch(() => undefined);
+    if (!hash) continue;
+    if (hashes.has(hash)) duplicates.add(file.id);
+    hashes.add(hash);
+  }
+  return duplicates;
 }
 export async function enqueueCopies(
   account: string,

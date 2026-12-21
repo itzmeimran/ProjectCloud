@@ -175,21 +175,10 @@ export function Controls({
     if (busy) return;
     setBusy(true);
     try {
-      const entries = await pickFolder(parent);
+      const entries = await pickFolder(useWorkspace.getState().mediaAccount, parent);
       if (!entries.length) return;
-      if (
-        live.some(
-          (f) =>
-            f.parent === parent &&
-            f.name.toLowerCase() === entries[0].name.toLowerCase(),
-        )
-      )
-        throw Error(
-          "A folder with that name exists here. Choose a different destination.",
-        );
-      await workspace.transfer("Upload", entries);
-      done();
-      notify?.("Upload started. You can keep using CloudSpace.");
+      setPending(entries);
+      setMode("destination");
     } catch (error) {
       report(error);
     } finally {

@@ -9,10 +9,11 @@ import { makeEntry } from "../library/model";
 import { useWorkspace, workspace } from "./workspace";
 
 type GalleryFile = { id: string; uri: string; mime: string; name: string; size: number; modified: number };
-const native = requireOptionalNativeModule<{
+export const galleryStorage = requireOptionalNativeModule<{
+  folderDisplayName?(account: string, tree: string): Promise<string | null>;
   galleryChildren?(account: string, tree: string, parent: string | null): Promise<GalleryFile[]>;
 }>("CloudStorage");
-export const supportsGalleryFolders = Platform.OS === "android" && !!native?.galleryChildren;
+export const supportsGalleryFolders = Platform.OS === "android" && !!galleryStorage?.galleryChildren;
 export const useBackupStatus = create(() => ({ account: "", message: "" }));
 
 export async function connectGalleryFolder() {
@@ -23,7 +24,9 @@ export async function connectGalleryFolder() {
   const current = useWorkspace.getState();
   if (current.mediaAccount !== account || current.locked) return;
   const uri = grant.directoryUri;
-  const name = decodeURIComponent(uri.split("/").pop() || "").split(/[:/]/).filter(Boolean).pop() || "Gallery";
+  const name = await galleryStorage?.folderDisplayName?.(account, uri).catch(() => null) ||
+    decodeURIComponent(uri.split("/").pop() || "").split(/[:/]/).filter(Boolean).pop() || "Gallery";
+  if (useWorkspace.getState().mediaAccount !== account || useWorkspace.getState().locked) return;
   await workspace.preferences({ galleryFolders: [...current.galleryFolders.filter(f => f.uri !== uri), { uri, name }] });
 }
 
@@ -34,9 +37,9 @@ export function useGalleryBackup() {
   const folders = useWorkspace(s => s.galleryFolders);
   const nativeAccount = useMediaAccount();
   useEffect(() => {
-    if (!account || nativeAccount !== account || !enabled || !folders.length || !native?.galleryChildren) return;
+    if (!account || nativeAccount !== account || !enabled || !folders.length || !galleryStorage?.galleryChildren) return;
     const owner = account;
-    const list = native.galleryChildren.bind(native);
+    const list = galleryStorage.galleryChildren.bind(galleryStorage);
     let active = true;
     const allowed = () => {
       const state = useWorkspace.getState();

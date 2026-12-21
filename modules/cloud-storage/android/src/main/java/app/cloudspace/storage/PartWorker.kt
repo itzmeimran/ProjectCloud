@@ -172,6 +172,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                             .put("reserved",false).put("requested",false).put("verifying",false)
                         job.remove("pendingPut")
                         job.remove("sourceDigest")
+                        job.remove("capturedAt")
                         job.remove("verifyDelay")
                     }
                     "complete" -> {
@@ -203,6 +204,11 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             }
             val fields = JSONObject().put("total",total).put("sha256",sha).put("protocol","staged-v1")
             for (k in listOf("parent","name","kind","partSize","segment")) fields.put(k,job.get(k))
+            if (!job.has("capturedAt") && job.has("source")) {
+                val captured = captureTime(c, Uri.parse(job.getString("source")), job.getString("kind"))
+                job.put("capturedAt", captured ?: JSONObject.NULL)
+            }
+            if (!job.isNull("capturedAt")) fields.put("capturedAt", job.getLong("capturedAt"))
             job.put("requested",true).put("total",total).put("sourceDigest",sha)
             check(Transfers.checkpoint(c,id,job))
             val manifest = api("reserve",fields)
