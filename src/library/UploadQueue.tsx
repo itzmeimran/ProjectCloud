@@ -14,7 +14,6 @@ import {
   Upload,
   Clock,
   WifiOff,
-  Wifi,
   Check,
   ChevronRight,
   ChevronDown,
@@ -313,7 +312,6 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
   const c = useColors(),
     jobs = useWorkspace((s) => s.jobs),
     files = useWorkspace((s) => s.files),
-    prefs = useWorkspace((s) => s.prefs),
     reduce = useReducedMotion();
   const [expanded, set] = useState<string[]>([]),
     [pending, choose] = useState<Entry[]>([]);
@@ -529,12 +527,6 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
             .then((entries) => choose(entries ?? []))
             .catch(report)
         }
-      />
-      <Row
-        title="Use mobile data for uploads and downloads"
-        detail={prefs["Wi-Fi only"] ? "Off · Wi-Fi only" : "On"}
-        icon={Wifi}
-        onPress={() => workspace.preferences({ prefs: { ...prefs, "Wi-Fi only": !prefs["Wi-Fi only"] } }).catch(report)}
       />
       {!!pending.length && (
         <Sheet title="Upload destination" close={() => choose([])}>

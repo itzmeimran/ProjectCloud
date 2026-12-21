@@ -64,7 +64,7 @@ export function Account({ go }: { go: (p: Destination) => void }) {
       items: [
         ["Appearance", "Settings", Sun],
         ["Notification preferences", "Notification preferences", Bell],
-        ["Photo backup", "Automatic backup", CloudUpload],
+        ["Backup", "Automatic backup", CloudUpload],
         ["Language", "Language", Globe],
       ],
     },

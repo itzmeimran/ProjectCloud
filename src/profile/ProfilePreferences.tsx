@@ -53,7 +53,7 @@ export function ProfilePreferences({ page, navigation }: {
     );
   }
   return (
-    <ProfilePage title={appearance ? "Appearance" : page} navigation={navigation}>
+    <ProfilePage title={appearance ? "Appearance" : "Backup"} navigation={navigation}>
       {appearance ? <>
         <View style={{ marginVertical: 12 }}><Label muted size={14}>Choose how {brand} looks on this device.</Label></View>
         <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
