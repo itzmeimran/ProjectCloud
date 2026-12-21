@@ -7,6 +7,18 @@ export function Avatar({ name, uri, size = 36 }: { name: string; uri?: string; s
   if (uri) return <Image accessibilityLabel="Profile picture" source={{ uri }} style={circle} />;
   const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
   return <View style={[circle, { backgroundColor: "#dedfff", justifyContent: "center", alignItems: "center" }]}>
-    <Text style={{ fontFamily: fonts.heading, color: "#393b76" }}>{initials}</Text>
+    <Text
+      numberOfLines={1}
+      maxFontSizeMultiplier={1}
+      style={{
+        fontFamily: fonts.heading,
+        fontSize: Math.round(size * 0.32),
+        color: "#393b76",
+        includeFontPadding: false,
+        textAlign: "center",
+      }}
+    >
+      {initials}
+    </Text>
   </View>;
 }
