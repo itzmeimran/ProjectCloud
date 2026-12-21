@@ -79,7 +79,7 @@ export function ProfilePreferences({ page, navigation }: {
         {toggle("Wi-Fi only", "Wi-Fi only", true)}
         {toggle("Back up videos", "Include videos")}
         <View style={[styles.card, { borderColor: c.line, backgroundColor: c.card }]}>
-          <Label size={18} strong>Gallery folders</Label>
+          <Label size={18} strong>Folders to back up</Label>
           <Label muted size={14}>Add DCIM, Downloads, Pictures, or another folder with photos. Backup checks for existing and new photos while the app is open.</Label>
           {folders.length ? folders.map(folder => (
             <View key={folder.uri} style={styles.folder}>
