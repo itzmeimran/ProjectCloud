@@ -1,14 +1,13 @@
 import React, { useState } from "react";
 import { Alert, Image, Platform, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
-import { ImagePlus, Save } from "lucide-react-native";
+import { Pencil } from "lucide-react-native";
 import type { Props } from "../routes";
-import { Action, Field, Label, layout, useColors } from "../ui";
+import { Action, ButtonSurface, Field, Label, Sheet, useColors } from "../ui";
 import { api, checked, withIdentity } from "../services/supabase";
 import { useWorkspace, workspace } from "../services/workspace";
 import { Avatar } from "./Avatar";
 import { maxPhotoBytes, photoTypes, type PhotoType, uploadProfilePhoto } from "./profilePhoto";
-import { ProfilePage } from "./ProfilePage";
 
 export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">) {
   const c = useColors();
@@ -106,31 +105,49 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
         "Follow the confirmation instructions sent to your email addresses.",
       );
   }
-  const panel = [layout.card, { backgroundColor: c.card, borderColor: c.line, borderWidth: 1 }];
+  const photoAccent = c.card === "#ffffff" ? "#2563eb" : "#93b4ff";
   return (
-    <ProfilePage title="Edit profile" navigation={navigation}>
-      <View style={panel}>
-        <View style={[layout.row, { flexWrap: "wrap" }]}>
-          <Avatar name={name} uri={draft?.uri ?? profile.cloudAvatar ?? profile.avatar} size={64} />
-          <View style={{ flexGrow: 1, flexBasis: 160, gap: 6 }}>
-            <Action outline icon={ImagePlus} title="Change photo" disabled={busy} onPress={choosePhoto} />
-            <Label muted size={12}>JPG, PNG or WebP, up to 10 MB.</Label>
-          </View>
+    <Sheet dense inline title="Edit profile" close={navigation.goBack}>
+      <View style={{ gap: 18 }}>
+        <View style={{ alignItems: "center", gap: 12 }}>
+          <ButtonSurface
+            accessibilityLabel="Change profile photo"
+            accessibilityState={{ disabled: busy }}
+            disabled={busy}
+            onPress={choosePhoto}
+            style={{ borderWidth: 1, borderColor: photoAccent, borderRadius: 56 }}
+          >
+            <Avatar
+              name={name}
+              uri={draft?.uri ?? profile.cloudAvatar ?? profile.avatar}
+              size={108}
+              tint={c.card === "#ffffff" ? "#eaf1ff" : c.tint}
+              ink={photoAccent}
+            />
+            <View style={{
+              position: "absolute", right: 0, bottom: 0, width: 33, height: 33,
+              borderRadius: 17, borderWidth: 2, borderColor: c.card, backgroundColor: photoAccent,
+              alignItems: "center", justifyContent: "center",
+            }}>
+              <Pencil size={15} color={c.card} />
+            </View>
+          </ButtonSurface>
+          <Label muted size={13} center>JPG, PNG or WebP up to 10 MB</Label>
         </View>
+        <View style={{ gap: 12 }}>
+          <Field hint="Name" value={name} onChangeText={text => setName(text.slice(0, 50))} />
+          <Field hint="Email address" email value={email} onChangeText={setEmail} />
+          {changingEmail && <>
+            <Field hint="Current password" secret value={current} onChangeText={setCurrent} />
+            {profile.twoFactor && <Field hint="Authenticator code" otp value={code} onChangeText={setCode} />}
+            <Label muted size={13}>Confirm your new address using the verification email.</Label>
+          </>}
+        </View>
+        {!!error && <Label>{error}</Label>}
+        <Action primary style={{ borderRadius: 11 }} title={busy ? "Please wait…" : "Save changes"} onPress={saveProfile}
+          disabled={busy || !name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim()) ||
+            (changingEmail && (!current || (profile.twoFactor && !code.trim())))} />
       </View>
-      <View style={[...panel, { gap: 16 }]}>
-        <Field hint="Name" value={name} onChangeText={text => setName(text.slice(0, 50))} />
-        <Field hint="Email address" email value={email} onChangeText={setEmail} />
-        {changingEmail && <>
-          <Field hint="Current password" secret value={current} onChangeText={setCurrent} />
-          {profile.twoFactor && <Field hint="Authenticator code" otp value={code} onChangeText={setCode} />}
-          <Label muted size={13}>Confirm your new address using the verification email.</Label>
-        </>}
-      </View>
-      {!!error && <Label>{error}</Label>}
-      <Action primary icon={Save} title={busy ? "Please wait…" : "Save changes"} onPress={saveProfile}
-        disabled={busy || !name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim()) ||
-          (changingEmail && (!current || (profile.twoFactor && !code.trim())))} />
-    </ProfilePage>
+    </Sheet>
   );
 }

@@ -134,7 +134,7 @@ export function Action({
   title: string;
   onPress: () => void;
   accessibilityRole?: "button" | "tab";
-  icon: LucideIcon;
+  icon?: LucideIcon;
   iconPosition?: "start" | "end";
   iconOnly?: boolean;
   danger?: boolean;
@@ -161,7 +161,7 @@ export function Action({
         : outline || (plain && iconOnly)
           ? c.ink
           : c.accent;
-  const glyph = (
+  const glyph = Icon && (
     <Icon
       size={small && !iconOnly ? 16 : 20}
       color={color}
@@ -358,18 +358,19 @@ export function Page({
 }
 export function Sheet({
   dense = false,
+  inline = false,
   title,
   close,
   children,
 }: {
   title: string;
   dense?: boolean;
+  inline?: boolean;
   close: () => void;
   children: ReactNode;
 }) {
   const c = useColors();
-  return (
-    <Modal transparent animationType="slide" onRequestClose={close}>
+  const sheet = (
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={{
@@ -390,6 +391,7 @@ export function Sheet({
             backgroundColor: c.card,
             borderTopLeftRadius: 18,
             borderTopRightRadius: 18,
+            ...(inline && { width: "100%", maxWidth: 520, alignSelf: "center" }),
           }}
         >
           <View
@@ -425,7 +427,7 @@ export function Sheet({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={
               dense
-                ? { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 37 }
+                ? { paddingHorizontal: 16, paddingTop: inline ? 18 : 4, paddingBottom: inline ? 14 : 37 }
                 : [
                     layout.body,
                     {
@@ -440,6 +442,11 @@ export function Sheet({
           </ScrollView>
         </SafeAreaView>
       </KeyboardAvoidingView>
+  );
+  if (inline) return sheet;
+  return (
+    <Modal transparent animationType="slide" onRequestClose={close}>
+      {sheet}
     </Modal>
   );
 }

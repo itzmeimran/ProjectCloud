@@ -205,6 +205,11 @@ function Shell() {
               name="Utility"
               component={Utility}
               options={({ route }) => ({
+                ...(route.params.page === "Edit profile" && {
+                  presentation: "transparentModal",
+                  contentStyle: { backgroundColor: "transparent" },
+                  animation: reduceMotion ? "none" : "slide_from_bottom",
+                }),
                 headerShown: ![
                   "Trash", "Request account deletion", "Change password", "Edit profile", "Storage",
                   "Security", "Settings", "Automatic backup", "Notification preferences",
