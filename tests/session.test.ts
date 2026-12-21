@@ -66,6 +66,10 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     "../src/services/workspace",
   ) as typeof import("../src/services/workspace");
   const state = useWorkspace.getState;
+  const { useOffline } = loadService("../src/services/connection") as typeof import("../src/services/connection");
+  let updateNetwork: (state: { isInternetReachable: boolean }) => void = () => {};
+  let reachable = true;
+  let accountChecks = 0;
   let subject = "alice",
     enrolled = false,
     revoked = false,
@@ -100,7 +104,8 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     }
     if (path.endsWith("/logout")) return new Response(null, { status: 204 });
     if (path.endsWith("/cloud_preferences")) return Response.json({file_mode:"Detailed list",photo_mode:null});
-    if (path.endsWith("/cloud_account"))
+    if (path.endsWith("/cloud_account")) {
+      accountChecks++;
       return Response.json(
         revoked
           ? []
@@ -113,6 +118,7 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
               },
             ],
       );
+    }
     throw Error("Unexpected test endpoint");
   });
   try {
@@ -138,13 +144,34 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     const key = "cloudspace.workspace.alice";
     assert.ok(!plain.get(key)?.includes("alice@example.test"));
     await auth.configureLock(0);
-    const stop = observeSession();
+    const stop = observeSession({
+      getNetworkStateAsync: async () => ({ isInternetReachable: reachable }),
+      addNetworkStateListener: listener => {
+        updateNetwork = listener;
+        return { remove() {} };
+      },
+    });
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
+      reachable = false;
+      updateNetwork({ isInternetReachable: false });
+      const checks = accountChecks;
+      await workspace.load();
+      assert.equal(useOffline.getState(), true);
+      assert.equal(accountChecks, checks);
+      assert.equal(state().signedIn, true);
+      assert.equal(state().failure, "");
       transition("background");
       assert.equal(state().signedIn, false);
       transition("active");
       await workspace.load();
+      assert.equal(state().ready, false);
+      assert.equal(state().mediaAccount, undefined);
+      reachable = true;
+      updateNetwork({ isInternetReachable: true });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      assert.equal(useOffline.getState(), false);
+      assert.ok(accountChecks > checks);
       assert.equal(state().locked, true);
       credentialAccepted = false;
       await assert.rejects(auth.unlock(), /verification was cancelled/);

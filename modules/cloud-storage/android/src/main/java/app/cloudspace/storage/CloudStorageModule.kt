@@ -7,6 +7,8 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.plus
 
 class CloudStorageModule : Module() {
     private val context get() = requireNotNull(appContext.reactContext)
@@ -17,6 +19,9 @@ class CloudStorageModule : Module() {
 
     override fun definition() = ModuleDefinition {
         Name("CloudStorage")
+        // Scanning imports can read entire files. Keep Expo's SecureStore queue free.
+        val imports = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
+        val transfers = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
         Events("uploadProgress")
         OnStartObserving {
             Transfers.onUploadProgress = { sample -> sendEvent("uploadProgress", sample) }
@@ -31,7 +36,7 @@ class CloudStorageModule : Module() {
             context.contentResolver.query(document, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             }
-        }
+        }.runOnQueue(imports)
         AsyncFunction("uploadFingerprint") { account: String, source: String ->
             requireAccount(account)
             val uri = Uri.parse(source)
@@ -47,7 +52,7 @@ class CloudStorageModule : Module() {
             }
             requireAccount(account)
             digest.digest().joinToString("") { "%02x".format(it) }
-        }
+        }.runOnQueue(imports)
         AsyncFunction("galleryChildren") { account: String, tree: String, parent: String? ->
             requireAccount(account)
             val root = Uri.parse(tree)
@@ -66,18 +71,25 @@ class CloudStorageModule : Module() {
                 }
             }
             rows
-        }
+        }.runOnQueue(imports)
         AsyncFunction("enqueue") { request: String -> requireAccount(org.json.JSONObject(request).getString("account")); Transfers.enqueue(context, request) }
+            .runOnQueue(transfers)
+        AsyncFunction("waitingUploads") { account: String ->
+            requireAccount(account)
+            Transfers.waitingUploads(context, account)
+        }.runOnQueue(transfers)
         AsyncFunction("setConcurrency") { account: String, limit: Int ->
             requireAccount(account)
             Transfers.setConcurrency(context, account, limit)
-        }
+        }.runOnQueue(transfers)
         AsyncFunction("setWifiOnly") { account: String, wifi: Boolean -> requireAccount(account); Transfers.setWifiOnly(context, account, wifi) }
+            .runOnQueue(transfers)
         AsyncFunction("setUploadNotifications") { account: String, enabled: Boolean ->
             requireAccount(account)
             TransferNotifications.setUploadsEnabled(context, account, enabled)
         }
         AsyncFunction("command") { id: String, action: String -> requireJob(id); Transfers.command(context, id, action) }
+            .runOnQueue(transfers)
         AsyncFunction("status") { id: String ->
             val job = Transfers.read(context, id)
             val account = UUID.fromString(job.getString("account"))
@@ -85,7 +97,8 @@ class CloudStorageModule : Module() {
             // Disclose no job data until this account has an active credential.
             if (Transfers.session?.accessTokenFor(account) == null) null
             else Transfers.describeStatus(context, job, id)
-        }
+        }.runOnQueue(transfers)
         AsyncFunction("list") { account: String -> requireAccount(account); Transfers.list(context, account) }
+            .runOnQueue(transfers)
     }
 }

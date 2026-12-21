@@ -6,6 +6,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
 import { Linking, PermissionsAndroid, Platform, StatusBar, StyleSheet, View } from "react-native";
 import { useFonts } from "expo-font";
+import * as Network from "expo-network";
+import { ConnectionBanner } from "./src/ConnectionBanner";
+import { BrandMark } from "./src/BrandMark";
+import { useOffline } from "./src/services/connection";
 import { useNavigationContainerRef, NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -30,6 +34,7 @@ import { Action, brand, Label, layout, report, useColors } from "./src/ui";
 const Stack = createNativeStackNavigator<Routes>();
 function Shell() {
   useGalleryBackup();
+  const offline = useOffline();
   const reduceMotion = useReducedMotion();
   const mediaAccount = useWorkspace(s => s.mediaAccount);
   const c = useColors(),
@@ -45,7 +50,7 @@ function Shell() {
   });
   useEffect(() => {
     nativeMedia?.clearTemporary().catch(report);
-    return observeSession();
+    return observeSession(Network);
   }, []);
   useEffect(() => {
     if (!ready || !running || !signed || !mediaAccount) return;
@@ -70,11 +75,11 @@ function Shell() {
   const [splashFinished, setSplashFinished] = useState(false);
   const finishSplash = useCallback(() => setSplashFinished(true), []);
   const showingSplash = !canOpen || !splashFinished;
-  useEffect(() => {
-    if (canOpen && !locked) return;
+  // Clear stale navigation readiness before a locked or offline launch can render.
+  if ((!canOpen || locked) && (navReady || splashFinished)) {
     setNavReady(false);
     setSplashFinished(false);
-  }, [canOpen, locked]);
+  }
   const requestedNotifications = useRef(false);
   useEffect(() => {
     if (Platform.OS !== "android" || Number(Platform.Version) < 33 ||
@@ -123,7 +128,7 @@ function Shell() {
     return () => { active = false; subscription.remove(); };
   }, []);
   useEffect(() => {
-    if (!pendingLink || !signed || locked || showingSplash || !mediaAccount || !nav.isReady()) return;
+    if (offline || !pendingLink || !signed || locked || showingSplash || !mediaAccount || !nav.isReady()) return;
     let active = true;
     sharedDetail(pendingLink).then(({file}) => {
       if (!active || useWorkspace.getState().mediaAccount !== mediaAccount) return;
@@ -134,7 +139,7 @@ function Shell() {
       }
     }).catch(e => { if (active) report(e); }).finally(() => { if (active) setPendingLink(undefined); });
     return () => { active = false; };
-  }, [pendingLink,signed,locked,showingSplash,mediaAccount,nav]);
+  }, [pendingLink,signed,locked,showingSplash,mediaAccount,nav,offline]);
   const challenge = useWorkspace((s) => s.challenge);
 
   if (locked)
@@ -143,6 +148,14 @@ function Shell() {
         <Label strong>CloudSpace is locked</Label>
         <Action icon={LockKeyholeOpen} title="Unlock" onPress={() => auth.unlock().catch(report)} />
         <Action icon={LogOut} title="Sign out" onPress={() => auth.logout().catch(report)} />
+      </SafeAreaView>
+    );
+  if (offline && !ready)
+    return (
+      <SafeAreaView style={{ flex: 1, padding: 28, alignItems: "center", justifyContent: "center", gap: 12 }}>
+        <BrandMark size={68} />
+        <Label strong size={25}>{brand}</Label>
+        <Label muted center>Your workspace will open when you’re back online.</Label>
       </SafeAreaView>
     );
   if (error && !canOpen)
@@ -261,10 +274,19 @@ function Shell() {
   );
 }
 const styles = StyleSheet.create({ app: { flex: 1 } });
+function AppFrame() {
+  const colors = useColors();
+  return (
+    <View style={[styles.app, { backgroundColor: colors.bg }]}>
+      <ConnectionBanner />
+      <Shell />
+    </View>
+  );
+}
 export default function App() {
   return (
     <SafeAreaProvider>
-      <Shell />
+      <AppFrame />
     </SafeAreaProvider>
   );
 }

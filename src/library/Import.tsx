@@ -1,25 +1,40 @@
 import { api } from "../services/supabase";
 import { useLibraryPage, usePath } from "../services/library";
+import { Choice } from "./Browse";
 import { PageNavigation } from "./PageNavigation";
-import { Choice, Options } from "./Browse";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Upload, X } from "lucide-react-native";
+import { Images, RotateCcw, Upload, X } from "lucide-react-native";
 import { Entry, formatSize } from "./model";
 import { View } from "react-native";
-import { Action, Label, layout, report } from "../ui";
+import { Action, Label, layout, report, useColors } from "../ui";
 import { useWorkspace, workspace } from "../services/workspace";
 import { findDuplicateUploads } from "../services/libraryQueue";
-async function findExisting(parent: string | null, names: string[]) {
-  const found = new Set<string>();
+import { chooseMatches, planUploads, type Decision, type Peer } from "./uploadMatches";
+import { UploadReview } from "./UploadReview";
+
+async function findExisting(parent: string | null, names: string[], signal?: AbortSignal) {
+  const found: Peer[] = [];
   for (let offset = 0; offset < names.length; offset += 500) {
-    const { data, error } = await api.rpc("cloud_existing_names", {
-      parent, names: names.slice(offset, offset + 500),
-    });
+    const request = api.rpc("cloud_existing_names", { parent, names: names.slice(offset, offset + 500) });
+    if (signal) request.abortSignal(signal);
+    const { data, error } = await request;
     if (error) throw Error(error.message);
-    for (const name of data as string[]) found.add(name.toLowerCase());
+    for (const name of data as string[]) found.push({ name, origin: "cloud" });
   }
   return found;
+}
+
+function reserved(target: string | null) {
+  const { files, jobs } = useWorkspace.getState();
+  const peers: Peer[] = [];
+  for (const file of files) {
+    if (!file.trashed && file.parent === target) peers.push({ file, name: file.name, origin: "device" });
+  }
+  for (const job of jobs) {
+    if (job.direction === "Upload" && ["Running", "Paused"].includes(job.status) && job.file.parent === target)
+      peers.push({ file: job.file, name: job.file.name, origin: "queue" });
+  }
+  return peers;
 }
 
 export function Import({
@@ -33,85 +48,96 @@ export function Import({
   finish: () => void;
   cancel: () => void;
 }) {
-  const state = useWorkspace(),
-    [target, setTarget] = useState(parent),
-    [policy, setPolicy] = useState<"rename" | "skip">(),
-    [busy, setBusy] = useState(false);
+  const c = useColors();
+  const account = useWorkspace(s => s.mediaAccount);
+  const [target, setTarget] = useState(parent);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [choices, setChoices] = useState(new Map<string, Decision>());
+  const [review, setReview] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const submitting = useRef(false);
-  const folderIds = useMemo(() => new Set(entries.filter(file => file.kind === "folder").map(file => file.id)), [entries]);
-  const rootNames = useMemo(() => entries.filter(file => !file.parent || !folderIds.has(file.parent)).map(file => file.name), [entries, folderIds]);
-  const [sourceCheck, setSourceCheck] = useState<{ entries: Entry[]; duplicates: Set<string> }>();
-  const sourceDuplicates = sourceCheck?.entries === entries ? sourceCheck.duplicates : undefined;
-  const account = state.mediaAccount;
+  const [queued, setQueued] = useState({ count: 0, total: 0 });
+  const rootNames = useMemo(() => {
+    const folders = new Set(entries.filter(f => f.kind === "folder").map(f => f.id));
+    return [...new Set(entries.filter(f => !f.parent || !folders.has(f.parent)).map(f => f.name))];
+  }, [entries]);
+  const [sources, setSources] = useState<{ entries: Entry[]; groups: Map<string, string> }>();
   useEffect(() => {
-    let current = true;
-    void findDuplicateUploads(account, entries).then(duplicates => {
-      if (current) setSourceCheck({ entries, duplicates });
+    const controller = new AbortController();
+    void findDuplicateUploads(account, entries, controller.signal).then(groups => {
+      if (!controller.signal.aborted) setSources({ entries, groups });
     });
-    return () => { current = false; };
+    return () => controller.abort();
   }, [account, entries]);
+  const [destination, setDestination] = useState<{
+    target: string | null; entries: Entry[]; attempt: number; peers?: Peer[];
+  }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const timer = setTimeout(() => controller.abort(), 10000);
+    void findExisting(target, rootNames, controller.signal).then(found => {
+      if (active) setDestination({ entries, target, attempt, peers: [...reserved(target), ...found] });
+    }).catch(() => {
+      if (active) setDestination({ entries, target, attempt });
+    }).finally(() => clearTimeout(timer));
+    return () => { active = false; clearTimeout(timer); controller.abort(); };
+  }, [entries, rootNames, target, attempt]);
+
+  const groups = sources?.entries === entries ? sources.groups : undefined;
+  const checked = destination?.target === target && destination.entries === entries &&
+    destination.attempt === attempt ? destination : undefined;
+  const peers = checked?.peers;
+  const plan = useMemo(() => groups && peers ? planUploads(entries, target, groups, peers, choices) : undefined,
+    [entries, target, groups, peers, choices]);
+  const matches = plan?.matches ?? [];
+  const pending = matches.filter(match => !match.decision);
+  const index = matches.findIndex(match => match.key === review);
+  const identical = matches.filter(match => match.reason === "identical").length;
   const destinations = useLibraryPage({
-    scope: "folder",
-    parent: target,
-    category: "folder",
-    ordering: "Name",
+    scope: "folder", parent: target, category: "folder", ordering: "Name",
   });
   const path = usePath(target ?? undefined);
-  const [conflict, setConflict] = useState<{ target: string | null; entries: Entry[] } | null>(null);
-  useEffect(() => {
-    let current = true;
-    setPolicy(undefined);
-    findExisting(target, rootNames).then(found => {
-      if (current) setConflict(found.size ? { target, entries } : null);
-    }).catch(() => { /* Submit retries the destination lookup. */ });
-    return () => { current = false; };
-  }, [entries, rootNames, target]);
+  function decide(choice: Decision, all: boolean) {
+    if (!peers || !groups || index < 0) return;
+    const next = chooseMatches(choices, matches, matches[index], choice, all);
+    const remaining = planUploads(entries, target, groups, peers, next).matches;
+    setChoices(next);
+    setReview(remaining.find(match => !match.decision)?.key);
+    setMessage("");
+  }
   async function submit() {
-    if (submitting.current || !sourceDuplicates || (duplicate && !policy)) return;
+    if (submitting.current || !groups || !plan?.batch.length || pending.length) return;
     submitting.current = true;
     setBusy(true);
+    setMessage("");
+    setQueued({ count: 0, total: 0 });
     try {
-      const existing = reservedNames();
-      const found = await findExisting(target, rootNames);
-      if (found.size && !duplicate) {
-        setConflict({ target, entries });
+      // Recheck original and generated names in batches before creating any jobs.
+      const names = new Set([...rootNames, ...plan.renamed]);
+      const found = await findExisting(target, [...names]);
+      const fresh = [...reserved(target), ...found];
+      let updated = planUploads(entries, target, groups, fresh, choices);
+      while (true) {
+        const extra = updated.renamed.filter(name => !names.has(name));
+        if (!extra.length) break;
+        extra.forEach(name => names.add(name));
+        const occupied = await findExisting(target, extra);
+        if (!occupied.length) break;
+        fresh.push(...occupied);
+        updated = planUploads(entries, target, groups, fresh, choices);
+      }
+      if (updated.matches.some(m => !m.decision) || updated.batch.length !== plan.batch.length ||
+          updated.batch.some((file, i) => file.id !== plan.batch[i].id || file.name !== plan.batch[i].name)) {
+        setDestination({ target, entries, attempt, peers: fresh });
+        setMessage("The destination changed. Check the updated upload summary.");
         return;
       }
-      for (const name of found) existing.add(name);
-      const siblingNames = new Map<string | null, Set<string>>([[target, existing]]);
-      const skipped = new Set<string>();
-      const batch: Entry[] = [];
-      for (const file of entries) {
-        const nested = !!file.parent && folderIds.has(file.parent);
-        const parent = nested ? file.parent : target;
-        if (parent && skipped.has(parent)) {
-          skipped.add(file.id);
-          continue;
-        }
-        const names = siblingNames.get(parent) ?? new Set<string>();
-        siblingNames.set(parent, names);
-        let name = file.name;
-        if (policy === "skip" && (names.has(name.toLowerCase()) || sourceDuplicates.has(file.id))) {
-          skipped.add(file.id);
-          continue;
-        }
-        let n = 1;
-        const dot = file.kind === "folder" ? -1 : name.lastIndexOf(".");
-        const base = dot > 0 ? name.slice(0, dot) : name;
-        const ext = dot > 0 ? name.slice(dot) : "";
-        while (
-          names.has(name.toLowerCase()) ||
-          (!nested && n > 1 && (await findExisting(target, [name])).size > 0)
-        )
-          name = base + " (" + ++n + ")" + ext;
-        names.add(name.toLowerCase());
-        batch.push({ ...file, name, parent });
-      }
-      if (!batch.length)
-        throw Error(
-          "All selected files already exist. Choose Keep both or pick a different folder.",
-        );
-      await workspace.transfer("Upload", batch);
+      if (account !== useWorkspace.getState().mediaAccount) throw Error("Account changed.");
+      const total = updated.files;
+      setQueued({ count: 0, total });
+      await workspace.transfer("Upload", updated.batch, count => setQueued({ count, total }));
       finish();
     } catch (e) {
       report(e);
@@ -120,39 +146,12 @@ export function Import({
       setBusy(false);
     }
   }
-  function reservedNames() {
-    return new Set([
-      ...state.files
-        .filter((f) => !f.trashed && f.parent === target)
-        .map((f) => f.name.toLowerCase()),
-      ...state.jobs
-        .filter(
-          (j) =>
-            j.direction === "Upload" &&
-            ["Running", "Paused"].includes(j.status) &&
-            j.file.parent === target,
-        )
-        .map((j) => j.file.name.toLowerCase()),
-    ]);
-  }
-  const siblings = new Map<string | null, Set<string>>([[target, reservedNames()]]);
-  const totalBytes = entries.reduce((s, e) => s + e.size, 0);
-  const duplicate = !!sourceDuplicates?.size || (conflict?.target === target && conflict.entries === entries) || entries.some(file => {
-    const parent = file.parent && folderIds.has(file.parent) ? file.parent : target;
-    const names = siblings.get(parent) ?? new Set<string>();
-    siblings.set(parent, names);
-    const key = file.name.toLowerCase();
-    if (names.has(key)) return true;
-    names.add(key);
-    return false;
-  });
+  const selected = entries.filter(file => file.kind !== "folder").length;
+  const totalBytes = entries.reduce((sum, file) => sum + file.size, 0);
   return (
     <>
       <Label muted size={14}>
-        {entries.length} selected ·{" "}
-        {totalBytes >= 1000 && totalBytes < 1000000
-          ? Math.round(totalBytes / 1000) + " KB"
-          : formatSize(totalBytes)}
+        {selected} {selected === 1 ? "file" : "files"} selected · {formatSize(totalBytes)}
       </Label>
       <View pointerEvents={busy ? "none" : "auto"}>
         <Choice
@@ -161,7 +160,7 @@ export function Import({
             ["My files", ...path.map((p) => p.name)].join(" / ")
           }
           value={target ?? ""}
-          change={(id) => setTarget(id || null)}
+          change={(id) => { setChoices(new Map()); setTarget(id || null); setMessage(""); }}
           options={[
             { id: "", label: "All files" },
             ...(target
@@ -177,19 +176,33 @@ export function Import({
         />
         <PageNavigation page={destinations} />
       </View>
-      {!sourceDuplicates && <Label muted>Checking for duplicate files…</Label>}
-      {duplicate && (
-        <View pointerEvents={busy ? "none" : "auto"}>
-          <Label strong>Duplicates found</Label>
-          <Options items={["Keep both", "Skip duplicates"]}
-            selected={policy === "rename" ? "Keep both" : policy === "skip" ? "Skip duplicates" : ""}
-            choose={value => setPolicy(value === "Keep both" ? "rename" : "skip")} />
+      {checked && !peers ? (
+        <View style={{ gap: 6 }}>
+          <Label muted>Couldn’t check the destination for matching names.</Label>
+          <Action outline icon={RotateCcw} title="Try again" onPress={() => setAttempt(n => n + 1)} />
+        </View>
+      ) : !plan && <Label muted>Checking for matching files…</Label>}
+      {!!message && <Label muted>{message}</Label>}
+      {busy && <Label muted>{queued.total ? `Queued ${queued.count} of ${queued.total} files…` : "Preparing upload…"}</Label>}
+      {!busy && plan && matches.length > 0 && (
+        <View style={[layout.card, { backgroundColor: c.tint, gap: 8 }]}>
+          <Label strong size={17}>{pending.length ? "Review before uploading" : "Upload summary"}</Label>
+          <Label muted size={14}>
+            {identical} identical · {matches.length - identical} matching names
+          </Label>
+          {!pending.length && <Label strong>{plan.files} to upload · {plan.skipped} skipped</Label>}
+          <Action outline icon={Images} title={pending.length ? "Review matches (" + pending.length + ")" : "Change decisions"}
+            onPress={() => setReview((pending[0] ?? matches[0]).key)} />
         </View>
       )}
       <View style={layout.row}>
-        <Action outline icon={X} title="Cancel" style={{ flex: 1 }} disabled={busy} onPress={cancel} />
-        <Action primary icon={Upload} title="Upload" style={{ flex: 1 }} disabled={busy || !sourceDuplicates || (duplicate && !policy)} onPress={submit} />
+        <Action outline icon={X} title={plan && !plan.batch.length ? "Done" : "Cancel"} style={{ flex: 1 }} disabled={busy} onPress={cancel} />
+        <Action primary icon={Upload} title={plan?.files && !pending.length ? "Upload " + plan.files : "Upload"}
+          style={{ flex: 1 }} disabled={busy || !plan?.batch.length || !!pending.length} onPress={submit} />
       </View>
+      {account && index >= 0 && <UploadReview
+        owner={account} target={target} matches={matches} index={index} decide={decide}
+        show={i => setReview(matches[i].key)} close={() => setReview(undefined)} />}
     </>
   );
 }

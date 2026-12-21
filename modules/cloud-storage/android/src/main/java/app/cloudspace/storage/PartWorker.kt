@@ -21,6 +21,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
     private val dir = Transfers.directory(c,id)
     private lateinit var job: JSONObject
     private val transport = PartTransport(c)
+    private class StorageUnavailable(val limited: Boolean = false) : java.io.IOException()
     @Volatile private var connection: HttpsURLConnection? = null
 
     override fun getBackgroundExecutor(): java.util.concurrent.Executor =
@@ -52,7 +53,17 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             val version = if (action == "read" && job.has("copyFrom")) "copyFrom" else "version"
             fields.put("action",action).put("version",job.getString(version))
             conn.outputStream.use { it.write(fields.toString().toByteArray()) }
-            check(conn.responseCode==200)
+            val code = conn.responseCode
+            if (code == 503) {
+                val limited = runCatching {
+                    conn.errorStream?.bufferedReader()?.use {
+                        JSONObject(it.readText()).optString("code") == "storage_limit"
+                    } == true
+                }.getOrDefault(false)
+                throw StorageUnavailable(limited)
+            }
+            if (code == 409 || code == 429 || code in 500..599) throw StorageUnavailable()
+            check(code == 200)
             return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         } finally {
             conn.disconnect()
@@ -110,6 +121,8 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             // WorkManager may start before Supabase restores an unlocked session.
             if (Transfers.session?.accessTokenFor(UUID.fromString(job.getString("account")))==null)
                 return Result.retry()
+            job.remove("storageLimit")
+            if (job.remove("storageRetry") != null && !Transfers.checkpoint(c,id,job)) return Result.success()
             Transfers.notifyProgress(c, id, generation, job.getLong("done"))
             if (uploading) upload() else download()
             val delay = if (job.optBoolean("verifying") && job.getString("state") == "running") {
@@ -117,8 +130,22 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             } else 0L
             Transfers.next(c,id,job,delay)
             return Result.success()
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
             if (!current()) return Result.success()
+            if (failure is StorageUnavailable && job.optString("state") == "running" &&
+                job.optString("direction") == "upload") {
+                // Persist only the retry reason. Keep the last durable cursor unchanged.
+                val saved = Transfers.read(c,id)
+                if (saved.getInt("generation") != generation) return Result.success()
+                saved.put("storageRetry", true)
+                if (failure.limited) {
+                    // Leave the queue and its reservation intact. A manual pause/resume
+                    // can also wake this job after the operator raises the limit.
+                    Transfers.next(c,id,saved.put("storageLimit",true),900L)
+                    return Result.success()
+                }
+                Transfers.checkpoint(c,id,saved)
+            }
             if (runAttemptCount<8 || job.getString("state")!="running") return Result.retry()
             // A lost response can leave a reservation or even a verified file on the server.
             if (job.getString("direction") == "upload" && job.optBoolean("requested")) {
@@ -171,6 +198,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                         job.put("version",UUID.randomUUID().toString()).put("next",1).put("done",0)
                             .put("reserved",false).put("requested",false).put("verifying",false)
                         job.remove("pendingPut")
+                        job.remove("pendingVerification")
                         job.remove("sourceDigest")
                         job.remove("capturedAt")
                         job.remove("verifyDelay")
@@ -238,6 +266,20 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         }
         // A lost PUT response leaves the local cursor behind the provider.
         if (job.optBoolean("pendingPut")) {
+            if (job.optBoolean("pendingVerification")) {
+                // The provider already acknowledged the PUT. Recheck the same part
+                // before considering a new upload, even across a connection loss.
+                try {
+                    check(api("verifyPart",JSONObject().put("number",n)).getBoolean("verified"))
+                } catch (e: StorageUnavailable) {
+                    if (!e.limited) {
+                        job.remove("pendingVerification")
+                        Transfers.checkpoint(c,id,job)
+                    }
+                    throw e
+                }
+                job.remove("pendingVerification")
+            }
             val receipts = api("list").getJSONArray("parts")
             if ((0 until receipts.length()).any { receipts.getInt(it)==n }) {
                 job.remove("pendingPut")
@@ -281,7 +323,10 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             }
             if (staged) {
                 // Advance the cursor only after the server has checked and assembled this part.
+                job.put("pendingVerification",true)
+                if (!Transfers.checkpoint(c,id,job)) return
                 check(api("verifyPart",part).getBoolean("verified"))
+                job.remove("pendingVerification")
             }
         } catch (failure: Exception) {
             Transfers.publishProgress(id, job, confirmed, 0)

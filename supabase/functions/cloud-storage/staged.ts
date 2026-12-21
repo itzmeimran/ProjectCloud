@@ -3,6 +3,7 @@ import type postgres from "npm:postgres@3.4.7";
 import { readAuthenticatedPart,verifiedMime } from "./verifiedPart.mjs";
 import { decode,layout } from "./format.mjs";
 import * as b2 from "./b2.ts";
+import { ProviderFailure } from "./providerFailure.ts";
 
 type Tx = postgres.TransactionSql;
 type FileLayout = ReturnType<typeof layout>;
@@ -48,7 +49,12 @@ export async function stagedRequest(tx:Tx,r:postgres.Row,upload:postgres.Row,f:F
   if (leased?.temp_key!==temp) throw Error("Missing staging lease");
   const pinned=await b2.stagedVersion(temp,size);
   const body=await fetch(await b2.signRead(temp,pinned,180),{redirect:"error",signal:AbortSignal.timeout(90000)});
-  if (!body.ok || !body.body || Number(body.headers.get("content-length"))!==size) throw Error("Unreadable staging version");
+  if (!body.ok) {
+    const detail = body.status === 403 ? await body.text().catch(() => "") : "";
+    if (!body.bodyUsed) await body.body?.cancel();
+    throw new ProviderFailure(body.status, detail);
+  }
+  if (!body.body || Number(body.headers.get("content-length"))!==size) throw Error("Unreadable staging version");
   const sha=new SHA256();
   if (upload.hash_state) sha.restoreState({state:Int32Array.from(upload.hash_state),bytesHashed:(number-1)*f.partSize,bufferLength:0,buffer:undefined});
   let mime=upload.mime;

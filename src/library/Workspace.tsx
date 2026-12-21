@@ -22,6 +22,7 @@ import {
 
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import React, { useEffect, useMemo, useState } from "react";
+import { useIsFocused } from "@react-navigation/native";
 import {
   BackHandler,
   StyleSheet,
@@ -85,6 +86,8 @@ export const kindIcons = {
 };
 export function Workspace({ route, navigation }: Props<"Workspace">) {
   const { tab, folder, queue, account } = route.params;
+  const focused = useIsFocused();
+  const browsing = focused && !queue && !account && tab !== "Profile";
   const c = useColors(),
     photo = tab === "Photos",
     insets = useSafeAreaInsets(),
@@ -155,12 +158,12 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   const history = useWorkspace((s) => s.searches);
   const recent = useLibraryPage(
     { scope: "recent", ordering: "Accessed" },
-    tab === "Home",
+    browsing && tab === "Home",
   );
-  const favorites = useLibraryPage({ scope: "favorites" }, tab === "Home");
+  const favorites = useLibraryPage({ scope: "favorites" }, browsing && tab === "Home");
   const albums = useLibraryPage(
     { scope: "all", category: "folder", ordering: "Name" },
-    photo && collection === "Albums",
+    browsing && photo && collection === "Albums",
   );
   const photoOrdering = photoSort ?? (collection === "Recent" ? "Accessed" : photoSorts[0]);
   const groupByDate = photo && (photoOrdering.startsWith("Date taken") || photoOrdering === "Accessed");
@@ -213,9 +216,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             : undefined,
       until_at: to != null ? new Date(tomorrow(to)).toISOString() : undefined,
     },
-    tab !== "Profile",
+    browsing,
   );
-  const path = usePath(folder);
+  const path = usePath(browsing ? folder : undefined);
   const homeLoadError = recent.error || favorites.error;
   const mediaAccount=useWorkspace(s=>s.mediaAccount);
   const listing = useMemo(() =>
@@ -674,8 +677,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           windowSize={5}
           maxToRenderPerBatch={6}
           initialNumToRender={8}
-          refreshing={page.busy}
-          onRefresh={page.refresh}
+          refreshing={page.refreshing}
+          onRefresh={page.offline ? undefined : page.refresh}
           ListFooterComponent={
             <PageNavigation page={tab === "Home" && homeLoadError ? { ...page, error: homeLoadError } : page} />
           }
@@ -692,8 +695,10 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
             page.busy ? (
-              <Label muted>Loading files…</Label>
-            ) : page.error || tab === "Home" ? undefined : (
+              <Label muted>{photo ? "Loading photos…" : "Loading files…"}</Label>
+            ) : page.error || tab === "Home" ? undefined : page.offline ? (
+              <Label muted>Connect to the internet to load this view.</Label>
+            ) : (
               <Label muted>
                 {query
                   ? "No files match your search."

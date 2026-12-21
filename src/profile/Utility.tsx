@@ -2,7 +2,7 @@ import { RequestAccountDeletion } from "./RequestAccountDeletion";
 import { ChangePassword } from "./ChangePassword";
 import { EditProfile } from "./EditProfile";
 import { ProfilePreferences } from "./ProfilePreferences";
-import { useLibraryPage, useStorageFiles } from "../services/library";
+import { recordAccess, useLibraryPage, useStorageFiles } from "../services/library";
 import { UploadQueue } from "../library/UploadQueue";
 import { PageNavigation } from "../library/PageNavigation";
 import { Security } from "./Security";
@@ -59,7 +59,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
   const card = [layout.card, { backgroundColor: c.card }];
 
-  const inventory = useStorageFiles(page === "Duplicates" || page === "Storage");
+  const inventory = useStorageFiles(page === "Duplicates" || page === "Storage", page === "Storage");
   const live = activeFiles(inventory?.files ?? state.files);
   const used = state.consumed;
 
@@ -68,7 +68,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
       navigation.push("Workspace", { tab: "Files", folder: f.id });
     else {
       useWorkspace.setState({ preview: f });
-      if (!localOnly) workspace.tag(f.id, { accessed: Date.now() }).catch(report);
+      if (!localOnly && !library.offline) recordAccess(f.id).catch(report);
 
       navigation.navigate("Preview", { id: f.id, kind: f.kind });
     }

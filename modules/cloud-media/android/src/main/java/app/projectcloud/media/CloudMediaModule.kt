@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.plus
 import java.io.File
 import java.util.UUID
 
@@ -22,6 +24,9 @@ class CloudMediaModule : Module() {
   }
   override fun definition() = ModuleDefinition {
     Name("CloudMedia")
+    // SecureStore uses Expo's shared serial queue before each authenticated request.
+    // Keep preview I/O and cleanup ordered without blocking session reads.
+    val previews = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
     Events("audioDisconnected")
     OnStartObserving {
       val filter=android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)
@@ -45,36 +50,36 @@ class CloudMediaModule : Module() {
         } catch (e: Throwable) { output.delete(); throw e }
         finally { bitmap.recycle() }
       }
-    }
+    }.runOnQueue(previews)
     AsyncFunction("release") { account: String, value: String ->
       val file = File(requireNotNull(local(value).path)).canonicalFile
       require(file.parentFile == space(account).canonicalFile)
       file.delete()
-    }
+    }.runOnQueue(previews)
     AsyncFunction("clearTemporary") {
       PrivatePlayback.epoch++
       synchronized(this@CloudMediaModule) { check(root.deleteRecursively()) }
-    }
+    }.runOnQueue(previews)
     Function("issueSource") { account:String,item:String,kind:String,wifi:Boolean ->
       MediaProvider.issue(RemoteMedia(context,account,item,wifi),kind)
     }
     Function("releaseSource") { uri:String -> MediaProvider.remove(uri) }
     AsyncFunction("invalidate") { account:String,item:String ->
       cipherCache.invalidate(UUID.fromString(account),UUID.fromString(item))
-    }
-    AsyncFunction("logout") { account:String -> cipherCache.logout(UUID.fromString(account)) }
+    }.runOnQueue(previews)
+    AsyncFunction("logout") { account:String -> cipherCache.logout(UUID.fromString(account)) }.runOnQueue(previews)
     AsyncFunction("fetchThumbnail") { account:String,item:String,wifi:Boolean ->
       val dir=space(account)
       dir.mkdirs()
       val image=RemoteMedia(context,account,item,wifi).fetch(cipherCache,dir)
       Uri.fromFile(image).toString()
-    }
+    }.runOnQueue(previews)
     AsyncFunction("commitThumbnail") { ticket: String, account: String, uri: String, width: Int, height: Int,wifi:Boolean ->
       val image = File(requireNotNull(local(uri).path)).canonicalFile
       require(image.parentFile == space(account).canonicalFile && image.isFile)
       require(width in 1..2048 && height in 1..2048)
       RemoteMedia(context,account,ticket,wifi).publish(image,width,height)
-    }
+    }.runOnQueue(previews)
     AsyncFunction("completedDownload") { account:String, job:String, item:String ->
       val record = org.json.JSONObject(app.cloudspace.storage.Transfers.status(context,job))
       require(record.getString("account")==account && record.getString("version")==item)

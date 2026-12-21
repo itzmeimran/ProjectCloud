@@ -51,7 +51,7 @@ export function StorageScreen({ navigation, inventory, open }: {
   const go = (page: Props<"Utility">["route"]["params"]["page"]) => navigation.push("Utility", { page });
   return (
     <ProfilePage title="Storage" navigation={navigation}>
-        <StorageCard inventory={inventory?.error ? undefined : inventory?.files} />
+        <StorageCard inventory={inventory?.error ? undefined : inventory?.files} loading={!inventory} />
         <View style={styles.section}>
           <Label size={18} strong>Storage breakdown</Label>
           <View style={[panel, styles.breakdown]}>

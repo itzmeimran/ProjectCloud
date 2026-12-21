@@ -1,4 +1,5 @@
 import { withPlaybackPosition } from "../media/playbackPosition";
+import { uploadSession } from "../library/uploadProgress";
 import { observeUploadProgress, setTransferConcurrency, setTransferWifiOnly, setUploadNotifications, enqueueCopies, restoreQueue, enqueue, readQueueBatch, readQueue, controlQueue } from "./libraryQueue";
 import * as library from "./library";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
@@ -10,6 +11,7 @@ import { AppState, Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import * as LocalAuthentication from "expo-local-authentication";
 import { api, checked } from "./supabase";
+import { useOffline, watchConnection } from "./connection";
 
 export type Appearance = "System" | "Light" | "Dark";
 // Reconcile terminal states, connectivity and background transfers.
@@ -19,6 +21,8 @@ export const networkWaitLabels = {
   charging: "Waiting for charging",
   wifi: "Waiting for unmetered Wi-Fi",
   network: "Waiting for a connection",
+  storage: "Storage request failed · Retrying automatically",
+  limit: "Cloud service limit reached · Retrying every 15 minutes",
 };
 export interface Transfer {
   thumbnailVersion?: string;
@@ -91,6 +95,9 @@ const lockKey = (id: string) => "cloudspace.lock." + id;
 function clear() {
   library.setLibraryOwner("");
   clearThumbnailStore();
+  clearTimeout(thumbnailTimer);
+  thumbnailTimer = undefined;
+  publishedThumbnails.clear();
   owner = "";
   generation++;
   useWorkspace.setState({
@@ -204,7 +211,7 @@ function transferNotices(current: Snapshot, jobs: Transfer[]) {
   return [...notices, ...current.notices.filter(notice => !ids.has(notice.id))].slice(0, 100);
 }
 
-function commit(update: (current: Snapshot) => Partial<Snapshot>) {
+function commit(update: (current: Snapshot) => Partial<Snapshot>, persist = true) {
   const id = owner,
     version = generation;
   const task = queue.then(async () => {
@@ -220,9 +227,10 @@ function commit(update: (current: Snapshot) => Partial<Snapshot>) {
     if (!signedIn || !id || generation !== version || !ready || failure)
       throw Error("Workspace is unavailable.");
     const changes = update(current);
-    if (changes.jobs) changes.notices = transferNotices(current, changes.jobs);
-    const next = { ...current, ...changes };
-    await AsyncStorage.setItem(cacheKey(id), JSON.stringify(localData(next)));
+    if (persist) {
+      if (changes.jobs) changes.notices = transferNotices(current, changes.jobs);
+      await AsyncStorage.setItem(cacheKey(id), JSON.stringify(localData({ ...current, ...changes })));
+    }
     if (version !== generation) return;
     useWorkspace.setState(changes);
   });
@@ -252,7 +260,7 @@ export interface WorkspaceService {
       >
     >,
   ): Promise<void>;
-  transfer(direction: Transfer["direction"], files: Entry[]): Promise<void>;
+  transfer(direction: Transfer["direction"], files: Entry[], onQueued?: (count: number) => void): Promise<void>;
   tick(): Promise<void>;
   control(id: string, action: "pause" | "resume" | "retry"): Promise<void>;
   cancel(id: string): Promise<void>;
@@ -270,11 +278,16 @@ export async function copyEncrypted(ids: string[], destination: string | null, s
   const ticket = generation;
   const state = useWorkspace.getState();
   if (!account || !state.signedIn || state.locked) throw Error("Unlock your account first.");
+  const session = uploadSession(state.jobs, ids[0]);
   await enqueueCopies(account, !!state.prefs["Wi-Fi only"], ids, destination, async job => {
     if (account !== owner || ticket !== generation) throw Error("Account changed.");
-    await commit(s => ({ jobs: [job, ...s.jobs] }));
-  }, sharedSource);
+    await commit(s => ({ jobs: [{ ...job, session }, ...s.jobs] }));
+  }, sharedSource, session);
 }
+
+// A burst of completed thumbnails should produce one history write per poll interval.
+const publishedThumbnails = new Map<string, string>();
+let thumbnailTimer: ReturnType<typeof setTimeout> | undefined;
 
 function publishCompletedThumbnail(account: string, job: Transfer) {
   if (job.direction !== "Upload" || job.status !== "Complete" || job.thumbnailVersion === job.file.id) return;
@@ -284,10 +297,18 @@ function publishCompletedThumbnail(account: string, job: Transfer) {
   if (!publication) return;
   void publication.then(() => {
     if (account !== owner || ticket !== generation) return;
-    return commit(state => ({
-      jobs: state.jobs.map(current => current.id === job.id && current.file.id === version
-        ? { ...current, thumbnailVersion: version } : current),
-    }));
+    publishedThumbnails.set(job.id, version);
+    if (thumbnailTimer !== undefined) return;
+    thumbnailTimer = setTimeout(() => {
+      thumbnailTimer = undefined;
+      if (account !== owner || ticket !== generation) return;
+      const batch = new Map(publishedThumbnails);
+      publishedThumbnails.clear();
+      void commit(state => ({
+        jobs: state.jobs.map(current => batch.get(current.id) === current.file.id
+          ? { ...current, thumbnailVersion: current.file.id } : current),
+      })).catch(() => { /* Recovery can republish unacknowledged thumbnails. */ });
+    }, tickMs);
   }).catch(() => {
     // The persisted completed transfer is the retry record until publication succeeds.
   });
@@ -326,7 +347,7 @@ export async function recoverTransfers(account: string) {
     for (const job of jobs) publishCompletedThumbnail(account, job);
     if (jobs.some(job =>
       job.direction === "Upload" && job.status === "Complete" && previous.get(job.id)?.status !== "Complete")) {
-      library.invalidateLibrary();
+      library.refreshLibrary();
     }
   }
 }
@@ -375,22 +396,37 @@ export const workspace: WorkspaceService = {
     }
     await commit(() => values);
   },
-  async transfer(direction, files) {
+  async transfer(direction, files, onQueued) {
     const account = owner;
     if (!account || !useWorkspace.getState().signedIn)
       throw Error("Sign in again.");
-    const session = files[0]?.id + ":" + Date.now();
-    await enqueue(
-      account,
-      !!useWorkspace.getState().prefs["Wi-Fi only"],
-      direction,
-      files,
-      async (job) => {
-        if (owner !== account) throw Error("Account changed.");
-        await commit((s) => ({ jobs: [{ ...job, session }, ...s.jobs] }));
-      },
-    );
-    library.invalidateLibrary();
+    const session = direction === "Upload" ? uploadSession(useWorkspace.getState().jobs, files[0]?.id) : undefined;
+    const ticket = generation;
+    const accepted: Transfer[] = [];
+    let count = 0;
+    // Native enqueue durably saves each file. Batch the secondary UI cache writes.
+    async function flush() {
+      if (!accepted.length || owner !== account || generation !== ticket) return;
+      const batch = accepted.splice(0).reverse();
+      await commit(s => {
+        const existing = new Set(s.jobs.map(job => job.id));
+        return { jobs: [...batch.filter(job => !existing.has(job.id)), ...s.jobs] };
+      });
+      count += batch.length;
+      onQueued?.(count);
+    }
+    try {
+      await enqueue(account, !!useWorkspace.getState().prefs["Wi-Fi only"], direction, files, async job => {
+        if (owner !== account || generation !== ticket) throw Error("Account changed.");
+        accepted.push({ ...job, session });
+        if (accepted.length >= 25) await flush();
+      }, false, session);
+    } finally {
+      await flush();
+    }
+    // Folders are created during enqueue. Files appear only after completion.
+    if (direction === "Upload" && files.some(file => file.kind === "folder"))
+      library.refreshLibrary();
   },
   async tick() {
     const account = owner;
@@ -405,7 +441,13 @@ export const workspace: WorkspaceService = {
       updates.set(job.id, snapshots[index]);
     });
     if (!updates.size || account !== owner) return;
-    await commit((s) => ({ jobs: s.jobs.map((j) => polled.get(j.id) === j ? updates.get(j.id) ?? j : j) }));
+    // Android already checkpoints bytes. Only durable transitions need a workspace write.
+    const persist = [...updates.values()].some(next => {
+      const prev = polled.get(next.id)!;
+      return prev.status !== next.status || prev.file.id !== next.file.id ||
+        prev.generation !== next.generation || !!prev.verifying !== !!next.verifying;
+    });
+    await commit((s) => ({ jobs: s.jobs.map((j) => polled.get(j.id) === j ? updates.get(j.id) ?? j : j) }), persist);
     if (account === owner) {
       for (const job of updates.values()) {
         if (job.direction === "Upload" && job.status === "Complete") {
@@ -413,8 +455,9 @@ export const workspace: WorkspaceService = {
         }
       }
     }
-    if ([...updates.values()].some((j) => j.status === "Complete"))
-      library.invalidateLibrary();
+    if (account === owner && [...updates.values()].some(j =>
+      j.direction === "Upload" && j.status === "Complete"))
+      library.refreshLibrary();
   },
   async control(id, action) {
     const job = useWorkspace.getState().jobs.find((j) => j.id === id);
@@ -424,7 +467,6 @@ export const workspace: WorkspaceService = {
     // Acknowledged retries and resumes must remain eligible for the next poll.
     const acknowledged: Transfer = {
       ...job,
-      session: action === "retry" ? job.id + ":" + Date.now() : job.session,
       status: action === "pause" ? "Paused" : "Running",
       waitingFor: undefined,
       error: undefined,
@@ -455,7 +497,9 @@ export const workspace: WorkspaceService = {
   },
   share: library.share,
 };
+let connection: ReturnType<typeof watchConnection> | undefined;
 async function validate() {
+  if (useOffline.getState()) return;
   const ticket = ++validation;
   try {
     const { session } = checked(await api.auth.getSession());
@@ -543,16 +587,22 @@ async function validate() {
     });
   } catch {
     if (ticket !== validation) return;
+    // A failed request can arrive before Android's connectivity callback.
+    await connection?.refresh();
+    if (ticket !== validation || useOffline.getState()) return;
     clear();
     useWorkspace.setState({
       ready: false,
       failure:
-        "Could not verify your session. Check your connection and CloudSpace database setup.",
+        "Couldn’t verify your session. Please try again.",
     });
   }
 }
-export function observeSession() {
+export function observeSession(network?: Parameters<typeof watchConnection>[0]) {
   let active = true;
+  connection = network && watchConnection(network, () => {
+    if (active && AppState.currentState !== "background") void validate();
+  });
   const { data } = api.auth.onAuthStateChange((event, session) => {
     validation++;
     if (!session || (sessionOwner && sessionOwner !== session.user.id)) {
@@ -574,6 +624,7 @@ export function observeSession() {
         unlocked = "";
       backgroundAt = 0;
       void api.auth.startAutoRefresh();
+      void connection?.refresh();
       void validate();
     } else if (state === "background") {
       validation++;
@@ -589,6 +640,8 @@ export function observeSession() {
   });
   return () => {
     active = false;
+    connection?.stop();
+    connection = undefined;
     clearInterval(recheck);
     validation++;
     data.subscription.unsubscribe();

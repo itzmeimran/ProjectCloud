@@ -1,5 +1,6 @@
 import React from "react";
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Animated, Easing, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { useMotionPreference } from "./StorageRain";
 import {
   ArrowRight, Video, Music, File,
   Upload,
@@ -24,6 +25,36 @@ import { useStorageFiles } from "../services/library";
 
 const legendIconSize = 14;
 const legendIconGap = 5;
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const circumference = 2 * Math.PI * 46;
+
+// One shrinking overlay reveals the actual arcs clockwise without animating
+// the numbers, rebuilding SVG paths on each frame, or replaying on refresh.
+function StorageReveal({ ready, fraction }: { ready: boolean; fraction: number }) {
+  const reduce = useMotionPreference();
+  const [progress] = React.useState(() => new Animated.Value(0));
+  const [finished, setFinished] = React.useState(false);
+  const c = useColors();
+  React.useEffect(() => {
+    if (finished || !ready || reduce === undefined) return;
+    if (reduce) {
+      progress.setValue(1);
+      return;
+    }
+    const animation = Animated.timing(progress, {
+      toValue: 1, delay: 190, duration: 950, easing: Easing.inOut(Easing.cubic),
+      isInteraction: false, useNativeDriver: false,
+    });
+    animation.start(result => { if (result.finished) setFinished(true); });
+    return () => animation.stop();
+  }, [ready, reduce, finished, progress]);
+  if (finished || reduce || !fraction) return null;
+  return (
+    <AnimatedCircle cx={51} cy={51} r={46} rotation={-90} origin="51, 51"
+      stroke={c.line} strokeWidth={8} fill="none" strokeDasharray={[circumference, circumference]}
+      strokeDashoffset={Animated.multiply(progress, -circumference * fraction)} />
+  );
+}
 
 export type AddMode = "add" | "folder" | "gallery" | "scan";
 interface Props {
@@ -53,7 +84,7 @@ export function Home({
   const c = useColors(),
     name = useWorkspace((s) => s.name);
   const account = useWorkspace(s => s.mediaAccount);
-  const inventory = useStorageFiles(true);
+  const inventory = useStorageFiles(true, true);
   const h = new Date().getHours();
   function section(title: string, action?: () => void) {
     return (
@@ -125,7 +156,8 @@ export function Home({
         <Search size={17} color={c.muted} />
         <Label size={13} muted>Search files and folders</Label>
       </ButtonSurface>
-      <StorageCard storage={storage} inventory={inventory?.error ? undefined : inventory?.files} />
+      <StorageCard storage={storage} inventory={inventory?.error ? undefined : inventory?.files}
+        loading={!inventory} />
       {section("Quick actions")}
       <View style={styles.quickRow}>
         {quick.map(({ title, mode, icon: Icon }) => (
@@ -214,9 +246,11 @@ export function StorageCard({
   storage,
   label = "Manage",
   inventory,
+  loading = false,
 }: {
   storage?: () => void;
   inventory?: Entry[];
+  loading?: boolean;
   label?: string;
 }) {
   const c = useColors();
@@ -251,7 +285,7 @@ export function StorageCard({
   const arcs = [];
   let angle = -Math.PI / 2;
   for (const segment of breakdown) {
-    if (!segment.bytes || !total) continue;
+    if (!segment.bytes || !total || segment.label === "Free") continue;
     const start = angle;
     const sweep = 2 * Math.PI * segment.bytes / total;
     angle += sweep;
@@ -276,6 +310,7 @@ export function StorageCard({
               return <Path key={key} d={`M ${point(start)} A 46 46 0 ${sweep > Math.PI ? 1 : 0} 1 ${point(end)}`}
                 stroke={color} strokeWidth={8} fill="none" />;
             })}
+            <StorageReveal ready={!loading} fraction={total ? 1 - available / total : 0} />
           </Svg>
           <View style={[StyleSheet.absoluteFill, styles.chartCenter]}>
             <View style={styles.chartLabels}>

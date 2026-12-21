@@ -1,4 +1,5 @@
 import { stagedRequest,cleanupStaged } from "./staged.ts";
+import { providerFailure } from "./providerFailure.ts";
 import { mediaRequest } from "./media.ts";
 import { verifierTopic } from "./workerAuth.ts";
 import { worker } from "./jobs.ts";
@@ -230,5 +231,12 @@ Deno.serve(async req => {
       } catch { /* The staged upload is durable. */ }
     }
     return response(200,result);
-  } catch { return response(409,{error:"Storage request unavailable"}); }
+  } catch (error) {
+    const failure = providerFailure(error);
+    if (failure) {
+      console.warn("Storage provider request failed", failure.status, failure.message);
+      return response(503,{code:failure.message,error:"Storage request unavailable"});
+    }
+    return response(409,{error:"Storage request unavailable"});
+  }
 });

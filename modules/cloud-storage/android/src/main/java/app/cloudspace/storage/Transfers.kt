@@ -26,7 +26,9 @@ object Transfers {
 
     // WorkManager calls the worker executor for each part. Excess work waits there
     // without consuming retry attempts or delaying the next available slot.
-    private const val photoUploadSlots = 20
+    // Each photo can hold an encrypted stream and several storage requests.
+    // Leave capacity for browsing, thumbnails and Android's UI under large imports.
+    private const val photoUploadSlots = 4
     private const val maxOtherUploadSlots = 2
     internal val uploadExecutor = Executors.newFixedThreadPool(photoUploadSlots + maxOtherUploadSlots)
     internal val downloadExecutor = Executors.newFixedThreadPool(2)
@@ -51,8 +53,10 @@ object Transfers {
 
     @Synchronized internal fun notifyProgress(c: Context, id: String, generation: Int, done: Long) {
         val job = read(c, id)
-        if (job.getInt("generation") == generation && job.getString("state") == "running")
-            TransferNotifications.progress(c, id, job, done)
+        if (job.getInt("generation") != generation || job.getString("state") != "running") return
+        if (job.getString("direction") == "upload")
+            TransferNotifications.uploads(c, job, uploads(c, job.getString("account")))
+        else TransferNotifications.downloadProgress(c, id, job, done)
     }
 
     @Synchronized internal fun release(id: String) {
@@ -78,6 +82,8 @@ object Transfers {
             file.failWrite(stream)
             throw e
         }
+        if (job.optString("direction") == "upload")
+            indexes[job.getString("account")]?.recordJob(id, job)
     }
 
     private fun policies(c: Context) = c.getSharedPreferences("transfer-network", Context.MODE_PRIVATE)
@@ -102,29 +108,33 @@ object Transfers {
         fillUploadSlots(c, account)
     }
 
-    // Admission is persisted per file so multipart continuations retain their slot.
+    private val indexes = mutableMapOf<String, UploadSlots>()
+
+    private fun UploadSlots.recordJob(id: String, job: JSONObject) {
+        update(id, job.optString("kind") == "image", job.optString("state") == "running",
+            job.optBoolean("queued"), job.optBoolean("verifying"))
+    }
+
+    private fun uploads(c: Context, account: String) = indexes.getOrPut(account) {
+        val index = UploadSlots()
+        File(c.noBackupFilesDir, "transfers").listFiles().orEmpty().mapNotNull { dir ->
+            val job = runCatching { read(c, dir.name) }.getOrNull() ?: return@mapNotNull null
+            if (job.optString("account") == account && job.optString("direction") == "upload" &&
+                job.optString("state") == "running") dir.name to job else null
+        }.sortedBy { it.second.optLong("queuedAt") }.forEach { (id, job) -> index.recordJob(id, job) }
+        index
+    }
+
+    @Synchronized fun waitingUploads(c: Context, account: String) = uploads(c, account).waitingIds()
+
+    // Save admission before scheduling so list() can restore it after a crash.
     private fun fillUploadSlots(c: Context, account: String) {
-        val waiting = mutableListOf<Pair<String, JSONObject>>()
-        var photoSlots = photoUploadSlots
-        var otherSlots = policies(c).getInt("slots:$account", maxOtherUploadSlots).coerceIn(1, maxOtherUploadSlots)
-        for (dir in File(c.noBackupFilesDir, "transfers").listFiles().orEmpty()) {
-            val job = runCatching { read(c, dir.name) }.getOrNull() ?: continue
-            if (job.optString("account") != account || job.optString("direction") != "upload" ||
-                job.optString("state") != "running" || job.optBoolean("verifying")) continue
-            when {
-                job.optBoolean("queued") -> waiting.add(dir.name to job)
-                job.optString("kind") == "image" -> photoSlots--
-                else -> otherSlots--
-            }
-        }
-        for ((id, job) in waiting.sortedBy { it.second.getLong("queuedAt") }) {
-            if (job.optString("kind") == "image") {
-                if (photoSlots <= 0) continue
-                photoSlots--
-            } else {
-                if (otherSlots <= 0) continue
-                otherSlots--
-            }
+        val index = uploads(c, account)
+        val limit = policies(c).getInt("slots:$account", maxOtherUploadSlots).coerceIn(1, maxOtherUploadSlots)
+        while (true) {
+            val id = index.next(photoUploadSlots, limit) ?: break
+            val job = read(c, id)
+            check(job.getString("account") == account && job.optBoolean("queued"))
             job.put("queued", false)
             save(c, id, job)
             try {
@@ -150,6 +160,7 @@ object Transfers {
         job
             .put("next",1).put("done",0).put("total",0)
         if (direction == "upload") {
+            if (input.has("uploadBatch")) job.put("uploadBatch", input.getString("uploadBatch"))
             if (input.has("copyFrom")) {
                 job.put("copyFrom", UUID.fromString(input.getString("copyFrom")).toString())
                 job.put("copyOwner", UUID.fromString(input.optString("copyOwner", account)).toString())
@@ -181,10 +192,10 @@ object Transfers {
     internal fun describeStatus(c: Context, job: JSONObject, id: String = job.getString("version")): String {
         // Report current constraints without persisting stale connectivity across restarts.
         if (job.getString("state") == "running") {
+            if (job.optBoolean("queued")) return job.put("waitingFor", "queue").toString()
             val manager = c.getSystemService(ConnectivityManager::class.java)
             val network = manager?.getNetworkCapabilities(manager.activeNetwork)
             when {
-                job.optBoolean("queued") -> job.put("waitingFor", "queue")
                 job.optBoolean("requiresCharging") && c.getSystemService(android.os.BatteryManager::class.java)?.isCharging != true ->
                     job.put("waitingFor", "charging")
                 network == null || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
@@ -193,6 +204,8 @@ object Transfers {
                 job.getBoolean("wifi") && (!network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                     !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) ->
                     job.put("waitingFor", "wifi")
+                job.optBoolean("storageLimit") -> job.put("waitingFor", "limit")
+                job.optBoolean("storageRetry") -> job.put("waitingFor", "storage")
             }
         }
         if (job.optString("direction") == "upload" && job.optString("state") == "running" &&
@@ -239,13 +252,16 @@ object Transfers {
         if (state=="running" && job.getString("state")=="failed" && job.getString("direction")=="upload")
             job.put("retryUpload",true).put("verifying",false)
         job.put("state",state).put("generation",job.getInt("generation")+1)
+        job.remove("storageRetry")
+        job.remove("storageLimit")
         job.put("speed",0).remove("etaSeconds")
         val upload = job.getString("direction") == "upload"
         val queue = upload && state == "running" && !job.optBoolean("verifying")
         job.put("queued", queue)
         if (queue) job.put("queuedAt", System.currentTimeMillis())
         save(c,id,job)
-        TransferNotifications.clear(c, id, job)
+        if (upload) TransferNotifications.uploads(c, job, uploads(c, job.getString("account")))
+        else TransferNotifications.clear(c, id, job)
         if (!queue) schedule(c,id,job,ExistingWorkPolicy.REPLACE)
         if (upload) fillUploadSlots(c, job.getString("account"))
     }
@@ -256,16 +272,19 @@ object Transfers {
         job.put("wifi", policies(c).getBoolean(job.getString("account"), job.getBoolean("wifi")))
         save(c,id,job)
         val state = job.getString("state")
-        if ((state == "complete" || state == "failed") && previous.getString("state") != state) {
-            TransferNotifications.result(c, id, job)
+        if (job.getString("direction") == "upload") {
+            val account = job.getString("account")
+            if (previous.optString("state") == "running" && !previous.optBoolean("verifying") &&
+                (state != "running" || job.optBoolean("verifying"))) fillUploadSlots(c, account)
+            if (previous.optString("state") != state || previous.optBoolean("verifying") != job.optBoolean("verifying"))
+                TransferNotifications.uploads(c, job, uploads(c, account))
+        } else if ((state == "complete" || state == "failed") && previous.getString("state") != state) {
+            TransferNotifications.downloadResult(c, id, job)
         } else if (state == "running" && (job.getLong("done") != previous.getLong("done") ||
                 job.getLong("total") != previous.getLong("total") ||
                 job.optBoolean("verifying") != previous.optBoolean("verifying"))) {
-            TransferNotifications.progress(c, id, job)
+            TransferNotifications.downloadProgress(c, id, job)
         }
-        if (job.getString("direction") == "upload" && previous.optString("state") == "running" &&
-            !previous.optBoolean("verifying") && (job.optString("state") != "running" || job.optBoolean("verifying")))
-            fillUploadSlots(c, job.getString("account"))
         return true
     }
 

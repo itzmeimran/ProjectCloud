@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
 
@@ -17,6 +18,9 @@ internal object TransferNotifications {
     private const val PROGRESS = "transfer_progress"
     private const val RESULTS = "transfer_results"
     private const val ID = 1
+    private const val SUMMARY = "queue"
+    private val lastUpdate = mutableMapOf<String, Long>()
+    private val failures = mutableSetOf<String>()
 
     private fun preferences(context: Context) =
         context.getSharedPreferences("transfer-notifications", Context.MODE_PRIVATE)
@@ -24,23 +28,64 @@ internal object TransferNotifications {
     @Synchronized
     fun setUploadsEnabled(context: Context, account: String, enabled: Boolean) {
         preferences(context).edit().putBoolean(account, enabled).apply()
-        if (!enabled) withManager(context) { manager ->
+        if (!enabled) lastUpdate.remove(account)
+        // Retire per-file notifications left by earlier versions on upgrade.
+        withManager(context) { manager ->
             manager.activeNotifications
-                .filter { it.tag?.startsWith("upload:$account:") == true }
+                .filter { it.tag?.startsWith("upload:$account:") == true &&
+                    (!enabled || it.tag != "upload:$account:$SUMMARY:$PROGRESS") }
                 .forEach { manager.cancel(it.tag, it.id) }
         }
     }
 
     @Synchronized
-    fun progress(context: Context, id: String, job: JSONObject, done: Long = job.getLong("done")) {
-        post(context, id, job, PROGRESS) { builder, upload ->
+    fun uploads(context: Context, job: JSONObject, slots: UploadSlots) {
+        val account = job.getString("account")
+        val state = job.getString("state")
+        if (state == "failed") failures.add(account)
+        val finished = slots.remaining == 0
+        val now = SystemClock.elapsedRealtime()
+        if (finished) {
+            lastUpdate.remove(account)
+            if (state != "complete" && state != "failed") {
+                failures.remove(account)
+                cancel(context, SUMMARY, job, PROGRESS)
+                return
+            }
+        } else {
+            if (now - (lastUpdate[account] ?: -3000L) < 3000L) return
+            lastUpdate[account] = now
+        }
+        val failed = finished && failures.remove(account)
+        // Reuse the same silent notification through verification and completion.
+        post(context, SUMMARY, job, PROGRESS) { builder ->
+            builder.setSmallIcon(when {
+                failed -> android.R.drawable.stat_notify_error
+                finished -> android.R.drawable.stat_sys_upload_done
+                else -> android.R.drawable.stat_sys_upload
+            }).setContentTitle(when {
+                failed -> "Some uploads failed"
+                finished -> "Upload queue finished"
+                slots.remaining == slots.verifying -> "Verifying uploads"
+                else -> "Upload queue"
+            }).setContentText(
+                if (finished) "Open Project Cloud for transfer details"
+                else "${slots.active} active · ${slots.queued} queued · ${slots.verifying} verifying"
+            ).setShowWhen(false).setOngoing(!finished).setAutoCancel(finished)
+                .setPriority(Notification.PRIORITY_LOW)
+            if (!finished) builder.setProgress(0, 0, true)
+        }
+    }
+
+    @Synchronized
+    fun downloadProgress(context: Context, id: String, job: JSONObject, done: Long = job.getLong("done")) {
+        post(context, id, job, PROGRESS) { builder ->
             val total = job.getLong("total")
-            val verifying = job.optBoolean("verifying")
             val percent = if (total > 0) (100.0 * done / total).toInt().coerceIn(0, 100) else 0
-            builder.setSmallIcon(if (upload) android.R.drawable.stat_sys_upload else android.R.drawable.stat_sys_download)
-                .setContentTitle(if (verifying) "Verifying upload" else if (upload) "Uploading file" else "Downloading file")
-                .setContentText(if (verifying) "Checking the uploaded file" else if (total > 0) "$percent%" else "Preparing transfer")
-                .setProgress(100, percent, total <= 0 || verifying)
+            builder.setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("Downloading file")
+                .setContentText(if (total > 0) "$percent%" else "Preparing transfer")
+                .setProgress(100, percent, total <= 0)
                 .setShowWhen(false)
                 .setOngoing(true)
                 .setPriority(Notification.PRIORITY_LOW)
@@ -48,19 +93,12 @@ internal object TransferNotifications {
     }
 
     @Synchronized
-    fun result(context: Context, id: String, job: JSONObject) {
+    fun downloadResult(context: Context, id: String, job: JSONObject) {
         cancel(context, id, job, PROGRESS)
         val complete = job.getString("state") == "complete"
-        post(context, id, job, RESULTS) { builder, upload ->
-            val direction = if (upload) "Upload" else "Download"
-            builder.setSmallIcon(
-                when {
-                    !complete -> android.R.drawable.stat_notify_error
-                    upload -> android.R.drawable.stat_sys_upload_done
-                    else -> android.R.drawable.stat_sys_download_done
-                }
-            )
-                .setContentTitle(if (complete) "$direction complete" else "$direction failed")
+        post(context, id, job, RESULTS) { builder ->
+            builder.setSmallIcon(if (complete) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
+                .setContentTitle(if (complete) "Download complete" else "Download failed")
                 .setContentText(if (complete) "File transfer finished" else "Open Project Cloud to check the transfer")
                 .setAutoCancel(true)
                 .setPriority(Notification.PRIORITY_DEFAULT)
@@ -86,7 +124,7 @@ internal object TransferNotifications {
         id: String,
         job: JSONObject,
         channel: String,
-        configure: (Notification.Builder, Boolean) -> Unit,
+        configure: (Notification.Builder) -> Unit,
     ) {
         val upload = job.getString("direction") == "upload"
         if (upload && !preferences(context).getBoolean(job.getString("account"), true)) return
@@ -119,7 +157,7 @@ internal object TransferNotifications {
             context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { intent ->
                 builder.setContentIntent(PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE))
             }
-            configure(builder, upload)
+            configure(builder)
             manager.notify(tag(id, job, channel), ID, builder.build())
         }
     }

@@ -3,6 +3,7 @@ import type { Entry } from "../library/model";
 import type { Transfer } from "./workspace";
 import { sharedDetail } from "./sharing";
 import { api } from "./supabase";
+import { sourceGroups } from "../library/uploadMatches";
 
 export interface UploadProgress {
   verifying?: boolean;
@@ -14,6 +15,7 @@ export interface UploadProgress {
   speed: number;
 }
 export interface QueueStatus {
+  uploadBatch?: string;
   generation?: number;
   direction: "upload" | "download";
   source?: string;
@@ -40,6 +42,7 @@ interface NativeQueue {
   enqueue(request: string): Promise<string>;
   status(id: string): Promise<string | null>;
   list(account: string): Promise<string[]>;
+  waitingUploads?(account: string): Promise<string[]>;
   command(
     id: string,
     action: "pause" | "resume" | "retry" | "cancel",
@@ -77,29 +80,10 @@ export async function setUploadNotifications(account: string, enabled: boolean) 
   await optionalQueue()?.setUploadNotifications?.(account, enabled);
 }
 
-export async function findDuplicateUploads(account: string | undefined, entries: Entry[]) {
-  const files = entries.filter(file => file.kind !== "folder" && file.uri);
-  const sizes = new Map<number, number>();
-  for (const file of files) sizes.set(file.size, (sizes.get(file.size) ?? 0) + 1);
+export function findDuplicateUploads(account: string | undefined, entries: Entry[], signal?: AbortSignal) {
   const native = optionalQueue();
-  const hashes = new Set<string>();
-  const sources = new Set<string>();
-  const duplicates = new Set<string>();
-  const unknownSizes = sizes.has(0);
-  for (const file of files) {
-    const uri = file.uri!;
-    if (sources.has(uri)) {
-      duplicates.add(file.id);
-      continue;
-    }
-    sources.add(uri);
-    if ((!unknownSizes && sizes.get(file.size) === 1) || !account || !native?.uploadFingerprint) continue;
-    const hash = await native.uploadFingerprint(account, uri).catch(() => undefined);
-    if (!hash) continue;
-    if (hashes.has(hash)) duplicates.add(file.id);
-    hashes.add(hash);
-  }
-  return duplicates;
+  return sourceGroups(entries, account && native?.uploadFingerprint
+    ? uri => native.uploadFingerprint!(account, uri) : undefined, signal);
 }
 export async function enqueueCopies(
   account: string,
@@ -108,12 +92,13 @@ export async function enqueueCopies(
   destination: string | null,
   remember: (job: Transfer) => Promise<void>,
   sharedSource = false,
+  uploadBatch?: string,
 ) {
   queue(); // Require native support before the server creates any folders.
   if (sharedSource && ids.length === 1) {
     const { file } = await sharedDetail(ids[0]);
     if (file.kind === "folder") throw Error("Select an individual shared file to copy.");
-    await enqueue(account, wifi, "Upload", [{ ...file, parent: destination }], remember, true);
+    await enqueue(account, wifi, "Upload", [{ ...file, parent: destination }], remember, true, uploadBatch);
     return;
   }
   const { data, error } = await api.rpc("cloud_prepare_copy", {
@@ -129,7 +114,7 @@ export async function enqueueCopies(
       return { ...row, favorite: false, trashed: false, modified: Date.now() };
     },
   );
-  await enqueue(account, wifi, "Upload", files, remember, true);
+  await enqueue(account, wifi, "Upload", files, remember, true, uploadBatch);
 }
 export async function enqueue(
   account: string,
@@ -138,6 +123,7 @@ export async function enqueue(
   files: Entry[],
   remember: (job: Transfer) => Promise<void>,
   copy = false,
+  uploadBatch?: string,
 ) {
   const native = queue();
   const parents = new Map<string, string>();
@@ -162,6 +148,7 @@ export async function enqueue(
         direction === "Upload"
           ? {
               direction: "upload",
+              uploadBatch,
               requiresCharging: file.backupWhileCharging,
               backupVersion: file.backupVersion,
               ...(copy ? { copyFrom: file.id, ...(file.shared === "with" ? { copyOwner: file.owner } : {}) } : { source: file.uri }),
@@ -219,7 +206,21 @@ function reconcileServerStatus(next: Transfer, status: string | undefined, measu
   return { ...next, measuredAt };
 }
 export async function readQueueBatch(account: string, jobs: Transfer[]): Promise<Transfer[]> {
-  const snapshots = await Promise.all(jobs.map(job => readNative(job).catch(() => job)));
+  const native = optionalQueue();
+  const waiting = new Set(await native?.waitingUploads?.(account).catch(() => []));
+  // Avoid a promise and a native call for every waiting file. Bound the fallback
+  // too, for older Android builds without waitingUploads.
+  const snapshots = jobs.slice();
+  const indexes: number[] = [];
+  jobs.forEach((job, i) => {
+    if (job.waitingFor !== "queue" || !waiting.has(job.id)) indexes.push(i);
+  });
+  for (let start = 0; start < indexes.length; start += 16) {
+    await Promise.all(indexes.slice(start, start + 16).map(async i => {
+      const job = jobs[i];
+      snapshots[i] = await readNative(job).catch(() => job);
+    }));
+  }
   const pending = snapshots.filter(job => job.file.owner === account && needsServerStatus(job));
   const checked = new Map<string, Transfer>();
   for (let start = 0; start < pending.length; start += 80) {
@@ -250,8 +251,9 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
     cancelled: "Cancelled",
     cancelling: "Cancelling",
   } as const;
-  return {
+  const next: Transfer = {
     ...job,
+    session: s.uploadBatch ?? job.session,
     file: {
       ...job.file,
       id: s.version,
@@ -274,6 +276,14 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
           ? Math.floor((100 * s.done) / s.total)
           : 0,
   };
+  // Preserve identity for unchanged snapshots so an idle queue costs no render or disk write.
+  if (next.status === job.status && next.progress === job.progress && next.speed === job.speed &&
+      next.transferredBytes === job.transferredBytes && next.generation === job.generation &&
+      next.session === job.session && next.waitingFor === job.waitingFor && next.verifying === job.verifying &&
+      next.error === job.error && next.file.id === job.file.id && next.file.size === job.file.size &&
+      next.file.uri === job.file.uri && next.file.backupVersion === job.file.backupVersion &&
+      next.file.owner === job.file.owner) return job;
+  return next;
 }
 export async function restoreQueue(account: string, cached: Transfer[]) {
   const native = optionalQueue();

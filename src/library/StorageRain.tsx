@@ -98,7 +98,11 @@ export function StorageRain() {
 }
 
 export function useReducedMotion() {
-  const [reduce, set] = useState(true);
+  return useMotionPreference() ?? true;
+}
+
+export function useMotionPreference() {
+  const [reduce, set] = useState<boolean>();
   useEffect(() => {
     if (Platform.OS === "web") {
       const media = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -116,7 +120,7 @@ export function useReducedMotion() {
       .then((v) => {
         if (alive) set(v);
       })
-      .catch(() => {});
+      .catch(() => { if (alive) set(true); });
     return () => {
       alive = false;
       subscription.remove();

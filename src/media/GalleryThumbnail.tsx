@@ -17,6 +17,7 @@ export function GalleryThumbnail({
   icon,
   square = false,
   contain = false,
+  allowVideoGeneration = true,
 }: {
   file: Entry;
   owner: string;
@@ -24,6 +25,7 @@ export function GalleryThumbnail({
   icon: React.ReactNode;
   square?: boolean;
   contain?: boolean;
+  allowVideoGeneration?: boolean;
 }) {
   const [loaded, setLoaded] = useState<{ key: string; uri: string }>();
   const source = localUri(useLocalOriginal(file)?.uri);
@@ -33,19 +35,22 @@ export function GalleryThumbnail({
     isPdf(file) ? "pdf" : file.kind;
   const remote =
     !!file.owner && !file.trashed && !file.deletionPending && owner === account;
-  const canCreateVideoThumbnail = remote && kind === "video" && file.owner === account;
-  const uploadedSource = useWorkspace((s) =>
-    canCreateVideoThumbnail ? localUri(s.jobs.find((job) =>
+  const canCreateVideoThumbnail = allowVideoGeneration && remote && kind === "video" && file.owner === account;
+  const upload = useWorkspace((s) =>
+    remote && file.owner === account && (kind === "image" || canCreateVideoThumbnail) ? s.jobs.find((job) =>
       job.direction === "Upload" && job.status === "Complete" && job.file.id === file.id &&
       job.file.owner === owner,
-    )?.file.uri) : undefined,
+    ) : undefined,
   );
+  const uploadedSource = canCreateVideoThumbnail ? localUri(upload?.file.uri) : undefined;
   const key = JSON.stringify([
     owner,
     file.id,
     file.modified,
     source,
     uploadedSource,
+    // A listing can arrive before the uploader has published its thumbnail.
+    upload?.thumbnailVersion,
     edge,
     remote,
     canCreateVideoThumbnail,

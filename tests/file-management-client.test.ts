@@ -9,7 +9,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
   };
   const previous = loader._load;
   const requests: Record<string, unknown>[] = [];
-  let waitingFor: "network" | "wifi" | undefined;
+  let waitingFor: "network" | "wifi" | "storage" | undefined;
   let verifying = false;
   let unreadable = false;
   let serverStatus = "running";
@@ -37,6 +37,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
               account:
                 id === "foreign" ? "another-account" : "isolated-account",
               version: "version-id",
+              uploadBatch: "photos:123",
               direction: "upload",
               state: "running",
               done: 15,
@@ -88,7 +89,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     },
   );
   try {
-    const { enqueueCopies, enqueue, readQueue, restoreQueue } = createRequire(
+    const { enqueueCopies, enqueue, readQueue, readQueueBatch, restoreQueue } = createRequire(
       __filename,
     )(
       "../src/services/libraryQueue",
@@ -116,7 +117,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     assert.equal(requests[0].account, "isolated-account");
     assert.equal(jobs.length, 1);
     assert.equal((await readQueue(jobs[0])).progress, 15);
-    for (const reason of ["wifi", "network"] as const) {
+    for (const reason of ["wifi", "network", "storage"] as const) {
       waitingFor = reason;
       const waiting = await readQueue(jobs[0]);
       assert.equal(waiting.waitingFor, reason);
@@ -153,6 +154,8 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     assert.equal(restored[1].file.uri, undefined);
     assert.equal(restored[0].file.id, "version-id");
     assert.equal(restored[0].file.name, "one.pdf");
+    assert.equal(restored[0].session, "photos:123");
+    assert.equal((await restoreQueue("isolated-account", []))[0].session, "photos:123");
     await enqueue("isolated-account", false, "Download", [one], async (j) => {
       jobs.push(j);
     });
@@ -186,6 +189,21 @@ test("secure queue preserves accepted jobs and reports a later network failure",
       /Account changed/,
     );
     assert.equal(requests.length, 4);
+    const batch = Array.from({ length: 800 }, (_, i) => ({ ...jobs[0], id: String(i) }));
+    const waiting = batch.slice(20).map(job => job.id);
+    const status = mock.method(native, "status");
+    Object.assign(native, { waitingUploads: async () => waiting });
+    const polled = await readQueueBatch("isolated-account", batch);
+    assert.equal(status.mock.callCount(), 20);
+    assert.equal(polled[0].waitingFor, undefined);
+    assert.equal(polled[799], batch[799]);
+    const idle = await readQueueBatch("isolated-account", polled);
+    assert.ok(idle.every((job, i) => job === polled[i]));
+    waitingFor = "storage";
+    const retrying = await readQueueBatch("isolated-account", idle);
+    assert.equal(retrying[0].waitingFor, "storage");
+    assert.equal(retrying[0].speed, 0);
+    assert.equal(retrying[799], idle[799]);
   } finally {
     mock.restoreAll();
   }

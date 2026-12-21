@@ -13,12 +13,14 @@ export function PageNavigation({
   };
 }) {
   return (
-    <View style={layout.row}>
+    <View style={[layout.row, { flexWrap: "wrap" }]}>
       {page.error ? (
-        <>
-          <Label muted>{page.error}</Label>
+        <View style={[layout.row, { width: "100%", paddingVertical: 10 }]}>
+          <View style={{ flex: 1 }}>
+            <Label muted>{page.error}</Label>
+          </View>
           <Action small icon={RotateCcw} title="Retry" onPress={page.refresh} />
-        </>
+        </View>
       ) : null}
       {page.previous && (
         <Action small icon={ChevronLeft} title="Previous page" onPress={page.previous} />
