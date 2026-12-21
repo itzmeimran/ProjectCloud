@@ -10,3 +10,60 @@ Every worktree must update the local main branch whenever a session finishes or 
 4. If conflicts, failing checks or another active operation prevent safe integration, preserve the work on its branch and report the exact blocker. Do not claim main is current until verified.
 
 Updating local main does not authorize a remote push or deployment. Never force-push or discard another session’s work.
+
+## Private Space implementation plan
+
+Build Private Space in this repository, starting at **Shared → Private Space** on Android. It supports one-to-one conversations, temporary rooms and invite-only groups. Keep the regular Drive and Shared workflows available. This is a backlog. Unchecked items have no end-to-end sign-off.
+
+### How to pick up the work
+
+- Start with PS1, then take the first unchecked item whose dependencies are complete. Finish one usable flow through the app, authenticated backend, storage where applicable, and verification. Keep unfinished features behind a disabled-by-default flag. Never fall back to plaintext or simulated success.
+- Inspect [navigation](src/routes.ts), [shared UI](src/ui.tsx), [sessions](src/services/supabase.ts), [sharing](src/services/sharing.ts), [media caching](MEDIA_CACHE_SECURITY.md) and [current rollout constraints](todo.md). Reuse existing identity, UI and session boundaries. Keep private content out of ordinary library records, shares, previews, caches and recovery paths.
+- Use focused checks during development. At the end of each item run its acceptance scenario with disposable accounts on a configured test backend. Record the commit, environment, device/build, checks run, results and remaining gaps in a Private Space handoff under `docs/`. Tick the box only when the scenario passes. A mock, isolated UI or migration alone cannot establish end-to-end completion.
+- This repository owns the client, backend contracts, migrations, policies and cleanup jobs. Document any required admin integration here. Leave the separate admin repository and live rollout settings unchanged during this work.
+
+### Rules shared by all phases
+
+**Privacy boundary.** Use a maintained, independently reviewed end-to-end encryption implementation for messages, attachments and group membership changes. Document the supported devices, key lifecycle, visible metadata, retention and failure modes before choosing a library. Only participating devices may decrypt ordinary content. Keep private keys protected by the device keystore. Password resets, admin access and Drive key recovery must never recover chat history. Explain device loss and key changes before users rely on the feature.
+
+**Authorization.** Use Supabase Auth and enforce membership, device status, blocks, account restrictions and expiry on every read, write, subscription, invitation and media grant. Use deny-by-default database and storage policies. Realtime and push notifications must carry no plaintext content or reusable file credentials. Minimize routing metadata. Keep secrets, text, filenames, thumbnails and invitation tokens out of logs, analytics and crash reports.
+
+**Expiry.** Keep these limits independent. The earliest applicable deadline or exhausted view allowance wins. Show the rule before sending and the remaining time while viewing.
+
+| Limit | Required behavior |
+| --- | --- |
+| Room | Server time sets the absolute deadline. Closing the room invalidates even unread messages, live viewers, invitations and pending sends. |
+| Message | Support expiry after send or first display. For first display, track each recipient separately and enforce a finite unopened deadline set at send time. Fetches and notifications never count as reads. |
+| Media | Enforce per-recipient openings across devices and a maximum viewing duration where configured. Neither reopening nor a retry can extend the parent deadline. |
+
+Apply timer changes only to future messages, announce changes in the conversation and prevent extensions of existing deadlines. Use server time for admission and a monotonic countdown for active displays. Require online authorization to open protected media. Fail closed when authorization expires or cannot be revalidated. Explain that a disconnected device cannot receive an immediate remote close. Define and test the maximum offline exposure window.
+
+**Deletion.** Deny access at expiry even if cleanup is delayed. Close active viewers, discard local keys and buffers, and invalidate pending work. Recheck before rendering on resume, reconnect, logout, account switch or process restart. Retry server cleanup safely until ciphertext, attachments, derivatives, invitations and obsolete grants are gone. Exclude content and recoverable keys from backups, Trash and admin restore. Verify actual provider retention and document deletion delays. Never promise that recipients cannot photograph a screen or retain content outside the app.
+
+### Build order and acceptance scenarios
+
+Use Alice and Bob on separate Android devices or emulators, a second Bob session for races and Carol as a non-member. Use synthetic content only.
+
+- [ ] **PS1 · Establish a private one-to-one conversation.** Build the entry point, locked inbox, contact request, accept/decline, conversation and send/reply flow. Support usernames without exposing email or phone, unsolicited request controls, device verification codes, key-change warnings and device revocation. Implement encrypted message persistence, authenticated live delivery, reconnect catch-up, ordering, duplicate suppression and retry states. Add biometric or separate PIN unlock, automatic background locking, generic notifications and blocking. Keep reporting unavailable until the consent and evidence flow in PS6 is ready.
+  - **Pass when** Alice invites Bob, Bob accepts, both verify identities and exchange messages. Drop the connection during a send and reopen the app. Each message appears once. Carol cannot read, subscribe or send by ID. A revoked device loses access. Inspect stored rows, notifications and logs for the test plaintext. Switching accounts reveals no previous conversation.
+
+- [ ] **PS2 · Add disappearing text and restricted media after PS1.** Offer send/read timers, view once, view twice, custom view counts, timed viewing (5, 10, 15, 30 or 60 seconds), a custom deadline and, for rooms introduced in PS3, room lifetime. Encrypt photos and videos before upload. Use a dedicated private viewer with no save, copy, forward, gallery sync, external open, share sheet or persistent plaintext preview. Apply Android capture protection and hide recent-app previews. Close the viewer on backgrounding.
+  - Define an opening as an authorized viewing session initiated by an explicit tap. Atomically consume one allowance when issuing a short-lived, device-bound session. Make retries for that request idempotent. Prefetch and failed authorization consume nothing. Closing or backgrounding ends that session. Explain the effect of an interrupted open before the user taps.
+  - **Pass when** two Bob sessions race for one view and only one succeeds. View twice permits two sessions total and rejects a third. Verify replay, interruption, unopened expiry, clock changes, restart, offline access, screen capture and local cache cleanup.
+
+- [ ] **PS3 · Add temporary rooms after PS2.** Start with two participants. Offer 5, 15 or 30 minutes, 1, 6 or 24 hours, 7 days or a custom deadline. Allow earlier closure on inactivity, when everyone explicitly leaves or when either participant ends the room. Distinguish disconnects from leaving. Define activity as an accepted participant message, excluding background traffic. Show a live room countdown and remaining views. Support expiring single-use links and QR codes, account restrictions, optional room password, join approval and invitation revocation.
+  - **Pass when** only the approved recipient can redeem an invite once. Race two redemptions, revoke an unused invite and test room expiry during playback, offline delivery and an upload. A 30-second message and a 10-second photo must both close if the room has only five seconds left. Pause cleanup, verify immediate denial, then resume and prove cleanup completes without duplicate quota changes.
+
+- [ ] **PS4 · Add invite-only groups after PS3.** Support owners, moderators, participant caps, approval, removal, leave and room closure. Use the reviewed group encryption implementation to change keys on membership changes. New participants cannot read prior history. Removed participants cannot receive new content. Count openings and read timers independently per recipient.
+  - **Pass when** Carol joins after a message, sees only subsequent messages and uses her own allowance without consuming Bob's. Remove Carol while connected and verify she cannot receive or fetch later content, including after reconnect.
+
+- [ ] **PS5 · Add temporary cloud sharing after PS4.** Support protected PDFs, temporary albums, room uploads, limited-play voice notes and direct camera capture without gallery writes. Create a separately encrypted room copy on the sender's device. Explain that any existing Drive original remains subject to Drive permissions and retention. Support sender revocation of future access and clean up incomplete uploads.
+  - **Pass when** Bob can view the protected copy only within its limits. Revocation blocks further access. Expiry removes the room copy while the original, its existing shares and unrelated quota remain correct. No room item appears in Drive, search, backups, Trash or exports.
+
+- [ ] **PS6 · Finish privacy controls and operations after PS5.** Add independent controls for typing, presence and read receipts, optional recipient watermarks and hidden sender details. Explain any read timing needed for expiry even when receipts are off. Enforce rate limits, blocking and suspension. Let reporters preview and explicitly submit selected evidence. Keep that evidence separate, access-controlled, audited and subject to a disclosed retention period.
+  - **Pass when** a blocked sender cannot reach the recipient via a new invitation. Authorized operators can see aggregate usage, active room counts, cleanup failures and explicitly submitted evidence only. Test that ordinary admin listing, preview, download, export and restore paths cannot retrieve private content or keys, even after a report.
+
+### Release and product decisions
+
+- Before public release, repeat the combined flow on physical Android devices with an isolated backend and real encrypted object storage. Verify capture behavior, account isolation, denied access after expiry, deletion after worker failure and unchanged ordinary sharing. Record any unsupported device behavior. Require an independent security review and resolve release-blocking findings before enabling the feature publicly.
+- Keep encryption, locking, expiry and capture protections available to every tier. Proposed Free/Premium limits for review are 3 active rooms versus a higher cap, 5 versus 50 participants and 100 MB versus 5 GB per attachment. Consider premium custom timer rules, albums and watermarks. Do not enforce unapproved limits or change subscriptions as part of the initial build.
