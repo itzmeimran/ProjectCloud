@@ -224,8 +224,8 @@ export function StorageCard({
   const available = useWorkspace(s => s.available);
   const plan = useWorkspace(s => s.plan);
   const { width } = useWindowDimensions();
-  const diameter = Math.min(102, Math.round(width * 0.25));
-  const { categories, legend, used } = React.useMemo(() => {
+  const diameter = Math.min(108, Math.round(width * 0.26));
+  const breakdown = React.useMemo(() => {
     const owned = inventory ?? [];
     const live = new Set(activeFiles(owned));
     const groups = {
@@ -239,24 +239,23 @@ export function StorageCard({
     for (const f of owned) {
       if (f.kind !== "folder") groups[live.has(f) ? f.kind : "trash"].bytes += f.size;
     }
-    const categories = Object.values(groups);
-    const known = categories.reduce((sum, group) => sum + group.bytes, 0);
+    const segments = Object.values(groups);
+    const known = segments.reduce((sum, group) => sum + group.bytes, 0);
     const reserved = Math.max(0, Math.round(plan * 1e9) - committed - available);
-    if (committed > known) categories.push({ label: "Uncategorized", color: "#596680", bytes: committed - known, icon: CircleHelp });
-    const legend = [...categories];
-    if (reserved) legend.push({ label: "Reserved", color: "#ae7735", bytes: reserved, icon: Clock3 });
-    legend.push({ label: "Free", color: c.muted, bytes: available, icon: HardDrive });
-    return { categories, legend, used: committed };
-  }, [inventory, committed, available, plan, c.muted]);
-  const total = categories.reduce((sum, category) => sum + category.bytes, 0);
+    if (committed > known) segments.push({ label: "Uncategorized", color: "#596680", bytes: committed - known, icon: CircleHelp });
+    if (reserved) segments.push({ label: "Reserved", color: "#ae7735", bytes: reserved, icon: Clock3 });
+    segments.push({ label: "Free", color: c.line, bytes: available, icon: HardDrive });
+    return segments;
+  }, [inventory, committed, available, plan, c.line]);
+  const total = breakdown.reduce((sum, segment) => sum + segment.bytes, 0);
   const arcs = [];
   let angle = -Math.PI / 2;
-  for (const category of categories) {
-    if (!category.bytes || !total) continue;
+  for (const segment of breakdown) {
+    if (!segment.bytes || !total) continue;
     const start = angle;
-    const sweep = 2 * Math.PI * category.bytes / total;
+    const sweep = 2 * Math.PI * segment.bytes / total;
     angle += sweep;
-    arcs.push({ ...category, start, sweep, end: angle });
+    arcs.push({ ...segment, start, sweep, end: angle });
   }
   const point = (a: number) => (51 + 46 * Math.cos(a)) + " " + (51 + 46 * Math.sin(a));
   return (
@@ -270,7 +269,7 @@ export function StorageCard({
       </View>
       <View style={styles.chartRow}>
         <View style={[styles.chart, { width: diameter, height: diameter }]}>
-          <Svg width={diameter} height={diameter} viewBox="0 0 102 102" accessibilityLabel="Storage used by file type">
+          <Svg width={diameter} height={diameter} viewBox="0 0 102 102" accessibilityLabel={`Storage breakdown, ${formatSize(available)} free`}>
             <Circle cx={51} cy={51} r={46} stroke={c.line} strokeWidth={8} fill="none" />
             {arcs.map(({ label: key, color, bytes, start, sweep, end }) => {
               if (bytes === total) return <Circle key={key} cx={51} cy={51} r={46} stroke={color} strokeWidth={8} fill="none" />;
@@ -287,7 +286,7 @@ export function StorageCard({
                 numberOfLines={1}
                 style={[styles.chartLabel, { color: c.ink, fontFamily: fonts.heading, fontSize: Math.min(14, diameter * 0.16) }]}
               >
-                {formatSize(used)}
+                {formatSize(committed)}
               </Text>
               <Text
                 adjustsFontSizeToFit
@@ -302,14 +301,14 @@ export function StorageCard({
           </View>
         </View>
         <View style={styles.legend}>
-          {legend.map(({ label: title, color, bytes, icon: Icon }) => {
+          {breakdown.map(({ label: title, color, bytes, icon: Icon }) => {
             const amount = inventory || title === "Free" || title === "Reserved" || title === "Uncategorized"
               ? formatSize(bytes)
               : "—";
             return (
               <View key={title} style={styles.legendItem}>
                 <View style={styles.legendHeading}>
-                  <Icon size={legendIconSize} strokeWidth={1.8} color={color} style={styles.legendIcon} />
+                  <Icon size={legendIconSize} strokeWidth={1.8} color={title === "Free" ? c.muted : color} style={styles.legendIcon} />
                   <View style={styles.legendTitle}>
                     <Label muted size={11}>{title}</Label>
                   </View>
@@ -336,7 +335,7 @@ const styles = StyleSheet.create({
   storage: { marginTop: 4, padding: 16, borderWidth: 1, borderRadius: 16, gap: 14 },
   manage: { minHeight: 30, flexDirection: "row", alignItems: "center", gap: 5 },
   storageManage: { minHeight: 36 },
-  chartRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingBottom: 4 },
+  chartRow: { flexDirection: "row", alignItems: "center", gap: 16, paddingBottom: 4 },
   chart: { flexShrink: 0 },
   chartCenter: { alignItems: "center", justifyContent: "center" },
   chartLabels: { width: "70%" },
