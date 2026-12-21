@@ -20,6 +20,10 @@ object BucketUrl {
             path == "users/$owner/thumbnails/$derivative.enc")
     }
 
+    fun requireStagedPart(url: URL, owner: UUID, upload: UUID, part: Int) {
+        require(part in 1..10000 && bucketKey(url) == "$owner/.projectcloud/parts/$upload/$part.enc")
+    }
+
     private fun bucketKey(url: URL): String {
         require(url.protocol == "https" && url.host == "s3.eu-central-003.backblazeb2.com" &&
             url.port == -1 && url.userInfo == null && url.ref == null)

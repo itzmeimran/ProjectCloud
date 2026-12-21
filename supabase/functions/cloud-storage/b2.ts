@@ -180,3 +180,34 @@ export async function copyPath(job: PathJob, abandoned: boolean) {
   if (!version) throw Error("Path copy unverified");
   return {done:true, version};
 }
+
+
+export const stagedKey = (owner:string, version:string, part:number) =>
+  owner+"/.projectcloud/parts/"+version+"/"+part+".enc";
+const stagedPath = /^[0-9a-f-]{36}\/\.projectcloud\/parts\/[0-9a-f-]{36}\/[1-9][0-9]{0,4}\.enc$/;
+export function signStaged(Key:string, ContentLength:number, expiresIn:number) {
+  if (!stagedPath.test(Key)) throw Error("Invalid staging key");
+  return getSignedUrl(client,new PutObjectCommand({Bucket,Key,ContentLength}),{expiresIn});
+}
+export async function stagedVersion(Key:string,size:number) {
+  if (!stagedPath.test(Key)) throw Error("Invalid staging key");
+  const head=await client.send(new HeadObjectCommand({Bucket,Key}));
+  if (!head.VersionId || head.ContentLength!==size) throw Error("Incomplete staging object");
+  return head.VersionId;
+}
+export async function copyStaged(Key:string,UploadId:string,PartNumber:number,source:string,version:string) {
+  if (!stagedPath.test(source) || !version) throw Error("Missing verified source");
+  const result=await client.send(new UploadPartCopyCommand({Bucket,Key,UploadId,PartNumber,
+    CopySource:Bucket+"/"+source+"?versionId="+encodeURIComponent(version)}));
+  if (!result.CopyPartResult?.ETag) throw Error("Missing copy receipt");
+  return result.CopyPartResult.ETag;
+}
+export async function clearStaged(Key:string) {
+  if (!stagedPath.test(Key)) throw Error("Invalid staging key");
+  // Always list from the beginning after deleting a page; a signed PUT may have been retried.
+  const page=await client.send(new ListObjectVersionsCommand({Bucket,Prefix:Key,MaxKeys:100}));
+  for (const v of [...page.Versions??[],...page.DeleteMarkers??[]]) {
+    if (v.Key===Key && v.VersionId) await client.send(new DeleteObjectCommand({Bucket,Key,VersionId:v.VersionId}));
+  }
+  return !page.IsTruncated;
+}

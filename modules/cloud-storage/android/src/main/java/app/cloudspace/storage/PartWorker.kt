@@ -145,7 +145,19 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
 
     private fun stageUpload() {
         if (!Transfers.checkpoint(c, id, job)) return
-        api("stage")
+        val result = api("stage")
+        when (result.optString("status")) {
+            "complete" -> {
+                job.put("state", "complete").put("verifying", false)
+                    .put("done", job.getLong("total")).put("speed", 0).remove("etaSeconds")
+                return
+            }
+            "failed" -> {
+                job.put("state", "failed").put("verifying", false)
+                return
+            }
+        }
+        check(result.optBoolean("verifying"))
         job.put("verifying", true).put("speed", 0)
         if (Transfers.checkpoint(c, id, job))
             Transfers.publishProgress(id, job, job.getLong("done"), 0)
@@ -189,7 +201,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 val source = Uri.parse(job.getString("source"))
                 digest(requireNotNull(c.contentResolver.openInputStream(source)))
             }
-            val fields = JSONObject().put("total",total).put("sha256",sha)
+            val fields = JSONObject().put("total",total).put("sha256",sha).put("protocol","staged-v1")
             for (k in listOf("parent","name","kind","partSize","segment")) fields.put(k,job.get(k))
             job.put("requested",true).put("total",total).put("sourceDigest",sha)
             check(Transfers.checkpoint(c,id,job))
@@ -228,7 +240,9 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 return
             }
         }
-        val lease = api("part",JSONObject().put("number",n))
+        val part = JSONObject().put("number",n)
+        val lease = api("part",part)
+        val staged = lease.optBoolean("staged")
         val spec = PartSpec(lease,n)
         val start = SystemClock.elapsedRealtime()
         job.put("pendingPut",true)
@@ -255,9 +269,13 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 val source = api("read")
                 check(source.getString("version") == job.getString("copyFrom") && lease.getString("version") == job.getString("version"))
                 check(source.getString("owner") == job.optString("copyOwner", job.getString("account")) && lease.getString("owner") == job.getString("account"))
-                transport.copyPart(source, lease, n, onProgress)
+                transport.copyPart(source, lease, n, staged, onProgress)
             } else {
-                transport.upload(job.getString("source"),spec,lease.getString("dek"),lease.getString("url"),onProgress)
+                transport.upload(job.getString("source"),spec,lease.getString("dek"),lease.getString("url"),staged,onProgress)
+            }
+            if (staged) {
+                // Advance the cursor only after the server has checked and assembled this part.
+                check(api("verifyPart",part).getBoolean("verified"))
             }
         } catch (failure: Exception) {
             Transfers.publishProgress(id, job, confirmed, 0)

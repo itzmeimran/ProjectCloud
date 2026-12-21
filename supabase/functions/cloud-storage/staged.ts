@@ -1,0 +1,91 @@
+import { SHA256 } from "npm:@stablelib/sha256@2.0.1";
+import type postgres from "npm:postgres@3.4.7";
+import { readAuthenticatedPart,verifiedMime } from "./verifiedPart.mjs";
+import { decode,layout } from "./format.mjs";
+import * as b2 from "./b2.ts";
+
+type Tx = postgres.TransactionSql;
+type FileLayout = ReturnType<typeof layout>;
+
+export async function stagedRequest(tx:Tx,r:postgres.Row,upload:postgres.Row,f:FileLayout,
+  action:string,number:number,ttl:number,key:()=>Promise<string>) {
+  const id=f.version;
+  if (action==="list") {
+    const parts=Array.from({length:upload.checked_parts},(_,i)=>i+1);
+    return {parts,done:Math.min(f.total,parts.length*f.partSize)};
+  }
+  if (action==="stage") {
+    if (upload.checked_parts!==f.count || upload.digest!==r.source_sha256 || !r.multipart_id) throw Error("Verification incomplete");
+    let version=await b2.existing(r.object_key,id,f.storedBytes);
+    if (!version) {
+      const rows=await tx`select part_no,copied_etag from cloud_private.staged_parts where transfer_id=${id} order by part_no`;
+      const receipts=await b2.parts(r.object_key,r.multipart_id);
+      if (receipts.length!==f.count || rows.length!==f.count || receipts.some((p,i)=>
+        rows[i].part_no!==i+1 || p.PartNumber!==i+1 || p.ETag!==rows[i].copied_etag || p.Size!==f.partBytes(i+1))) throw Error("Assembly receipts mismatch");
+      await b2.complete(r.object_key,r.multipart_id,receipts);
+      version=await b2.existing(r.object_key,id,f.storedBytes);
+    }
+    if (!version) throw Error("Awaiting assembly");
+    await tx`update cloud_private.file_envelopes set candidate_version=${version} where version_id=${id}`;
+    await tx`update cloud_private.uploads set verified_mime=${upload.mime} where transfer_id=${id}`;
+    const [result]=await tx`select cloud_private.finish(${f.owner},${id},${r.object_key},${version},${f.storedBytes},true) as committed`;
+    if (!result.committed) return {status:"failed"};
+    return {status:"complete",cleanStaged:id};
+  }
+  if (!["part","verifyPart"].includes(action)) throw Error("Invalid staged operation");
+  const size=f.partBytes(number);
+  if (action==="verifyPart" && number<=upload.checked_parts) return {verified:true};
+  if (number!==upload.checked_parts+1) throw Error("Unexpected part");
+  const temp=b2.stagedKey(f.owner,id,number);
+  if (action==="part") {
+    await tx`insert into cloud_private.staged_parts(transfer_id,part_no,temp_key,lease_until)
+      values(${id},${number},${temp},now()+${ttl}*interval '1 second')
+      on conflict(transfer_id,part_no) do update set lease_until=greatest(excluded.lease_until,cloud_private.staged_parts.lease_until)`;
+    return {owner:f.owner,version:id,total:String(f.total),partSize:f.partSize,segment:f.segment,count:f.count,
+      staged:true,dek:await key(),url:await b2.signStaged(temp,size,ttl)};
+  }
+  const [leased]=await tx`select temp_key from cloud_private.staged_parts where transfer_id=${id} and part_no=${number}`;
+  if (leased?.temp_key!==temp) throw Error("Missing staging lease");
+  const pinned=await b2.stagedVersion(temp,size);
+  const body=await fetch(await b2.signRead(temp,pinned,180),{redirect:"error",signal:AbortSignal.timeout(90000)});
+  if (!body.ok || !body.body || Number(body.headers.get("content-length"))!==size) throw Error("Unreadable staging version");
+  const sha=new SHA256();
+  if (upload.hash_state) sha.restoreState({state:Int32Array.from(upload.hash_state),bytesHashed:(number-1)*f.partSize,bufferLength:0,buffer:undefined});
+  let mime=upload.mime;
+  const raw=decode(await key());
+  try {
+    await readAuthenticatedPart(body.body,f,number,raw,(plain:Uint8Array)=>{
+      if (!mime) mime=verifiedMime(plain);
+      sha.update(plain);
+    });
+    const last=number===f.count;
+    const digest=last?Array.from(sha.digest(),v=>v.toString(16).padStart(2,"0")).join(""):null;
+    if (last && digest!==r.source_sha256) throw Error("Source digest mismatch");
+    const checkpoint=last?null:sha.saveState();
+    if (checkpoint?.bufferLength) throw Error("Unaligned part boundary");
+    const multipart=r.multipart_id??await b2.initiate(r.object_key,id);
+    const etag=await b2.copyStaged(r.object_key,multipart,number,temp,pinned);
+    if (!r.multipart_id) await tx`update cloud_private.uploads set multipart_id=${multipart} where transfer_id=${id}`;
+    await tx`update cloud_private.staged_parts set copied_etag=${etag},source_version=${pinned} where transfer_id=${id} and part_no=${number}`;
+    await tx`update cloud_private.staged_uploads set hash_state=${checkpoint?Array.from(checkpoint.state):null},
+      digest=${digest},mime=${mime},checked_parts=${number} where transfer_id=${id}`;
+    await tx`select cloud_private.progress(${f.owner},${id},'running',${Math.min(f.total,number*f.partSize)})`;
+    return {verified:true};
+  } finally {raw.fill(0);sha.clean();}
+}
+
+export async function cleanupStaged(db:postgres.Sql,id?:string) {
+  return db.begin(async tx=>{
+    await tx`set local role service_role`;
+    const rows=await tx`select p.* from cloud_private.staged_parts p join public.cloud_transfers t on t.id=p.transfer_id
+      join cloud_private.uploads u on u.transfer_id=t.id
+      where (${id??null}::uuid is null or t.id=${id??null}) and (t.status in ('failed','cancelled','complete') or u.expires_at<now())
+      order by p.lease_until limit 12 for update of p skip locked`;
+    for (const p of rows) {
+      if (await b2.clearStaged(p.temp_key) && new Date(p.lease_until).getTime()<Date.now()) {
+        await tx`delete from cloud_private.staged_parts where transfer_id=${p.transfer_id} and part_no=${p.part_no}`;
+      }
+    }
+    return rows.length;
+  });
+}

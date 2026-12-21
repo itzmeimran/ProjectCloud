@@ -1,3 +1,4 @@
+import { stagedRequest,cleanupStaged } from "./staged.ts";
 import { mediaRequest } from "./media.ts";
 import { verifierTopic } from "./workerAuth.ts";
 import { worker } from "./jobs.ts";
@@ -5,6 +6,8 @@ import postgres from "npm:postgres@3.4.7";
 import { createClient } from "npm:@supabase/supabase-js@2.99.1";
 import { layout, encode, generate, open, seal } from "./format.mjs";
 import * as b2 from "./b2.ts";
+
+declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 const db = postgres((Deno.env.get("CLOUD_STORAGE_DATABASE_URL") || Deno.env.get("SUPABASE_DB_URL"))!, { prepare:false,max:2,
   ssl:"verify-full", onnotice:()=>{} });
@@ -32,6 +35,12 @@ Deno.serve(async req => {
   try {
     if(!activeKey || typeof roots[activeKey]!=="string" || atob(roots[activeKey]).length!==32)
       return response(503,{error:"Key configuration unavailable"});
+    const cleanupToken=req.headers.get("x-staged-cleanup");
+    if (cleanupToken) {
+      const [ok]=await db`select 1 from cloud_private.staged_cleanup_auth where token=${cleanupToken}`;
+      if (!ok) return response(403,{});
+      return response(200,{processed:await cleanupStaged(db)});
+    }
     if(req.headers.has("x-worker"))return response(200,await worker(db,roots,activeKey,req));
     const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
     if (!token) return response(401,{});
@@ -64,7 +73,12 @@ Deno.serve(async req => {
           await tx`insert into cloud_private.file_envelopes(version_id,part_size,segment,key_id,wrapped,source_sha256)
             values(${id},${f.partSize},${f.segment},${activeKey},${wrapped},${data.sha256})`;
         }
-        return spec(f);
+        if (!rows.length && data.protocol==="staged-v1") {
+          if (f.partSize%64!==0) throw Error("Unaligned staged layout");
+          await tx`insert into cloud_private.staged_uploads(transfer_id) values(${id})`;
+        }
+        const [staged]=await tx`select 1 from cloud_private.staged_uploads where transfer_id=${id}`;
+        return {...spec(f),staged:!!staged};
       }
       const [r] = await tx`select e.*,t.user_id,t.total_bytes,t.status,u.object_key,u.parent_id,u.expires_at,u.multipart_id,
         u.verified_version from cloud_private.file_envelopes e join cloud_private.uploads u on u.transfer_id=e.version_id
@@ -139,6 +153,8 @@ Deno.serve(async req => {
         await tx`select cloud_private.progress(${r.user_id},${id},'running',(select transferred_bytes from public.cloud_transfers where id=${id}))`;
         return {};
       }
+      const [staged]=await tx`select * from cloud_private.staged_uploads where transfer_id=${id}`;
+      if (staged) return await stagedRequest(tx,r,staged,f,action,data.number,ttl,()=>keyFor(f,r));
       if (r.candidate_version) throw Error("Awaiting verification");
       if (action==="stage") {
         const prior=await b2.existing(r.object_key,id,f.storedBytes);
@@ -190,6 +206,10 @@ Deno.serve(async req => {
           await tx`select cloud_private.record_review(${data.ticket},${issued})`;
         });
       }
+    }
+    if ("cleanStaged" in result) {
+      EdgeRuntime.waitUntil(cleanupStaged(db,id).catch(()=>{}));
+      return response(200,{status:"complete"});
     }
     if (action === "stage" && "verifying" in result) {
       // Only wake after the transaction publishes the candidate. Missed events

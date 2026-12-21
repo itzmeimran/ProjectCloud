@@ -23,9 +23,16 @@ class PartTransport(private val context: android.content.Context) {
         } finally { key.fill(0) }
     }
 
-    private fun connection(signed: String, spec: PartSpec, writing: Boolean = false): HttpsURLConnection {
+    private fun connection(signed: String, spec: PartSpec, writing: Boolean = false, staged: Boolean = false): HttpsURLConnection {
         val url = URL(signed)
-        BucketUrl.requireFile(url, UUID.fromString(spec.owner), UUID.fromString(spec.version), writing)
+        val owner = UUID.fromString(spec.owner)
+        val version = UUID.fromString(spec.version)
+        if (staged) {
+            require(writing)
+            BucketUrl.requireStagedPart(url, owner, version, spec.number)
+        } else {
+            BucketUrl.requireFile(url, owner, version, writing)
+        }
         return (url.openConnection() as HttpsURLConnection).apply {
             active = this
             instanceFollowRedirects = false
@@ -61,11 +68,11 @@ class PartTransport(private val context: android.content.Context) {
             }
         }
 
-    fun upload(source: String, spec: PartSpec, dek: String, signed: String, progress: (Long) -> Unit = {}): String {
+    fun upload(source: String, spec: PartSpec, dek: String, signed: String, staged: Boolean, progress: (Long) -> Unit): String {
         val frame = part(spec, dek)
         val uri = Uri.parse(source)
         require(uri.scheme == "content" || uri.scheme == "file")
-        val request = connection(signed, spec, writing = true)
+        val request = connection(signed, spec, writing = true, staged = staged)
         try {
             request.requestMethod = "PUT"
             request.doOutput = true
@@ -82,7 +89,7 @@ class PartTransport(private val context: android.content.Context) {
         } finally { request.disconnect()
             active = null }
     }
-    fun copyPart(source: org.json.JSONObject, target: org.json.JSONObject, number: Int, progress: (Long) -> Unit = {}) {
+    fun copyPart(source: org.json.JSONObject, target: org.json.JSONObject, number: Int, staged: Boolean, progress: (Long) -> Unit) {
         val from = PartSpec(source, number)
         val to = PartSpec(target, number)
         require(from.version != to.version && from.total == to.total &&
@@ -97,7 +104,7 @@ class PartTransport(private val context: android.content.Context) {
             check(get.responseCode == 206)
             check(get.getHeaderField("Content-Range")?.startsWith("bytes ${input.storedOffset}-$last/") == true)
             check(get.getHeaderFieldLongCompat("Content-Length") == input.storedLength)
-            val put = connection(target.getString("url"), to, writing = true)
+            val put = connection(target.getString("url"), to, writing = true, staged = staged)
             try {
                 put.requestMethod = "PUT"
                 put.doOutput = true
