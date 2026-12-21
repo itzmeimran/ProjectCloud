@@ -223,4 +223,3 @@ begin
   $sql$||branch);
 end $migration$;
 commit;
-
