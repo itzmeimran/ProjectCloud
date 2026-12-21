@@ -6,6 +6,10 @@ import {
   Folder,
   FileText,
   FolderPlus,
+  Trash2,
+  Clock3,
+  CircleHelp,
+  HardDrive,
 
   Image as PhotoIcon,
   ScanLine,
@@ -215,19 +219,18 @@ export function StorageCard({
   const committed = useWorkspace(s => s.consumed);
   const available = useWorkspace(s => s.available);
   const plan = useWorkspace(s => s.plan);
-  const { width, fontScale } = useWindowDimensions();
-  const diameter = Math.min(102, Math.round(width * 0.26));
-  const stack = width < 285 || fontScale > 1.35;
+  const { width } = useWindowDimensions();
+  const diameter = Math.min(102, Math.round(width * 0.25));
   const { categories, legend, used } = React.useMemo(() => {
     const owned = inventory ?? [];
     const live = new Set(activeFiles(owned));
     const groups = {
-      image: { label: "Images", color: "#8054c4", bytes: 0 },
-      video: { label: "Videos", color: "#d63863", bytes: 0 },
-      document: { label: "Documents", color: "#208661", bytes: 0 },
-      audio: { label: "Audio", color: "#cf8b26", bytes: 0 },
-      other: { label: "Other files", color: "#347bcc", bytes: 0 },
-      trash: { label: "Trash", color: "#727e90", bytes: 0 },
+      image: { label: "Images", color: "#8054c4", bytes: 0, icon: PhotoIcon },
+      video: { label: "Videos", color: "#d63863", bytes: 0, icon: Video },
+      document: { label: "Documents", color: "#208661", bytes: 0, icon: FileText },
+      audio: { label: "Audio", color: "#cf8b26", bytes: 0, icon: Music },
+      other: { label: "Other files", color: "#347bcc", bytes: 0, icon: File },
+      trash: { label: "Trash", color: "#727e90", bytes: 0, icon: Trash2 },
     };
     for (const f of owned) {
       if (f.kind !== "folder") groups[live.has(f) ? f.kind : "trash"].bytes += f.size;
@@ -235,12 +238,12 @@ export function StorageCard({
     const categories = Object.values(groups);
     const known = categories.reduce((sum, group) => sum + group.bytes, 0);
     const reserved = Math.max(0, Math.round(plan * 1e9) - committed - available);
-    if (committed > known) categories.push({ label: "Uncategorized", color: "#596680", bytes: committed - known });
+    if (committed > known) categories.push({ label: "Uncategorized", color: "#596680", bytes: committed - known, icon: CircleHelp });
     const legend = [...categories];
-    if (reserved) legend.push({ label: "Reserved", color: "#ae7735", bytes: reserved });
-    legend.push({ label: "Free", color: c.line, bytes: available });
+    if (reserved) legend.push({ label: "Reserved", color: "#ae7735", bytes: reserved, icon: Clock3 });
+    legend.push({ label: "Free", color: c.muted, bytes: available, icon: HardDrive });
     return { categories, legend, used: committed };
-  }, [inventory, committed, available, plan, c.line]);
+  }, [inventory, committed, available, plan, c.muted]);
   const total = categories.reduce((sum, category) => sum + category.bytes, 0);
   const arcs = [];
   let angle = -Math.PI / 2;
@@ -261,8 +264,8 @@ export function StorageCard({
           <ArrowRight size={15} color={c.accent} />
         </ButtonSurface>}
       </View>
-      <View style={[styles.chartRow, stack && { flexDirection: "column" }]}>
-        <View style={{ width: diameter, height: diameter }}>
+      <View style={styles.chartRow}>
+        <View style={[styles.chart, { width: diameter, height: diameter }]}>
           <Svg width={diameter} height={diameter} viewBox="0 0 102 102" accessibilityLabel="Storage used by file type">
             <Circle cx={51} cy={51} r={46} stroke={c.line} strokeWidth={8} fill="none" />
             {arcs.map(({ label: key, color, bytes, start, sweep, end }) => {
@@ -276,16 +279,21 @@ export function StorageCard({
             <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.muted, fontFamily: fonts.body, fontSize: 10 }}>used of {plan} GB</Text>
           </View>
         </View>
-        <View style={[styles.legend, stack && { width: "100%", flex: 0 }]}>
-          {legend.map(({ label: title, color, bytes }) => (
-            <View key={title} style={styles.legendItem}>
-              <View style={[styles.dot, { backgroundColor: color }]} />
-              <View style={{ flex: 1 }}>
-                <Label muted size={11}>{title}</Label>
-                <Label strong size={12}>{inventory || title === "Free" || title === "Reserved" || title === "Uncategorized" ? formatSize(bytes) : "—"}</Label>
+        <View style={styles.legend}>
+          {legend.map(({ label: title, color, bytes, icon: Icon }) => {
+            const amount = inventory || title === "Free" || title === "Reserved" || title === "Uncategorized"
+              ? formatSize(bytes)
+              : "—";
+            return (
+              <View key={title} style={styles.legendItem}>
+                <Icon size={14} strokeWidth={1.8} color={color} style={styles.legendIcon} />
+                <View style={styles.legendText}>
+                  <Label muted size={11}>{title}</Label>
+                  <Label strong size={12}>{amount}</Label>
+                </View>
               </View>
-            </View>
-          ))}
+            );
+          })}
         </View>
       </View>
     </View>
@@ -302,10 +310,11 @@ const styles = StyleSheet.create({
   storage: { marginTop: 4, padding: 16, borderWidth: 1, borderRadius: 16, gap: 14 },
   manage: { minHeight: 30, flexDirection: "row", alignItems: "center", gap: 5 },
   storageManage: { minHeight: 36 },
-  chartRow: { flexDirection: "row", alignItems: "center", gap: 16, paddingBottom: 4 },
-
-  chartCenter: { alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
-  legend: { flex: 1, flexDirection: "row", flexWrap: "wrap", rowGap: 12 },
-  legendItem: { width: "50%", flexDirection: "row", gap: 4 },
-  dot: { width: 6, height: 6, borderRadius: 3, marginTop: 5 },
+  chartRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingBottom: 4 },
+  chart: { flexShrink: 0 },
+  chartCenter: { alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },
+  legend: { flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", rowGap: 12 },
+  legendItem: { width: "50%", flexDirection: "row", alignItems: "flex-start", gap: 5, paddingRight: 6 },
+  legendIcon: { flexShrink: 0, marginTop: 1 },
+  legendText: { flex: 1, minWidth: 0 },
 });
