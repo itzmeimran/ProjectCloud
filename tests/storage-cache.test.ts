@@ -47,6 +47,10 @@ test("Storage, Duplicates and Home reuse the same account inventory until stale 
     assert.equal(mount(), undefined);
     await wait(20);
     assert.equal(mount()?.files[0].id, "alice");
+    library.suspendLibrary();
+    assert.equal(mount(), undefined, "the locked view cannot read private files");
+    library.setLibraryOwner("alice");
+    assert.equal(mount()?.files[0].id, "alice", "unlock restores the existing inventory");
     await library.recordAccess("alice");
     await wait(10);
     cleanup?.();
@@ -60,6 +64,7 @@ test("Storage, Duplicates and Home reuse the same account inventory until stale 
     library.invalidateLibrary();
     assert.equal(mount(), undefined);
     await wait(20);
+    library.suspendLibrary();
     library.setLibraryOwner("");
     library.setLibraryOwner("bob");
     assert.equal(mount(), undefined);

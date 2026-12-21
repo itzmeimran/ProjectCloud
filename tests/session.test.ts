@@ -193,8 +193,14 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       assert.equal(state().signedIn, true);
       assert.equal(state().failure, "");
       const beforeLock = cleared;
+      const beforeSearches = state().searches;
+      const beforeJobs = state().jobs;
+      const beforeSnapshot = plain.get(key);
       transition("background");
       assert.equal(state().signedIn, false);
+      assert.equal(state().cacheAccount, "alice");
+      assert.deepEqual(state().searches, []);
+      assert.equal(plain.get(key), beforeSnapshot);
       assert.equal(cleared, beforeLock);
       transition("active");
       await workspace.load();
@@ -219,9 +225,15 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       credentialAccepted = false;
       await assert.rejects(auth.unlock(), /verification was cancelled/);
       assert.equal(state().signedIn, false);
+      assert.equal(state().cacheAccount, "alice");
+      assert.equal(plain.get(key), beforeSnapshot);
       credentialAccepted = true;
       await auth.unlock();
       assert.equal(state().signedIn, true);
+      assert.equal(state().searches, beforeSearches);
+      assert.equal(state().jobs, beforeJobs);
+      assert.deepEqual(state().positions, { fixture: 23 });
+      assert.equal(state().language, "English (India)");
       await auth.configureLock(-1);
       const afterUnlock = accountChecks;
       transition("background");
@@ -255,6 +267,7 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       }),
     );
     await auth.logout();
+    assert.equal(state().cacheAccount, undefined);
     const saved = JSON.parse(plain.get(key)!);
     assert.equal(saved.email, undefined);
     assert.equal(saved.name, undefined);

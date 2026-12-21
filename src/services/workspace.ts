@@ -101,11 +101,24 @@ let backgroundAt = 0;
 const cacheKey = (id: string) => "cloudspace.workspace." + id;
 const lockKey = (id: string) => "cloudspace.lock." + id;
 let transfers: BackgroundTransfers | undefined;
-function clear(keepQueuedTransfers = false) {
-  verifiedAt = modesReadAt = 0;
+// Keep the snapshot outside the UI store while locked. Only a verified
+// unlock of this same account can restore it, including pending local work.
+let suspended: { account: string; local: ReturnType<typeof localData>; cloudAvatar?: string } | undefined;
+function clear(suspend = false) {
+  verifiedAt = 0;
   modesVersion++;
-  if (!keepQueuedTransfers) transfers?.clearTransferSession();
-  library.setLibraryOwner("");
+  if (suspend) {
+    if (owner && owner === sessionOwner) {
+      const current = useWorkspace.getState();
+      suspended = { account: owner, local: localData(current), cloudAvatar: current.cloudAvatar };
+    }
+    library.suspendLibrary();
+  } else {
+    suspended = undefined;
+    modesReadAt = 0;
+    transfers?.clearTransferSession();
+    library.setLibraryOwner("");
+  }
   clearThumbnailStore();
   clearTimeout(thumbnailTimer);
   thumbnailTimer = undefined;
@@ -114,6 +127,7 @@ function clear(keepQueuedTransfers = false) {
   generation++;
   useWorkspace.setState({
     ...initial(),
+    cacheAccount: suspended?.account,
     mediaAccount:undefined,
     mediaNeighbors:undefined,
     preview: undefined,
@@ -131,6 +145,7 @@ function clear(keepQueuedTransfers = false) {
 }
 
 interface Workspace extends Snapshot {
+  cacheAccount?: string;
   cloudAvatar?: string;
   preview?: Entry;
   mediaNeighbors?: Entry[];
@@ -241,7 +256,9 @@ function commit(update: (current: Snapshot) => Partial<Snapshot>, persist = true
     const changes = update(current);
     if (persist) {
       if (changes.jobs) changes.notices = transferNotices(current, changes.jobs);
-      await AsyncStorage.setItem(cacheKey(id), JSON.stringify(localData({ ...current, ...changes })));
+      const local = localData({ ...current, ...changes });
+      await AsyncStorage.setItem(cacheKey(id), JSON.stringify(local));
+      if (generation !== version && suspended?.account === id) suspended.local = local;
     }
     if (version !== generation) return;
     useWorkspace.setState(changes);
@@ -603,24 +620,33 @@ async function verifyAccount(ticket: number) {
       return;
     }
     let saved: Partial<Snapshot> = {};
+    let cloudAvatar = useWorkspace.getState().cloudAvatar;
     if (owner !== user.id) {
-      saved.positions = {};
-      saved.searches = [];
       await queue;
-      const raw = await AsyncStorage.getItem(cacheKey(user.id));
-      try {
-        if (raw) saved = localData({ ...initial(), ...JSON.parse(raw) });
-      } catch {
-        // A device-cache error must not prevent the verified cloud account from loading.
+      if (ticket !== validation) return;
+      if (suspended?.account === user.id) {
+        saved = suspended.local;
+        cloudAvatar = suspended.cloudAvatar;
+      } else {
+        cloudAvatar = undefined;
+        const raw = await AsyncStorage.getItem(cacheKey(user.id));
+        try {
+          if (raw) saved = localData({ ...initial(), ...JSON.parse(raw) });
+        } catch {
+          // A device-cache error must not prevent the verified cloud account from loading.
+        }
       }
     }
     if (ticket !== validation) return;
     const changedUsage = owner === user.id && useWorkspace.getState().consumed !== row.committed_bytes;
+    suspended = undefined;
     owner = user.id;
     verifiedAt = Date.now();
     library.setLibraryOwner(owner);
     useWorkspace.setState({
       ...saved,
+      cloudAvatar,
+      cacheAccount: user.id,
       name: nameAtStart === nameVersion ? row.display_name : useWorkspace.getState().name,
       email: user.email,
       plan: row.quota_bytes / 1e9,

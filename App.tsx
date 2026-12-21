@@ -38,6 +38,7 @@ function Shell() {
   const offline = useOffline();
   const reduceMotion = useReducedMotion();
   const mediaAccount = useWorkspace(s => s.mediaAccount);
+  const cacheAccount = useWorkspace(s => s.cacheAccount);
   const c = useColors(),
     ready = useWorkspace((s) => s.ready),
     error = useWorkspace((s) => s.failure),
@@ -132,7 +133,15 @@ function Shell() {
   useEffect(() => {
     if (ready && signed && !locked && mediaAccount) return observeSentUploads(mediaAccount);
   }, [ready, signed, locked, mediaAccount]);
-  useEffect(()=>()=>{nativeMedia?.clearTemporary().catch(report);},[mediaAccount,locked]);
+  // Playback ends on lock. The encrypted thumbnail cache belongs to the
+  // signed-in account and survives until logout or an account change.
+  useEffect(() => {
+    if (!cacheAccount) return;
+    return () => {
+      void nativeMedia?.clearTemporary().catch(report);
+      void nativeMedia?.logout(cacheAccount).catch(report);
+    };
+  }, [cacheAccount]);
   useEffect(() => bindMediaSession(locked ? undefined : mediaAccount), [mediaAccount, locked]);
   const nav = useNavigationContainerRef<Routes>();
   const [pendingLink, setPendingLink] = React.useState<string>();

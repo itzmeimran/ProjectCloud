@@ -3,7 +3,7 @@ import test from "node:test";
 import { ThumbnailPool } from "../src/media/thumbnailPool";
 import { GalleryPages } from "../src/media/gallery";
 const identity = { owner: "first", file: "file", version: "one" };
-test("owned thumbnails stay warm across navigation and expire on lock", async () => {
+test("owned thumbnails stay warm across navigation and expire on cache invalidation", async () => {
   const pool = new ThumbnailPool();
   const released: string[] = [];
   let calls = 0;

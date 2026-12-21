@@ -1,6 +1,5 @@
 import { recoverTransfers, useWorkspace } from "../services/workspace";
 import { clearPhotoSources } from "./recentPhotoSources";
-import { galleryPool } from "./thumbnailPool";
 import { create } from "zustand";
 import { api, storageEndpoint } from "../services/supabase";
 import { nativeMedia } from "./native";
@@ -14,10 +13,8 @@ export function bindMediaSession(account?: string) {
   const clear = () => {
     useMediaAccount.setState(undefined, true);
     clearPhotoSources(account);
-    galleryPool.clear();
     clearThumbnailStore();
     engine.clearPlaybackSession();
-    void engine.logout(account).catch(() => {});
   };
   const {
     data: { subscription },

@@ -90,8 +90,17 @@ const uploadRefreshMs = 30000;
 export function refreshLibrary(manual = false) {
   version.setState(s => ({ refresh: s.refresh + 1, manual: s.manual + Number(manual) }));
 }
+// A device lock hides the current owner without discarding their scoped cache.
+let cacheOwner = "";
+export function suspendLibrary() {
+  version.setState({ owner: "" });
+}
 export function setLibraryOwner(owner: string) {
-  if (version.getState().owner === owner) return;
+  if (cacheOwner === owner) {
+    if (version.getState().owner !== owner) version.setState({ owner });
+    return;
+  }
+  cacheOwner = owner;
   pages.clear();
   galleryPool.clear();
   summary = undefined;
@@ -211,7 +220,7 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
       return { entries: rows.slice(0, limit).map(entry), more: rows.length > limit };
     }
     function publish(state: PageState<Page> & { appending?: boolean }) {
-      if (revision !== version.getState().value) return;
+      if (revision !== version.getState().value || owner !== version.getState().owner) return;
       const { page, loading, error } = state;
       if (!loading) manualRefresh.current = false;
       if (!loading && !error && page && offset && !page.entries.length) {
@@ -348,7 +357,7 @@ function useStorageCache(enabled: boolean, details: boolean) {
         next = Date.now() + uploadRefreshMs;
         if (loader) return loader.refresh();
         loader = watchPage(read, state => {
-          if (state.loading || version.getState().value !== revision) return;
+          if (state.loading || version.getState().value !== revision || owner !== version.getState().owner) return;
           if (!state.page) {
             if (details) inventory = undefined;
             else summary = undefined;

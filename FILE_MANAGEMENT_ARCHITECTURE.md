@@ -4,7 +4,7 @@ The Android Files screen reads metadata from Supabase. The existing Open Design 
 
 ## Account and storage caching
 
-Screens read verified identity and quota from the shared workspace. Concurrent account checks share one request sequence. A quick return to an unlocked workspace reuses verification for up to 60 seconds. The foreground session check still runs every minute for revocation and quota changes. Sign-in, unlock, reconnect and explicit verification run fresh checks. Lock, sign-out and account changes clear private in-memory data. Identity, quota and MFA status stay out of AsyncStorage.
+Screens read verified identity and quota from the shared workspace. Concurrent account checks share one request sequence. A quick return to an unlocked workspace reuses verification for up to 60 seconds. The foreground session check still runs every minute for revocation and quota changes. Sign-in, unlock, reconnect and explicit verification run fresh checks. App lock hides the workspace and closes playback. The local snapshot, owned pages and encrypted thumbnail cache remain available after verification of the same account. Sign-out and account changes discard the retained cache. Identity, quota and MFA status stay out of AsyncStorage.
 
 File and photo view preferences load separately after verification and refresh after five minutes at the next account check. Profile photo links renew one minute before their ten-minute expiry while the app is active and online. Screens subscribe to the profile fields they display so upload byte updates can leave them unchanged.
 
@@ -14,11 +14,11 @@ Storage and Duplicates share the last successful inventory for 60 seconds for up
 
 Expo Network reports device reachability independently of storage requests. A disconnected device keeps its already verified workspace and current owned pages in memory. A fresh launch or a locked session waits for session checks before showing private contents. Reconnection resumes validation and page reads. The connection banner and first storage chart reveal respect reduced motion.
 
-Files and Photos request metadata when the screen is in focus. Forward scrolling near the end loads another page, with one request in flight. A completed upload can refresh the first page. Once someone scrolls into later pages, the list keeps its place until a manual refresh. The cache holds up to 16 owned lists of at most 250 entries for 30 seconds. The current screen can retain a longer list while opening a preview. Shared results and global searches stay out of this cache. Account changes, locking and file mutations clear the page cache.
+Files and Photos request metadata when the screen is in focus. Forward scrolling near the end loads another page, with one request in flight. A completed upload can refresh the first page. Once someone scrolls into later pages, the list keeps its place until a manual refresh. The cache holds up to 16 owned lists of at most 250 entries for 30 seconds. The current screen can retain a longer list while opening a preview. Shared results and global searches stay out of this cache. Account changes, sign-out and file mutations clear the page cache.
 
 Home requests only the visible recent, favorite and uploaded rows. Its storage chart reads a smaller set of metadata columns separately in 500-row chunks. Uploads trigger at most one chart refresh per 30 seconds. The legend waits for a complete scan or uses the previous totals for this account.
 
-The gallery uses small local previews or the published encrypted thumbnail. The pool reuses up to 36 idle private thumbnail files for 45 seconds. Lock, account changes and library invalidation release idle previews. Publishing new thumbnails runs on its own Android I/O queue. Opening a photo loads the full image.
+The gallery uses small local previews or the published encrypted thumbnail. The pool reuses up to 36 idle private thumbnail files for 45 seconds. Normal expiry, sign-out, account changes and library invalidation release idle previews. Publishing new thumbnails runs on its own Android I/O queue. Opening a photo loads the full image.
 
 ## Background transfers
 
