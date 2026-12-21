@@ -11,7 +11,7 @@ import { ProfilePageFrame } from "./ProfilePage";
 function trashDetail(item: Entry) {
   if (item.deletionPending) return "Deletion queued";
   if (item.trashedAt !== undefined && Number.isFinite(item.trashedAt))
-    return "Trashed " + new Date(item.trashedAt).toLocaleDateString();
+    return "Deletes " + new Date(item.trashedAt + 30 * 86400000).toLocaleDateString();
 }
 
 export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">) {
@@ -34,7 +34,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
   };
 
   const purge = (items: Entry[]) => {
-    confirm("Delete permanently?", "These items and their contents will be permanently deleted.", () => {
+    confirm("Remove from Trash?", "Only an administrator can recover these items after removal. The original 30-day deadline stays the same.", () => {
       setActionItem(null);
       change("purge", items);
     });
@@ -53,7 +53,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
           <View>
             <Label size={28} strong>Trash</Label>
             <View style={styles.intro}>
-              <Label size={14} muted>Restore items or delete them permanently.</Label>
+              <Label size={14} muted>Items are permanently deleted 30 days after moving to Trash. They count toward your storage until then.</Label>
             </View>
             {selecting ? (
               <View style={styles.selection}>
@@ -72,7 +72,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
             ) : library.entries.length > 0 && (
               <ButtonSurface style={styles.emptyLink} hitSlop={{ top: 10, bottom: 2 }} onPress={() => confirm(
                 "Empty trash?",
-                "All trashed items will be scheduled for permanent deletion.",
+                "All items will disappear from Trash. Only an administrator can recover them before their original deletion dates.",
                 () => emptyTrash().catch(report),
               )}>
                 <Text style={[styles.linkText, { color: c.accent }]}>Empty trash</Text>
@@ -130,7 +130,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
             setActionItem(null);
             toggle(actionItem);
           }} />
-          <MenuItem icon={Trash2} title="Delete permanently" danger onPress={() => purge([actionItem])} />
+          <MenuItem icon={Trash2} title="Remove from Trash" danger onPress={() => purge([actionItem])} />
         </Sheet>
       )}
     </ProfilePageFrame>

@@ -76,6 +76,21 @@ class CloudMediaModule : Module() {
       val image=RemoteMedia(context,account,item,wifi).fetch(cipherCache,dir)
       Uri.fromFile(image).toString()
     }.runOnQueue(previews)
+    AsyncFunction("fetchGalleryThumbnail") { account:String, item:String, wifi:Boolean, edge:Int ->
+      val dir = space(account)
+      dir.mkdirs()
+      val image = RemoteMedia(context, account, item, wifi).fetch(cipherCache, dir)
+      try {
+        // Keep only a grid-sized copy of the decrypted image. The encrypted original stays intact.
+        if ((edge == 128 || edge == 256) && android.os.Build.VERSION.SDK_INT >= 28) {
+          val bitmap = render(context, Uri.fromFile(image), "image", edge)
+          try {
+            image.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+          } finally { bitmap.recycle() }
+        }
+        mapOf("uri" to Uri.fromFile(image).toString(), "bytes" to image.length())
+      } catch (e: Throwable) { image.delete(); throw e }
+    }.runOnQueue(previews)
     AsyncFunction("commitThumbnail") { ticket: String, account: String, uri: String, width: Int, height: Int,wifi:Boolean ->
       val image = File(requireNotNull(local(uri).path)).canonicalFile
       require(image.parentFile == space(account).canonicalFile && image.isFile)

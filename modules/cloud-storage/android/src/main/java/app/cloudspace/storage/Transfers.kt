@@ -45,7 +45,8 @@ object Transfers {
         val account = job.getString("account")
         if (session?.accessTokenFor(UUID.fromString(account)) == null) return
         listener(mapOf("id" to id, "account" to account, "generation" to job.getInt("generation"),
-            "verifying" to job.optBoolean("verifying"), "done" to done.toDouble(), "total" to job.getLong("total").toDouble(), "speed" to speed.toDouble()))
+            "verifying" to job.optBoolean("verifying"), "uploadedAt" to job.optLong("uploadedAt").toDouble(),
+            "done" to done.toDouble(), "total" to job.getLong("total").toDouble(), "speed" to speed.toDouble()))
     }
 
     @Synchronized internal fun reportProgress(id: String, generation: Int, done: Long, speed: Long) {
@@ -210,6 +211,11 @@ object Transfers {
     fun status(c: Context, id: String): String = describeStatus(c, read(c,id), id)
 
     internal fun describeStatus(c: Context, job: JSONObject, id: String = job.getString("version")): String {
+        // Older completed jobs were last written when the worker finished.
+        if (job.optString("direction") == "upload" && job.optString("state") == "complete" && !job.has("uploadedAt")) {
+            val finished = record(c, id).baseFile.lastModified()
+            if (finished > 0) job.put("uploadedAt", finished)
+        }
         // Report current constraints without persisting stale connectivity across restarts.
         if (job.getString("state") == "running") {
             if (job.optBoolean("queued")) return job.put("waitingFor", "queue").toString()
@@ -270,8 +276,10 @@ object Transfers {
             else -> current in listOf("running", "paused", "failed")
         }
         if (!allowed) return
-        if (state=="running" && job.getString("state")=="failed" && job.getString("direction")=="upload")
+        if (state=="running" && job.getString("state")=="failed" && job.getString("direction")=="upload") {
             job.put("retryUpload",true).put("verifying",false)
+            job.remove("uploadedAt")
+        }
         job.put("state",state).put("generation",job.getInt("generation")+1)
         job.remove("storageRetry")
         job.remove("storageLimit")
@@ -295,8 +303,13 @@ object Transfers {
         val previous = read(c,id)
         if (previous.getInt("generation") != job.getInt("generation")) return false
         job.put("wifi", policies(c).getBoolean(job.getString("account"), job.getBoolean("wifi")))
-        save(c,id,job)
         val state = job.getString("state")
+        // The Uploaded tab includes files sent for background verification.
+        if (job.getString("direction") == "upload" && !job.has("uploadedAt") &&
+            (state == "complete" || (state == "running" && job.optBoolean("verifying")))) {
+            job.put("uploadedAt", System.currentTimeMillis())
+        }
+        save(c,id,job)
         if (job.getString("direction") == "upload") {
             val account = job.getString("account")
             if (previous.optString("state") == "running" && !previous.optBoolean("verifying") &&

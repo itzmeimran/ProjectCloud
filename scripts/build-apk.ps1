@@ -6,20 +6,36 @@ $env:TEMP = Join-Path $buildRoot 'temp'
 $env:TMP = $env:TEMP
 $env:NODE_ENV = 'production'
 $output = Join-Path $buildRoot 'apk'
+$cmakeStagingRoot = Join-Path $buildRoot 'native'
 New-Item -ItemType Directory -Force -Path $env:GRADLE_USER_HOME,$env:TEMP,$output | Out-Null
 
-Push-Location (Join-Path $root 'android')
+$lockPath = Join-Path $buildRoot 'apk-build.lock'
 try {
-    & .\gradlew.bat :app:assembleRelease '-PreactNativeArchitectures=arm64-v8a' '-Pandroid.injected.build.abi=arm64-v8a' '-Pandroid.injected.testOnly=false' --max-workers=2 --project-cache-dir (Join-Path $buildRoot 'project-cache')
+    $buildLock = [System.IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+} catch {
+    throw "Could not lock the APK build directory. Only one APK build can use $buildRoot at a time. $($_.Exception.Message)"
+}
+
+try {
+    $expoCli = Join-Path $root 'node_modules/expo/bin/cli'
+    & node $expoCli prebuild $root --platform android --no-install --no-clean
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-    $redirect = Get-Item 'app/build/intermediates/apk_ide_redirect_file/release/createReleaseApkListingFileRedirect/redirect.txt'
-    $listing = (Get-Content $redirect.FullName | Where-Object { $_ -like 'listingFile=*' }) -replace '^listingFile=', ''
-    $metadata = Get-Item (Join-Path $redirect.DirectoryName $listing)
-    $filename = (Get-Content $metadata.FullName -Raw | ConvertFrom-Json).elements[0].outputFile
-    $apk = Join-Path $output 'project-cloud-arm64.apk'
-    Copy-Item -LiteralPath (Join-Path $metadata.DirectoryName $filename) -Destination $apk
-    Write-Output $apk
+    Push-Location (Join-Path $root 'android')
+    try {
+        & .\gradlew.bat :app:assembleRelease '-PreactNativeArchitectures=arm64-v8a' '-Pandroid.injected.build.abi=arm64-v8a' '-Pandroid.injected.testOnly=false' "-PprojectCloudCmakeStagingRoot=$cmakeStagingRoot" --max-workers=2 --project-cache-dir (Join-Path $buildRoot 'project-cache')
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+        $redirect = Get-Item 'app/build/intermediates/apk_ide_redirect_file/release/createReleaseApkListingFileRedirect/redirect.txt'
+        $listing = (Get-Content $redirect.FullName | Where-Object { $_ -like 'listingFile=*' }) -replace '^listingFile=', ''
+        $metadata = Get-Item (Join-Path $redirect.DirectoryName $listing)
+        $filename = (Get-Content $metadata.FullName -Raw | ConvertFrom-Json).elements[0].outputFile
+        $apk = Join-Path $output 'project-cloud-arm64.apk'
+        Copy-Item -LiteralPath (Join-Path $metadata.DirectoryName $filename) -Destination $apk
+        Write-Output $apk
+    } finally {
+        Pop-Location
+    }
 } finally {
-    Pop-Location
+    $buildLock.Dispose()
 }

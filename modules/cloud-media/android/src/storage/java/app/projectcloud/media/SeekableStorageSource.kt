@@ -2,6 +2,7 @@ package app.projectcloud.media
 
 import android.media.MediaDataSource
 import app.cloudspace.storage.BucketUrl
+import app.cloudspace.storage.BufferedRangeChannel
 import app.cloudspace.storage.EncryptedPart
 import java.io.EOFException
 import java.io.IOException
@@ -33,7 +34,7 @@ class SeekableStorageSource(private val owner:UUID, private val version:UUID, pr
       reader?.close()
       current=0
       val frame=part(number)
-      reader=frame.openPlainChannel(RangeChannel(frame.storedOffset,frame.storedLength,physical,owner,version,sign,access))
+      reader=frame.openPlainChannel(BufferedRangeChannel(frame.storedOffset,frame.storedLength,segment,::fetch))
       current=number
     }
     val amount=minOf(size,65536,(total-position).coerceAtMost(65536L).toInt(),partSize-(position%partSize).toInt())
@@ -49,28 +50,14 @@ class SeekableStorageSource(private val owner:UUID, private val version:UUID, pr
     } finally {output.fill(0)}
   }
   @Synchronized override fun close(){closed=true;try {reader?.close()} finally {reader=null;secret.fill(0)}}
-}
 
-private class RangeChannel(val base:Long,val length:Long,val total:Long,val owner:UUID,val version:UUID,val sign:(Boolean)->URL,val access:()->Unit):SeekableByteChannel {
-  private var pos=0L
-  private var open=true
-  override fun isOpen()=open
-  override fun close(){open=false}
-  override fun size()=length
-  override fun position()=pos
-  override fun position(n:Long):SeekableByteChannel {require(n>=0);pos=n;return this}
-  override fun truncate(size:Long):SeekableByteChannel=throw UnsupportedOperationException()
-  override fun write(src:ByteBuffer):Int=throw UnsupportedOperationException()
-  override fun read(dst:ByteBuffer):Int {
-    check(open);access()
-    if(!dst.hasRemaining())return 0
-    if(pos>=length)return -1
-    val bytes=ByteArray(minOf(length-pos,dst.remaining().toLong(),1048576L).toInt())
-    val first=base+pos
+  private fun fetch(first:Long,bytes:ByteArray) {
     val last=first+(bytes.size-1)
     var renew=false
     repeat(3) { attempt ->
+      access()
       val url=sign(renew)
+      renew=false
       BucketUrl.requireFile(url, owner, version)
       val conn=url.openConnection() as HttpsURLConnection
       try {
@@ -79,14 +66,14 @@ private class RangeChannel(val base:Long,val length:Long,val total:Long,val owne
         conn.setRequestProperty("Range","bytes=$first-$last")
         conn.setRequestProperty("Accept-Encoding","identity")
         val code=conn.responseCode
-        if(code in listOf(401,403) && !renew){renew=true;return@repeat}
+        if(code==401 || code==403){renew=true;return@repeat}
         if(code in 500..599 && attempt<2)return@repeat
-        if(code!=206 || conn.getHeaderField("Content-Range")!="bytes $first-$last/$total")throw IOException("Invalid media range")
+        if(code!=206 || conn.getHeaderField("Content-Range")!="bytes $first-$last/$physical")throw IOException("Invalid media range")
         conn.inputStream.use { input ->
           java.io.DataInputStream(input).readFully(bytes)
           if(input.read()!=-1) throw IOException("Excess range bytes")
         }
-        dst.put(bytes);pos+=bytes.size;return bytes.size
+        return
       } catch(e:java.net.SocketTimeoutException){if(attempt==2)throw e}
         catch(e:java.net.SocketException){if(attempt==2)throw e}
         catch(e:EOFException){if(attempt==2)throw e}

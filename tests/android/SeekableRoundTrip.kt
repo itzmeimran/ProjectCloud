@@ -1,6 +1,7 @@
 package app.projectcloud.media
 
 import app.cloudspace.storage.EncryptedPart
+import app.cloudspace.storage.BufferedRangeChannel
 import java.io.ByteArrayOutputStream
 import java.net.URL
 import java.net.URLStreamHandler
@@ -9,6 +10,9 @@ import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
 fun checkPlayerReads() {
+  check(BufferedRangeChannel.nextWindow(65536,65536,1000000L)==262144)
+  check(BufferedRangeChannel.nextWindow(65536,262144,5000000000L)==65536)
+  check(BufferedRangeChannel.nextWindow(1048576,1048576,1000000L)==2097152)
   val owner = UUID.randomUUID()
   val version = UUID.randomUUID()
   val key = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
@@ -52,6 +56,13 @@ fun checkPlayerReads() {
   }
   val target=ByteArray(2048)
   source().use { stream ->
+    var pos=0
+    while(pos<1048576) {
+      val count=stream.readAt(pos.toLong(),target,0,target.size)
+      check(count>0 && target.copyOf(count).contentEquals(plain.copyOfRange(pos,pos+count)))
+      pos+=count
+    }
+    check(requests<=7 && received<plain.size/2)
     for (offset in listOf(size-50, size, size+68000, 10, 66000)) {
       val read=stream.readAt(offset.toLong(),target,0,target.size)
       check(read>0 && target.copyOf(read).contentEquals(plain.copyOfRange(offset,offset+read)))

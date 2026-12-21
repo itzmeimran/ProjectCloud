@@ -3,6 +3,13 @@ import Module, { createRequire } from "node:module";
 import { mock, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 
+// Storage schedules a refresh, then the page loader schedules its read.
+// Let both timers run even when the machine is busy compiling.
+async function flushStorageRead() {
+  await wait(0);
+  await wait(0);
+}
+
 test("Storage, Duplicates and Home reuse the same account inventory until stale or invalidated", async () => {
   // Simulate a fresh screen mount each time, with no retained component state.
   let cleanup: (() => void) | undefined;
@@ -45,7 +52,7 @@ test("Storage, Duplicates and Home reuse the same account inventory until stale 
     };
     library.setLibraryOwner("alice");
     assert.equal(mount(), undefined);
-    await wait(20);
+    await flushStorageRead();
     assert.equal(mount()?.files[0].id, "alice");
     library.suspendLibrary();
     assert.equal(mount(), undefined, "the locked view cannot read private files");
@@ -59,16 +66,16 @@ test("Storage, Duplicates and Home reuse the same account inventory until stale 
     const time = Date.now() + 61000;
     mock.method(Date, "now", () => time);
     assert.equal(mount()?.files[0].id, "alice");
-    await wait(20);
+    await flushStorageRead();
     assert.deepEqual(reads, ["alice", "alice"]);
     library.invalidateLibrary();
     assert.equal(mount(), undefined);
-    await wait(20);
+    await flushStorageRead();
     library.suspendLibrary();
     library.setLibraryOwner("");
     library.setLibraryOwner("bob");
     assert.equal(mount(), undefined);
-    await wait(20);
+    await flushStorageRead();
     assert.equal(mount()?.files[0].id, "bob");
     assert.deepEqual(reads, ["alice", "alice", "alice", "bob"]);
   } finally {

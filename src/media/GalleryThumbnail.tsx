@@ -41,7 +41,9 @@ export function GalleryThumbnail({
   );
   const uploadedSource = upload?.file.owner === owner ? localUri(upload.file.uri) : undefined;
   const retain = remote && file.owner === account && !file.shared && !file.uri;
-  const key = JSON.stringify([
+  // A new local download or a published thumbnail changes the available sources,
+  // but an already rendered preview of this owned file is still valid.
+  const key = retain ? JSON.stringify([owner, file.id, file.modified, kind, edge]) : JSON.stringify([
     owner,
     file.id,
     file.modified,
@@ -54,6 +56,9 @@ export function GalleryThumbnail({
     canCreateVideoThumbnail,
     wifi,
   ]);
+  const identity = { owner, file: file.id, version: key };
+  const [retry, setRetry] = useState<string>();
+  const cached = retain ? pool.peek(identity, edge) : undefined;
   useEffect(() => {
     const engine = nativeMedia;
     if (
@@ -73,12 +78,14 @@ export function GalleryThumbnail({
         const local = source ?? (kind === "image" ? uploadedSource : undefined);
         if (local) {
           try {
-            return (await engine.thumbnail(owner, local, kind, edge)).uri;
+            return await engine.thumbnail(owner, local, kind, edge);
           } catch (error) {
             if (!remote || useMediaAccount.getState() !== owner) throw error;
           }
         }
         try {
+          if (retain && engine.fetchGalleryThumbnail)
+            return await engine.fetchGalleryThumbnail(owner, file.id, wifi, edge);
           return await engine.fetchThumbnail(owner, file.id, wifi);
         } catch (error) {
           if (!canCreateVideoThumbnail || useMediaAccount.getState() !== owner) throw error;
@@ -101,7 +108,7 @@ export function GalleryThumbnail({
           await engine.commitThumbnail(file.id, owner, thumbnail.uri, thumbnail.width, thumbnail.height, wifi)
             .catch(() => {});
         }
-        return thumbnail.uri;
+        return thumbnail;
       },
       (uri) => engine.release(owner, uri),
       retain,
@@ -115,9 +122,9 @@ export function GalleryThumbnail({
       active = false;
       lease.release();
     };
-  }, [source, uploadedSource, kind, owner, file.id, key, edge, remote, canCreateVideoThumbnail, wifi, retain]);
+  }, [source, uploadedSource, upload?.thumbnailVersion, kind, owner, file.id, key, edge, remote, canCreateVideoThumbnail, wifi, retain, retry]);
   const image =
-    loaded?.key === key
+    cached ? { uri: cached } : loaded?.key === key
       ? { uri: loaded.uri }
       : file.kind === "image" && (!source || !nativeMedia)
         ? picture(file)
@@ -125,6 +132,14 @@ export function GalleryThumbnail({
   return image ? (
     <Image
       source={image}
+      fadeDuration={retain ? 0 : undefined}
+      onError={() => {
+        // Android can reclaim a temporary file before its normal expiry.
+        if (!retain || retry === key || (!cached && loaded?.key !== key)) return;
+        pool.invalidate(owner, [file.id]);
+        setLoaded(undefined);
+        setRetry(key);
+      }}
       resizeMode={contain ? "contain" : "cover"}
       resizeMethod="resize"
       style={{ width: "100%", height: "100%", borderRadius: square ? 0 : 10 }}

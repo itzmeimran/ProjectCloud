@@ -8,6 +8,7 @@ foreach ($file in 'PartWorker.kt','Transfers.kt','TransferNotifications.kt','Upl
   Copy-Item "$storage/$file" $src.FullName
 }
 if ($Package -in 'app.cloudspace.live','app.cloudspace.playtest') {
+  Copy-Item "$storage/BufferedRangeChannel.java" $src.FullName
   Copy-Item "$repo/modules/cloud-media/android/src/storage/java/app/projectcloud/media/SeekableStorageSource.kt" $src.FullName
 }
 Copy-Item -LiteralPath $Source -Destination $src.FullName

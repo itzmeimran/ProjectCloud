@@ -85,4 +85,4 @@ No authenticated device session, email delivery, live provider transfer, deletio
 - [x] Password reset and subsequent login passed with a local mail catcher.
 - [x] The signup API rejected an uninvited request and consumed a valid invitation. Hosted registration was still invitation-only on 21 December.
 
-Preserve existing history, private server types, the 100 GB free allocation, the 100 MiB platform thumbnail budget and manual trash policy. Obtain review before live migrations, changes to storage limits or lifecycle, production key operations or existing-data backfills. Billing, automated moderation and visual redesign remain outside this phase.
+Preserve existing history, private server types, the 100 GB free allocation, the 100 MiB platform thumbnail budget and the approved 30-day Trash policy. Obtain review before live migrations, changes to storage limits or lifecycle, production key operations or existing-data backfills. Billing, automated moderation and visual redesign remain outside this phase.

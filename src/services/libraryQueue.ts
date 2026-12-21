@@ -6,6 +6,7 @@ import { api } from "./supabase";
 import { sourceGroups } from "../library/uploadMatches";
 
 export interface UploadProgress {
+  uploadedAt?: number;
   verifying?: boolean;
   id: string;
   account: string;
@@ -15,6 +16,7 @@ export interface UploadProgress {
   speed: number;
 }
 export interface QueueStatus {
+  uploadedAt?: number;
   uploadBatch?: string;
   generation?: number;
   direction: "upload" | "download";
@@ -273,6 +275,9 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
       backupVersion: s.backupVersion ?? job.file.backupVersion,
     },
     status: states[s.state],
+    uploadedAt: s.direction === "upload" && (s.state === "complete" || s.verifying)
+      ? s.uploadedAt ?? (job.file.id === s.version ? job.uploadedAt : undefined)
+      : undefined,
     generation: s.generation,
     error: undefined,
     speed: s.verifying || s.waitingFor ? 0 : s.speed,
@@ -289,6 +294,7 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
   // Preserve identity for unchanged snapshots so an idle queue costs no render or disk write.
   if (next.status === job.status && next.progress === job.progress && next.speed === job.speed &&
       next.transferredBytes === job.transferredBytes && next.generation === job.generation &&
+      next.uploadedAt === job.uploadedAt &&
       next.session === job.session && next.waitingFor === job.waitingFor && next.verifying === job.verifying &&
       next.error === job.error && next.file.id === job.file.id && next.file.size === job.file.size &&
       next.file.uri === job.file.uri && next.file.backupVersion === job.file.backupVersion &&

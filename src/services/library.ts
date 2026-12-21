@@ -75,10 +75,11 @@ const ownedScopes = new Set([
   "folder", "photos", "album", "screenshots", "favorite_photos", "recent_photos",
   "all", "favorites", "uploads", "recent",
 ]);
-const pages = new Map<string, { page: Page; expires: number; refresh: number }>();
+const photoScopes = new Set(["photos", "album", "screenshots", "favorite_photos", "recent_photos"]);
+const pages = new Map<string, { page: Page; expires: number; refresh: number; photo: boolean }>();
 function cachedPage(request: string) {
   const hit = pages.get(request);
-  return hit && hit.expires > Date.now() ? hit.page : undefined;
+  return hit && (hit.photo || hit.expires > Date.now()) ? hit.page : undefined;
 }
 const version = create(() => ({ value: 0, owner: "", refresh: 0, manual: 0, access: 0 }));
 type Totals = ReturnType<typeof storageTotals>;
@@ -108,9 +109,24 @@ export function setLibraryOwner(owner: string) {
   version.setState(s => ({ owner, value: s.value + 1 }));
 }
 export function invalidateLibrary() {
-  pages.clear();
+  invalidatePages();
+}
+function invalidatePages(removed: string[] = [], folderRemoved = false) {
+  // Keep owned photo results visible during revalidation. A deleted folder may
+  // contain descendants whose IDs are not in the current page.
+  const deleted = new Set(removed);
+  for (const [key, hit] of pages) {
+    if (!hit.photo || folderRemoved) {
+      pages.delete(key);
+      continue;
+    }
+    const entries = deleted.size ? hit.page.entries.filter(file => !deleted.has(file.id)) : hit.page.entries;
+    hit.page = { entries, offset: entries.length, more: hit.page.more };
+    hit.expires = 0;
+  }
   inventory = undefined;
-  galleryPool.clear();
+  if (folderRemoved) galleryPool.clear();
+  else if (removed.length) galleryPool.invalidate(cacheOwner, removed);
   version.setState(s => ({ value: s.value + 1 }));
 }
 export async function manage(command: Change, selected: Entry[] = []) {
@@ -163,7 +179,10 @@ export async function manage(command: Change, selected: Entry[] = []) {
       error.code === "23505" ? "That name already exists here." : error.message,
     );
   if(command.type==="purge" || command.type==="trash"){
-    await expireMedia(command.ids,selected.some(file=>file.kind==="folder"));
+    const folder = selected.some(file => file.kind === "folder");
+    invalidatePages(command.ids, folder);
+    await expireMedia(command.ids, folder);
+    return;
   }
   invalidateLibrary();
 }
@@ -192,7 +211,9 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
   const offset = position.key === key ? position.offset : 0;
   const sharedPage = ["received", "received_folder", "sent"].includes(query.scope);
   const browseRpc = sharedPage ? "cloud_shared_browse" : "cloud_browse";
-  const request = JSON.stringify([owner, revision, key, offset, infinite, limit]);
+  const photo = photoScopes.has(query.scope);
+  const pageKey = JSON.stringify([owner, key, offset, infinite, limit]);
+  const request = revision + ":" + pageKey;
   const cacheable = !!owner && ownedScopes.has(query.scope);
   const byAccess = query.scope === "recent" || query.scope === "recent_photos" || query.ordering === "Accessed";
   const [result, setResult] = useState<PageState<Page> & { request: string; appending?: boolean; manual: boolean }>();
@@ -204,7 +225,7 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
   useEffect(() => {
     if (!enabled || !owner || offline) return;
     const stamp = () => version.getState().refresh + (byAccess ? version.getState().access : 0);
-    const hit = cacheable ? pages.get(request) : undefined;
+    const hit = cacheable ? pages.get(pageKey) : undefined;
     const cached = retained.current?.request === request ? retained.current.page : hit?.page;
     const fresh = !!hit && hit.page === cached && hit.expires > Date.now() && hit.refresh === stamp();
     let readStamp = stamp();
@@ -229,16 +250,20 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
       }
       if (cacheable && !loading) {
         retained.current = page ? { request, page } : undefined;
-        if (!page) pages.delete(request);
+        if (!page) pages.delete(pageKey);
         else if (!error && page !== cached) {
-          pages.delete(request);
-          if (page.entries.length <= 250) pages.set(request, { page, expires: Date.now() + 30000, refresh: readStamp });
+          pages.delete(pageKey);
+          // Even after a long scroll, retain the first page for the next visit.
+          const saved = photo && page.entries.length > 250
+            ? { entries: page.entries.slice(0, limit), more: true, offset: limit }
+            : page;
+          if (saved.entries.length <= 250) pages.set(pageKey, { page: saved, expires: Date.now() + 30000, refresh: readStamp, photo });
           if (pages.size > 16) pages.delete(pages.keys().next().value!);
         }
       }
       setResult({ request, ...state, manual: manualRefresh.current });
     }
-    const options = { delay, keepPrevious: cacheable, cached, fresh };
+    const options = { delay, keepPrevious: cacheable, cached, fresh, revalidateOnOpen: photo };
     const feed = infinite ? watchScroll(read, publish, options) : undefined;
     scroll.current = feed;
     const loader = feed ?? watchPage<Page>(signal => read(offset, signal), publish, options);
@@ -256,12 +281,12 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
       manualRefresh.current = false;
       scroll.current = undefined;
     };
-  }, [key, request, enabled, owner, offset, delay, cacheable, revision, sharedPage, browseRpc, offline, infinite, limit, byAccess]);
+  }, [key, request, pageKey, photo, enabled, owner, offset, delay, cacheable, revision, sharedPage, browseRpc, offline, infinite, limit, byAccess]);
 
   const state = enabled && result?.request === request ? result : undefined;
   const current = offline
-    ? enabled && cacheable ? state?.page ?? pages.get(request)?.page : undefined
-    : state ? state.page : enabled ? cachedPage(request) : undefined;
+    ? enabled && cacheable ? state?.page ?? pages.get(pageKey)?.page : undefined
+    : state ? state.page : enabled ? cachedPage(pageKey) : undefined;
   async function selectAll(): Promise<Entry[]> {
     const items = new Map<string, Entry>();
     for (let start = 0; start < 500; start += 100) {

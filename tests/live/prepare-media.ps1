@@ -6,7 +6,8 @@ $stdlib=(Get-ChildItem $lib -Filter 'kotlin-stdlib-*.jar' | Select-Object -First
 $tink="$env:LOCALAPPDATA/CloudSpace/tink.jar"
 $cp="$Out;$stdlib;$tink"
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
-javac -cp $cp -d $Out "$root/tests/android/MediaDataSource.java" "$root/modules/cloud-storage/android/src/main/java/app/cloudspace/storage/EncryptedPart.java"
+$storage="$root/modules/cloud-storage/android/src/main/java/app/cloudspace/storage"
+javac -cp $cp -d $Out "$root/tests/android/MediaDataSource.java" "$storage/EncryptedPart.java" "$storage/BufferedRangeChannel.java"
 if($LASTEXITCODE){throw 'Java build failed'}
 java -Xmx384m -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath $cp -d $Out "$root/modules/cloud-storage/android/src/main/java/app/cloudspace/storage/BucketUrl.kt" "$root/modules/cloud-media/android/src/storage/java/app/projectcloud/media/SeekableStorageSource.kt"
 if($LASTEXITCODE){throw 'Kotlin build failed'}

@@ -15,6 +15,23 @@ test("storage counts images, other files and nested trash once, excluding folder
 });
 
 const entries = (...ids: string[]) => ids.map(id => ({ id }));
+test("returning to stale Photos shows cached tiles immediately and checks only the first page", async () => {
+  const starts: number[] = [];
+  let last: ScrollPage<{ id: string }> | undefined;
+  const feed = watchScroll(async start => {
+    starts.push(start);
+    return { entries: entries("new", "a"), more: true };
+  }, state => { last = state.page; }, {
+    keepPrevious: true, fresh: false, revalidateOnOpen: true,
+    cached: { entries: entries("a", "b", "c"), more: true, offset: 3, extended: true },
+  });
+  assert.deepEqual(last?.entries, entries("a", "b", "c"));
+  await wait(15);
+  assert.deepEqual(starts, [0]);
+  assert.deepEqual(last?.entries, entries("new", "a"));
+  feed.stop();
+});
+
 test("fresh cached photos skip the first read and can append on scroll", async () => {
   const starts: number[] = [];
   const feed = watchScroll(async start => {

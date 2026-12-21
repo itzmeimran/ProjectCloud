@@ -11,6 +11,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
   const requests: Record<string, unknown>[] = [];
   let waitingFor: "network" | "wifi" | "storage" | undefined;
   let verifying = false;
+  const uploadedAt = 1700000000000;
   let unreadable = false;
   let serverStatus = "running";
   const native = {
@@ -45,6 +46,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
               speed: 4,
               waitingFor,
               verifying,
+              uploadedAt: verifying ? uploadedAt : undefined,
             },
       );
     },
@@ -135,6 +137,8 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     waitingFor = "wifi";
     const verified = await readQueue(jobs[0]);
     assert.equal(verified.status, "Complete");
+    assert.equal(verified.uploadedAt, uploadedAt);
+    assert.equal((await restoreQueue("isolated-account", []))[0].uploadedAt, uploadedAt);
     assert.equal(verified.verifying, false);
     assert.equal(verified.waitingFor, undefined);
     waitingFor = undefined;
@@ -142,12 +146,14 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     unreadable = true;
     const recovered = await readQueue({ ...verified, status: "Running", verifying: true });
     assert.equal(recovered.status, "Complete");
+    assert.equal(recovered.uploadedAt, uploadedAt);
     unreadable = false;
     assert.equal((await restoreQueue("isolated-account", [verified]))[0].status, "Complete");
     verifying = false;
     const restored = await restoreQueue("isolated-account", jobs);
     assert.equal(restored.length, 2);
     assert.equal(restored[1].status, "Complete");
+    assert.equal(restored[1].uploadedAt, undefined);
     assert.equal(restored[1].file.id, "download-version");
     assert.equal(restored[1].transferredBytes, 720);
     // Only the media module may authorize a completed download for preview.

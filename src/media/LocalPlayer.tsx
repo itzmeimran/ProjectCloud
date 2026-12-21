@@ -15,6 +15,15 @@ export function LocalPlayer({ file, videoRef }: { file: Entry; videoRef?: React.
   const wifiOnly = useWorkspace((s) => s.prefs["Wi-Fi only"]);
   const source = playback(file);
   const [attempt, retry] = useState(0);
+  const [stalled, setStalled] = useState("");
+  const session = JSON.stringify([file.uri, attempt]);
+  if (stalled === session)
+    return (
+      <>
+        <Label>Video stopped loading. Check your connection and try again.</Label>
+        <Action icon={RotateCcw} title="Retry" onPress={() => retry(attempt + 1)} />
+      </>
+    );
   if (!source && account && file.owner && nativeMedia)
     return (
       <Action
@@ -28,7 +37,8 @@ export function LocalPlayer({ file, videoRef }: { file: Entry; videoRef?: React.
   if (!source) return <Label>Download the original to play this file.</Label>;
   return (
     <Playback
-      key={attempt}
+      key={session}
+      onStall={() => setStalled(session)}
       file={file}
       videoRef={videoRef}
       source={source}
@@ -40,29 +50,42 @@ function Playback({
   file,
   source,
   retry,
+  onStall,
   videoRef,
 }: {
   file: Entry;
   source: NonNullable<ReturnType<typeof playback>>;
   retry: () => void;
+  onStall: () => void;
   videoRef?: React.RefObject<VideoView | null>;
 }) {
   const account = useWorkspace((s) => s.mediaAccount);
   const identity = JSON.stringify([account, file.id, file.modified]);
+  const remoteVideo = file.kind === "video" && !!file.uri?.includes(".privateMedia/");
   const player = useVideoPlayer(source, (p) => {
     p.timeUpdateEventInterval = 1;
     p.bufferOptions = {
-      preferredForwardBufferDuration: file.kind === "audio" ? 30 : 12,
+      preferredForwardBufferDuration: file.kind === "audio" ? 30 : remoteVideo ? 20 : 12,
+      minBufferForPlayback: remoteVideo ? 1 : 2,
       maxBufferBytes:
         file.kind === "audio" ? 4 * 1024 * 1024 : 24 * 1024 * 1024,
       prioritizeTimeOverSizeThreshold: false,
     };
     p.staysActiveInBackground = file.kind === "audio";
     p.showNowPlayingNotification = file.kind === "audio";
+    if (remoteVideo) p.play();
   });
   const { status } = useEvent(player, "statusChange", {
     status: player.status,
   });
+  const buffering = status === "loading" || (remoteVideo && status === "idle");
+  const stalled = React.useRef(onStall);
+  useEffect(() => { stalled.current = onStall; }, [onStall]);
+  useEffect(() => {
+    if (!remoteVideo || !buffering) return;
+    const timer = setTimeout(() => stalled.current(), 30000);
+    return () => clearTimeout(timer);
+  }, [remoteVideo, buffering]);
   useEffect(() => {
     const unplug = nativeMedia?.addListener("audioDisconnected", () =>
       player.pause(),
@@ -100,8 +123,11 @@ function Playback({
     );
   return (
     <>
-      {status === "loading" && (
-        <ActivityIndicator accessibilityLabel="Buffering" />
+      {buffering && (
+        <View style={layout.row}>
+          <ActivityIndicator accessibilityLabel="Buffering" />
+          <Label muted size={13}>Buffering…</Label>
+        </View>
       )}
       {file.kind === "audio" && account && (
         <View style={{ height: 160, width: 160, alignSelf: "center" }}>
@@ -127,6 +153,9 @@ function Playback({
           borderRadius: 14,
         }}
       />
+      {remoteVideo && !buffering && (
+        <Label muted size={12} center>Original quality</Label>
+      )}
       <View style={layout.row}>
         <Action
           icon={Gauge}

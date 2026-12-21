@@ -1,5 +1,21 @@
 import type { Transfer } from "../services/workspace";
 
+export function uploadTime(uploadedAt: number | undefined, now: number) {
+  if (!uploadedAt || !Number.isFinite(uploadedAt)) return { label: "Uploaded" };
+  const elapsed = Math.max(0, now - uploadedAt);
+  if (elapsed < 1000) return { label: "Uploaded just now", refreshIn: 1000 - elapsed };
+  const [unit, name] = elapsed >= 86400000 ? [86400000, "day"] as const
+    : elapsed >= 3600000 ? [3600000, "hour"] as const
+    : elapsed >= 60000 ? [60000, "min"] as const
+    : [1000, "sec"] as const;
+  const count = Math.floor(elapsed / unit);
+  const suffix = count === 1 || name === "sec" ? "" : "s";
+  return {
+    label: `Uploaded ${count} ${name}${suffix} ago`,
+    refreshIn: unit - (elapsed % unit),
+  };
+}
+
 function isUpload(job: Transfer) {
   return job.direction === "Upload" && job.file.kind !== "folder";
 }

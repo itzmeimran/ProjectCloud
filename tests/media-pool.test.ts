@@ -3,6 +3,52 @@ import test from "node:test";
 import { ThumbnailPool } from "../src/media/thumbnailPool";
 import { GalleryPages } from "../src/media/gallery";
 const identity = { owner: "first", file: "file", version: "one" };
+test("a full Photos page survives navigation, additions and targeted deletion", async () => {
+  const pool = new ThumbnailPool();
+  const released: string[] = [];
+  let renders = 0;
+  const open = (file: string) => pool.acquire({ ...identity, file }, 128,
+    async () => ({ uri: file + "-" + ++renders, bytes: 50000 }), async uri => released.push(uri), true);
+  try {
+    const page = Array.from({ length: 100 }, (_, i) => open(String(i)));
+    await Promise.all(page.map(item => item.ready));
+    page.forEach(item => item.release());
+    await Promise.resolve();
+    assert.equal(pool.peek({ ...identity, file: "0" }, 128), "0-1");
+    assert.equal(pool.peek({ ...identity, owner: "other", file: "0" }, 128), undefined);
+    const next = [open("new"), ...page.map((_, i) => open(String(i)))];
+    await Promise.all(next.map(item => item.ready));
+    assert.equal(renders, 101);
+    pool.invalidate("first", ["0"]);
+    assert.equal(pool.peek({ ...identity, file: "0" }, 128), undefined);
+    next.forEach(item => item.release());
+    await Promise.resolve();
+    assert.deepEqual(released, ["0-1"]);
+    assert.ok(pool.peek({ ...identity, file: "1" }, 128));
+    assert.ok(pool.peek({ ...identity, file: "new" }, 128));
+  } finally { pool.clear(); }
+});
+
+test("a deleted photo cannot return from a pending render or displace its replacement", async () => {
+  const pool = new ThumbnailPool();
+  const released: string[] = [];
+  const dispose = async (uri: string) => released.push(uri);
+  let finish!: (uri: string) => void;
+  const old = pool.acquire(identity, 128, () => new Promise<string>(resolve => { finish = resolve; }), dispose, true);
+  await Promise.resolve();
+  pool.invalidate(identity.owner, [identity.file]);
+  const replacement = pool.acquire(identity, 128, async () => "new", dispose, true);
+  finish("old");
+  assert.equal(await old.ready, undefined);
+  assert.equal(await replacement.ready, "new");
+  old.release();
+  await Promise.resolve();
+  assert.deepEqual(released, ["old"]);
+  assert.equal(pool.peek(identity, 128), "new");
+  replacement.release();
+  pool.clear();
+});
+
 test("owned thumbnails stay warm across navigation and expire on cache invalidation", async () => {
   const pool = new ThumbnailPool();
   const released: string[] = [];

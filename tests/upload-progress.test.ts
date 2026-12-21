@@ -1,8 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { makeEntry } from "../src/library/model";
-import { uploadProgress, uploadSession } from "../src/library/uploadProgress";
+import { uploadProgress, uploadSession, uploadTime } from "../src/library/uploadProgress";
 import type { Transfer } from "../src/services/workspace";
+
+test("upload labels advance at the next second, minute, hour or day", () => {
+  const sent = 1700000000000;
+  const at = (elapsed: number) => uploadTime(sent, sent + elapsed);
+  assert.deepEqual(uploadTime(undefined, sent), { label: "Uploaded" });
+  assert.equal(at(-500).label, "Uploaded just now");
+  assert.equal(at(1000).label, "Uploaded 1 sec ago");
+  assert.deepEqual(at(59999), { label: "Uploaded 59 sec ago", refreshIn: 1 });
+  assert.deepEqual(at(60000), { label: "Uploaded 1 min ago", refreshIn: 60000 });
+  assert.equal(at(3599999).label, "Uploaded 59 mins ago");
+  assert.equal(at(3600000).label, "Uploaded 1 hour ago");
+  assert.deepEqual(at(86399999), { label: "Uploaded 23 hours ago", refreshIn: 1 });
+  assert.equal(at(86400000).label, "Uploaded 1 day ago");
+  assert.equal(at(172800000).label, "Uploaded 2 days ago");
+});
 
 function upload(id: number, changes: Partial<Transfer> = {}): Transfer {
   return {

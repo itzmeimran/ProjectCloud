@@ -11,7 +11,7 @@
 | Decision | Consequence |
 |---|---|
 | Existing MIME backfill | Requires pinned reads, decryption and a per-batch cost and rollback ledger. |
-| Physical naming, migration, lifecycle, automatic trash expiry | Can expose metadata, duplicate versions or delete data. Retain the mirror and manual trash policy pending approval. |
+| Physical naming, migration and lifecycle | Retain the mirror. The owner approved automatic expiry 30 days from each original Trash date on 2026-12-21, including existing items. Further lifecycle changes require review. |
 | Deleting existing production data | Requires item-specific authority. Disposable test permission covers only its own objects. |
 | Production root backup, restoration or rotation | Requires independent custody, recovery validation and historical key retention. |
 | Additional expensive video tests | Obtain a separate traffic estimate for other media workloads. |

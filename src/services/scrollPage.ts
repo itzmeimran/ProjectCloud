@@ -13,7 +13,7 @@ export function nearEnd(position: number, previous: number, visible: number, con
 export function watchScroll<T extends { id: string }>(
   read: (start: number, signal: AbortSignal) => Promise<ScrollPage<T>>,
   publish: (state: State<T>) => void,
-  options: { cached?: ScrollPage<T>; fresh?: boolean; delay?: number; retryDelay?: number; keepPrevious: boolean },
+  options: { cached?: ScrollPage<T>; fresh?: boolean; revalidateOnOpen?: boolean; delay?: number; retryDelay?: number; keepPrevious: boolean },
 ) {
   let current = options.cached;
   let operation: ReturnType<typeof watchPage> | undefined;
@@ -55,7 +55,7 @@ export function watchScroll<T extends { id: string }>(
     }, { cached: previous, keepPrevious: options.keepPrevious || append,
       delay: append ? 0 : options.delay, retryDelay: options.retryDelay });
   }
-  if (current && options.keepPrevious && (current.extended || options.fresh)) {
+  if (current && options.keepPrevious && (options.fresh || (current.extended && !options.revalidateOnOpen))) {
     // An owned list restored from the short-lived cache already has its first page.
     publish({ page: current, loading: false, error: "" });
   } else load(false);

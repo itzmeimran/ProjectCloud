@@ -40,7 +40,10 @@ class MediaProvider:ContentProvider() {
       private fun reader():SeekableStorageSource {
         media.access()
         check(grants[uri.lastPathSegment]===media)
-        return source ?: StorageGrant.open(media.subject.toString(),media.file.toString(),media::access).also {source=it}
+        return source ?: StorageGrant.open(media.subject.toString(),media.file.toString()) {
+          check(grants[uri.lastPathSegment]===media)
+          media.access()
+        }.also {source=it}
       }
       override fun onGetSize():Long = try {reader().size} catch(e:Exception){throw ErrnoException("size",OsConstants.EIO)}
       override fun onRead(offset:Long,size:Int,data:ByteArray):Int = try {

@@ -16,7 +16,8 @@ class StreamActivity : Activity(), SurfaceHolder.Callback, MediaController.Media
   private var player: MediaPlayer? = null
   private var source: android.media.MediaDataSource? = null
   private val worker = Executors.newSingleThreadExecutor()
-  private var epoch = 0
+  @Volatile private var epoch = 0
+  private val timeout = Runnable { failed() }
   private var ready = false
   private var position = 0
   private lateinit var surface: SurfaceView
@@ -43,7 +44,8 @@ class StreamActivity : Activity(), SurfaceHolder.Callback, MediaController.Media
   private fun prepare() {
     release()
     val ticket = epoch
-    status.text = "Loading…"
+    status.text = "Buffering…"
+    status.postDelayed(timeout, 30000)
     val id = intent.getStringExtra("item") ?: return finish()
     worker.execute {
       val result = runCatching {
@@ -52,7 +54,7 @@ class StreamActivity : Activity(), SurfaceHolder.Callback, MediaController.Media
         val wifiOnly=intent.getBooleanExtra("wifi",true)
         val network=requireNotNull(getSystemService(android.net.ConnectivityManager::class.java))
         StorageGrant.open(account,id) {
-          check(PrivatePlayback.epoch==sessionEpoch)
+          check(ticket==epoch && PrivatePlayback.epoch==sessionEpoch)
           if(wifiOnly) check(network.getNetworkCapabilities(network.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true)
         }
       }
@@ -66,13 +68,29 @@ class StreamActivity : Activity(), SurfaceHolder.Callback, MediaController.Media
           media.setDataSource(data)
           media.setDisplay(surface.holder)
           media.setOnPreparedListener {
+            if (ticket != epoch) return@setOnPreparedListener
+            status.removeCallbacks(timeout)
             ready = true
             status.text = ""
             if (position > 0) it.seekTo(position)
             it.start()
             controls.show()
           }
-          media.setOnErrorListener { _,_,_ -> failed(); true }
+          media.setOnInfoListener { _,what,_ ->
+            if (ticket == epoch && ready) when (what) {
+              MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                status.text = "Buffering…"
+                status.removeCallbacks(timeout)
+                status.postDelayed(timeout, 30000)
+              }
+              MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                status.text = ""
+                status.removeCallbacks(timeout)
+              }
+            }
+            false
+          }
+          media.setOnErrorListener { _,_,_ -> if (ticket == epoch) failed(); true }
           media.prepareAsync()
         } catch (e: Exception) { failed() }
       }
@@ -81,13 +99,18 @@ class StreamActivity : Activity(), SurfaceHolder.Callback, MediaController.Media
   private fun failed() { release(); status.text = "Playback unavailable. Tap to retry or download the original." }
   private fun release() {
     epoch++
+    status.removeCallbacks(timeout)
     if (ready) position = runCatching { player?.currentPosition ?: position }.getOrDefault(position)
     ready = false
     controls.hide()
-    player?.release()
+    val oldPlayer = player
+    val oldSource = source
     player = null
-    source?.close()
     source = null
+    // A stalled range may still own the source lock. Keep teardown off the UI thread.
+    if (oldPlayer != null || oldSource != null) worker.execute {
+      try { oldPlayer?.release() } finally { oldSource?.close() }
+    }
   }
   override fun surfaceCreated(holder: SurfaceHolder) = prepare()
   override fun surfaceChanged(holder: SurfaceHolder,format:Int,width:Int,height:Int) {}

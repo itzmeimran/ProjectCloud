@@ -449,7 +449,7 @@ export function Controls({
             onPress={() =>
               confirm(
                 "Move to trash?",
-                "You can restore these items from Trash.",
+                "You can restore these items from Trash for 30 days before they are permanently deleted.",
                 () => change({ type: "trash", ids }),
               )
             }

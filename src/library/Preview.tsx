@@ -174,7 +174,12 @@ export function Preview({ route, navigation }: Props<"Preview">) {
           {type && type + " · "}
           {formatSize(f.size)} · {new Date(f.modified).toLocaleDateString()}
         </Label>
-        {f.kind === "audio" || f.kind === "video" ? (
+        {f.kind === "video" && sourceFailed ? (
+          <>
+            <Label>Could not open the video stream.</Label>
+            <Action icon={RotateCcw} title="Retry" onPress={retrySource} />
+          </>
+        ) : f.kind === "audio" || f.kind === "video" ? (
           <LocalPlayer key={f.id} file={f} videoRef={video} />
         ) : (
           <View
@@ -238,7 +243,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
               onPress={() =>
                 confirm(
                   "Move to trash?",
-                  "You can restore this file from Trash.",
+                  "You can restore this file from Trash for 30 days before it is permanently deleted.",
                   () =>
                     manage({ type: "trash", ids: [f.id] }, [f])
                       .then(() => navigation.goBack())

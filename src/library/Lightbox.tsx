@@ -279,7 +279,7 @@ export function Lightbox({
                 onPress={() =>
                   confirm(
                     "Move to Trash?",
-                    "You can restore this photo from Trash.",
+                    "You can restore this photo from Trash for 30 days before it is permanently deleted.",
                     () =>
                       manage({ type: "trash", ids }, [file])
                         .then(() => navigation.goBack())

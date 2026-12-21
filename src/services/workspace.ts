@@ -33,6 +33,7 @@ export interface Transfer {
   speed?: number;
   measuredAt?: number;
   transferredBytes?: number;
+  uploadedAt?: number;
   verifying?: boolean;
   waitingFor?: keyof typeof networkWaitLabels;
   id: string;
@@ -349,7 +350,8 @@ export function observeSentUploads(account: string) {
     void commit(state => ({
       jobs: state.jobs.map(job => job.id === sample.id && job.direction === "Upload" &&
         job.status === "Running" && !job.verifying && (job.generation ?? 1) === sample.generation
-        ? { ...job, verifying: true, waitingFor: undefined, progress: 100, transferredBytes: sample.done,
+        ? { ...job, verifying: true, uploadedAt: sample.uploadedAt || Date.now(),
+            waitingFor: undefined, progress: 100, transferredBytes: sample.done,
             file: { ...job.file, size: sample.total }, speed: 0 }
         : job),
     })).catch(() => { /* Native status also restores this transition on the next poll. */ });

@@ -24,6 +24,7 @@ export type TransferStatus = {
   speed?: number;
   etaSeconds?: number | null;
   verifying?: boolean;
+  uploadedAt?: number;
   path?: string;
 };
 

@@ -28,7 +28,7 @@ import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../se
 import { ButtonSurface, Label, Action, layout, fonts, Sheet, report, useColors } from "../ui";
 import { chooseDocuments } from "./chooseDocuments";
 import { Import } from "./Import";
-import { uploadProgress } from "./uploadProgress";
+import { uploadProgress, uploadTime } from "./uploadProgress";
 import { type Entry } from "./model";
 import { useReducedMotion } from "./StorageRain";
 
@@ -324,6 +324,18 @@ function Progress({
     </View>
   );
 }
+function UploadTime({ uploadedAt }: { uploadedAt?: number }) {
+  const focused = useIsFocused();
+  const [now, setNow] = useState(Date.now);
+  const { label, refreshIn } = uploadTime(uploadedAt, now);
+  useEffect(() => {
+    if (!focused || !refreshIn) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, now + refreshIn - Date.now()));
+    return () => clearTimeout(timer);
+  }, [focused, now, refreshIn]);
+  return <Label muted size={12}>{label}</Label>;
+}
+
 const tabs = ["Active", "Uploaded", "Downloaded", "Failed"] as const;
 function tabFor(job: Transfer) {
   if (job.direction === "Upload" && (job.status === "Complete" || (job.status === "Running" && job.verifying))) return "Uploaded";
@@ -387,7 +399,11 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
             j.group?.name ??
             "All files"
           }
-        /> : <Label muted>{j.status === "Running" && j.verifying ? "Uploaded \u00B7 Verifying" : j.status === "Complete" ? (j.direction === "Upload" ? "Uploaded \u00B7 Verified" : "Downloaded") : j.status}</Label>}
+        /> : tab === "Uploaded" ? (
+          <UploadTime uploadedAt={j.uploadedAt} />
+        ) : (
+          <Label muted>{j.status === "Complete" ? "Downloaded" : j.status}</Label>
+        )}
         {j.status === "Failed" && <Label muted>{j.error}</Label>}
         <View
           style={[
@@ -524,7 +540,6 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
               </View>
               <Chevron size={16} color={c.muted} />
             </ButtonSurface>
-            {tab === "Uploaded" && children.some(j => j.verifying && j.status === "Running") && <Label muted>Verifying</Label>}
             {tab === "Active" && <Progress
               jobs={children.length ? children : rows}
               reduce={reduce}
