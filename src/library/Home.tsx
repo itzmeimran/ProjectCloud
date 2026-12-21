@@ -216,8 +216,8 @@ export function StorageCard({
   const available = useWorkspace(s => s.available);
   const plan = useWorkspace(s => s.plan);
   const { width, fontScale } = useWindowDimensions();
-  const diameter = Math.min(100, Math.round(width * 0.265));
-  const stack = width < 325 || fontScale > 1.35;
+  const diameter = Math.min(102, Math.round(width * 0.26));
+  const stack = width < 285 || fontScale > 1.35;
   const { categories, legend, used } = React.useMemo(() => {
     const owned = inventory ?? [];
     const live = new Set(activeFiles(owned));
@@ -242,7 +242,6 @@ export function StorageCard({
     return { categories, legend, used: committed };
   }, [inventory, committed, available, plan, c.line]);
   const total = categories.reduce((sum, category) => sum + category.bytes, 0);
-  const usedGB = used >= 1e9 ? (used / 1e9).toFixed(1) + " GB" : formatSize(used);
   const arcs = [];
   let angle = -Math.PI / 2;
   for (const category of categories) {
@@ -257,7 +256,7 @@ export function StorageCard({
     <View style={[styles.storage, { backgroundColor: c.card, borderColor: c.line }]}>
       <View style={layout.row}>
         <View style={{ flex: 1 }}><Label strong size={16}>Cloud storage</Label></View>
-        {storage && <ButtonSurface accessibilityLabel={label + " cloud storage"} onPress={storage} style={styles.manage}>
+        {storage && <ButtonSurface accessibilityLabel={label + " cloud storage"} onPress={storage} style={[styles.manage, styles.storageManage]}>
           <Text style={{ color: c.accent, fontFamily: fonts.bold, fontSize: 12 }}>{label}</Text>
           <ArrowRight size={15} color={c.accent} />
         </ButtonSurface>}
@@ -273,7 +272,7 @@ export function StorageCard({
             })}
           </Svg>
           <View style={[StyleSheet.absoluteFill, styles.chartCenter]}>
-            <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.heading, fontSize: diameter * 0.17 }}>{usedGB}</Text>
+            <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.heading, fontSize: diameter * 0.18 }}>{formatSize(used)}</Text>
             <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: c.muted, fontFamily: fonts.body, fontSize: 10 }}>used of {plan} GB</Text>
           </View>
         </View>
@@ -282,8 +281,8 @@ export function StorageCard({
             <View key={title} style={styles.legendItem}>
               <View style={[styles.dot, { backgroundColor: color }]} />
               <View style={{ flex: 1 }}>
-                <Label muted size={11} lines={1}>{title}</Label>
-                <Label strong size={12} lines={1}>{inventory || title === "Free" || title === "Reserved" || title === "Uncategorized" ? (bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : formatSize(bytes)) : "—"}</Label>
+                <Label muted size={11}>{title}</Label>
+                <Label strong size={12}>{inventory || title === "Free" || title === "Reserved" || title === "Uncategorized" ? formatSize(bytes) : "—"}</Label>
               </View>
             </View>
           ))}
@@ -300,12 +299,13 @@ const styles = StyleSheet.create({
   quickRow: { flexDirection: "row", gap: 4 },
   quickAction: { flex: 1, alignItems: "center", gap: 6 },
   tile: { width: 43, height: 43, borderRadius: 12, borderWidth: 1, justifyContent: "center", alignItems: "center" },
-  storage: { padding: 15, paddingBottom: 19, borderWidth: 1, borderRadius: 15, gap: 10 },
+  storage: { marginTop: 4, padding: 16, borderWidth: 1, borderRadius: 16, gap: 14 },
   manage: { minHeight: 30, flexDirection: "row", alignItems: "center", gap: 5 },
-  chartRow: { flexDirection: "row", alignItems: "center", gap: 16 },
+  storageManage: { minHeight: 36 },
+  chartRow: { flexDirection: "row", alignItems: "center", gap: 16, paddingBottom: 4 },
 
   chartCenter: { alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
-  legend: { flex: 1, flexDirection: "row", flexWrap: "wrap", rowGap: 10 },
-  legendItem: { width: "50%", flexDirection: "row", gap: 4, paddingRight: 4 },
+  legend: { flex: 1, flexDirection: "row", flexWrap: "wrap", rowGap: 12 },
+  legendItem: { width: "50%", flexDirection: "row", gap: 4 },
   dot: { width: 6, height: 6, borderRadius: 3, marginTop: 5 },
 });
