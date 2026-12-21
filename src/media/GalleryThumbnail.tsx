@@ -33,13 +33,22 @@ export function GalleryThumbnail({
     isPdf(file) ? "pdf" : file.kind;
   const remote =
     !!file.owner && !file.trashed && !file.deletionPending && owner === account;
+  const canCreateVideoThumbnail = remote && kind === "video" && file.owner === account;
+  const uploadedSource = useWorkspace((s) =>
+    canCreateVideoThumbnail ? localUri(s.jobs.find((job) =>
+      job.direction === "Upload" && job.status === "Complete" && job.file.id === file.id &&
+      job.file.owner === owner,
+    )?.file.uri) : undefined,
+  );
   const key = JSON.stringify([
     owner,
     file.id,
     file.modified,
     source,
+    uploadedSource,
     edge,
     remote,
+    canCreateVideoThumbnail,
     wifi,
   ]);
   useEffect(() => {
@@ -60,7 +69,30 @@ export function GalleryThumbnail({
       async () => {
         if (source)
           return (await engine.thumbnail(owner, source, kind, edge)).uri;
-        return engine.fetchThumbnail(owner, file.id, wifi);
+        try {
+          return await engine.fetchThumbnail(owner, file.id, wifi);
+        } catch (error) {
+          if (!canCreateVideoThumbnail || useMediaAccount.getState() !== owner) throw error;
+        }
+
+        let thumbnail = uploadedSource
+          ? await engine.thumbnail(owner, uploadedSource, "video", 512).catch(() => undefined)
+          : undefined;
+        if (!thumbnail) {
+          if (useMediaAccount.getState() !== owner) throw Error("Preview closed");
+          const original = engine.issueSource(owner, file.id, "video", wifi);
+          try {
+            thumbnail = await engine.thumbnail(owner, original, "video", 512);
+          } finally {
+            engine.releaseSource(original);
+          }
+        }
+        if (useMediaAccount.getState() === owner) {
+          // A thumbnail can still be displayed if cloud publication is unavailable.
+          await engine.commitThumbnail(file.id, owner, thumbnail.uri, thumbnail.width, thumbnail.height, wifi)
+            .catch(() => {});
+        }
+        return thumbnail.uri;
       },
       (uri) => engine.release(owner, uri),
     );
@@ -73,7 +105,7 @@ export function GalleryThumbnail({
       active = false;
       lease.release();
     };
-  }, [source, kind, owner, file.id, key, edge, remote, wifi]);
+  }, [source, uploadedSource, kind, owner, file.id, key, edge, remote, canCreateVideoThumbnail, wifi]);
   const image =
     loaded?.key === key
       ? { uri: loaded.uri }

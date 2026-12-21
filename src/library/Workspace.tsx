@@ -738,7 +738,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                     style={{
                       width: 75,
                       height: 75,
-                      backgroundColor: c.line,
+                      backgroundColor: c.tint,
                       overflow: "hidden",
                     }}
                   >
@@ -751,8 +751,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                         right: 0,
                         top: 0,
                         bottom: 0,
-                        backgroundColor: selected ? c.accent : "transparent",
-                        opacity: selected ? 0.35 : 1,
+                        backgroundColor: selected ? `${c.accent}59` : "transparent",
                         borderRightWidth: StyleSheet.hairlineWidth,
                         borderBottomWidth: StyleSheet.hairlineWidth,
                         borderColor: c.line,
@@ -847,6 +846,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                       minHeight: useGrid ? 44 : undefined,
                       aspectRatio: useGrid ? aspect : 1,
                       borderRadius: useGrid ? 0 : 10,
+                      borderBottomWidth: photo && useGrid ? StyleSheet.hairlineWidth : 0,
+                      borderBottomColor: c.line,
                       overflow: "hidden",
                     }}
                   >

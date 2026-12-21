@@ -8,7 +8,6 @@ import {
   BookOpen,
   Clock,
   CloudUpload,
-  Cloud,
   FileText,
   Globe,
   HardDrive,
@@ -137,12 +136,6 @@ export function Account({ go }: { go: (p: Destination) => void }) {
             {g.title === "Support" && (
               <>
                 {" "}
-                <Row
-                  grouped
-                  title="Replay onboarding"
-                  icon={Cloud}
-                  onPress={() => confirm("Replay onboarding?", "This will sign you out on this device.", () => auth.logout().catch(report))}
-                />
                 <Row
                   grouped
                   title="Log out"
