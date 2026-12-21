@@ -45,6 +45,25 @@ function bytes(n: number) {
 function sent(j: Transfer) {
   return j.transferredBytes ?? Math.floor((j.file.size * j.progress) / 100);
 }
+function timeLeft(remainingBytes: number, bytesPerSecond: number) {
+  const estimate = remainingBytes / bytesPerSecond;
+  if (bytesPerSecond <= 0 || !Number.isFinite(estimate) || estimate <= 0) return "0s left";
+  const seconds = Math.ceil(estimate);
+  const units = [
+    [86400, "d"],
+    [3600, "h"],
+    [60, "m"],
+    [1, "s"],
+  ] as const;
+  for (const [index, [size, suffix]] of units.entries()) {
+    if (seconds < size) continue;
+    const whole = Math.floor(seconds / size);
+    const next = units[index + 1];
+    const remainder = next ? Math.floor((seconds % size) / next[0]) : 0;
+    return `${whole}${suffix}${next && remainder ? ` ${remainder}${next[1]}` : ""} left`;
+  }
+  return "0s left";
+}
 function aggregate(jobs: Transfer[]) {
   const included = jobs.filter((j) => j.status !== "Cancelled");
   const total = included.reduce((n, j) => n + j.file.size, 0),
@@ -71,7 +90,11 @@ function aggregate(jobs: Transfer[]) {
         : total
           ? Math.floor((done * 100) / total)
           : 0,
-    speed: running.reduce((n, j) => n + (j.speed ?? 0), 0),
+    speed: running.reduce((n, j) => {
+      const rate = j.speed ?? 0;
+      return !j.waitingFor && !j.verifying && Number.isFinite(rate) && rate > 0 ? n + rate : n;
+    }, 0),
+    remaining: running.reduce((n, j) => n + (j.verifying ? 0 : Math.max(0, j.file.size - sent(j))), 0),
   };
 }
 function Meter({
@@ -215,7 +238,7 @@ function Progress({
       progress: sample.total ? Math.floor(100 * sample.done / sample.total) : 0 };
   });
   const c = useColors(),
-    { total, done, status, speed, percent } = aggregate(jobs);
+    { total, done, status, speed, percent, remaining } = aggregate(jobs);
   const active = status === "Running",
     dark = c.card !== "#ffffff",
     label =
@@ -240,6 +263,7 @@ function Progress({
     : undefined;
   const verifying = active && running.every(job => job.verifying);
   const transferring = active && !verifying && !waiting;
+  const waitingForConnection = waiting && running.some(job => job.waitingFor === "network" || job.waitingFor === "wifi");
   const WaitIcon = reason === "queue" ? Clock : WifiOff;
   const Icon = verifying
     ? Check
@@ -286,14 +310,12 @@ function Progress({
           <Label muted size={12}>{waiting}</Label>
         </View>
       )}
-      {(verifying || transferring) && (
+      {(verifying || transferring || waitingForConnection) && (
         <View style={{ alignItems: "flex-end" }}>
           <Label muted size={12}>
             {verifying
               ? "Verifying in the background. Files appear when ready."
-              : speed
-                ? bytes(Math.round(speed)) + "/s · " + Math.ceil((total - done) / speed) + "s left"
-                : "0 B/s"}
+              : `${bytes(Math.round(speed))}/s · ${timeLeft(remaining, speed)}`}
           </Label>
         </View>
       )}

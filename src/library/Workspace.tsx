@@ -258,6 +258,11 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   const compact = mode === "Compact list",
     mini = photo && compact,
     masonry = mode === "Masonry";
+  const photoDivider = {
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: c.card === "#ffffff" ? "#ffffff" : "#000000",
+  };
   const { width } = useWindowDimensions();
   const columns = mini
     ? Math.max(1, Math.floor((Math.min(width, 800) - 44) / 75))
@@ -743,20 +748,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                     }}
                   >
                     {mediaAccount && <GalleryThumbnail square file={f} owner={mediaAccount} edge={128} icon={<Icon color={c.accent} size={28}/>}/>}
-                    <View
-                      pointerEvents="none"
-                      style={{
-                        position: "absolute",
-                        left: 0,
-                        right: 0,
-                        top: 0,
-                        bottom: 0,
-                        backgroundColor: selected ? `${c.accent}59` : "transparent",
-                        borderRightWidth: StyleSheet.hairlineWidth,
-                        borderBottomWidth: StyleSheet.hairlineWidth,
-                        borderColor: c.line,
-                      }}
-                    />
+                    {selected && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `${c.accent}59` }]} />}
                     {(f.kind === "video" || selected) && (
                       <View
                         style={{
@@ -778,6 +770,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                         )}
                       </View>
                     )}
+                    <View pointerEvents="none" style={[StyleSheet.absoluteFill, photoDivider]} />
                   </ButtonSurface>
                 );
               }
@@ -846,8 +839,6 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                       minHeight: useGrid ? 44 : undefined,
                       aspectRatio: useGrid ? aspect : 1,
                       borderRadius: useGrid ? 0 : 10,
-                      borderBottomWidth: photo && useGrid ? StyleSheet.hairlineWidth : 0,
-                      borderBottomColor: c.line,
                       overflow: "hidden",
                     }}
                   >
@@ -863,6 +854,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                         {mark}
                       </View>
                     )}
+                    {photo && useGrid && <View pointerEvents="none" style={[StyleSheet.absoluteFill, photoDivider]} />}
                   </View>
                   {!mini && (
                     <View

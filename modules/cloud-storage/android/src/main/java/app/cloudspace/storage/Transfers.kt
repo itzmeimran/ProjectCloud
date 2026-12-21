@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.SystemClock
 import android.util.AtomicFile
 import androidx.work.*
 import org.json.JSONObject
@@ -25,12 +26,13 @@ object Transfers {
 
     // WorkManager calls the worker executor for each part. Excess work waits there
     // without consuming retry attempts or delaying the next available slot.
-    private const val uploadSlots = 20
-    internal val uploadExecutor = Executors.newFixedThreadPool(uploadSlots)
+    private const val photoUploadSlots = 20
+    private const val maxOtherUploadSlots = 2
+    internal val uploadExecutor = Executors.newFixedThreadPool(photoUploadSlots + maxOtherUploadSlots)
     internal val downloadExecutor = Executors.newFixedThreadPool(2)
 
     @Synchronized internal fun acquire(id: String) = running.add(id)
-    private data class Sample(val generation: Int, val done: Long, val speed: Long)
+    private data class Sample(val generation: Int, val done: Long, val speed: Long, val updatedAt: Long)
     private val progress = mutableMapOf<String, Sample>()
 
     @Volatile internal var onUploadProgress: ((Map<String, Any>) -> Unit)? = null
@@ -44,7 +46,7 @@ object Transfers {
     }
 
     @Synchronized internal fun reportProgress(id: String, generation: Int, done: Long, speed: Long) {
-        progress[id] = Sample(generation, done, speed)
+        progress[id] = Sample(generation, done, speed, SystemClock.elapsedRealtime())
     }
 
     @Synchronized internal fun notifyProgress(c: Context, id: String, generation: Int, done: Long) {
@@ -96,21 +98,33 @@ object Transfers {
 
     @Synchronized fun setConcurrency(c: Context, account: String, limit: Int) {
         require(limit in 1..4)
-        check(policies(c).edit().putInt("slots:$account", limit).commit())
+        check(policies(c).edit().putInt("slots:$account", limit.coerceAtMost(maxOtherUploadSlots)).commit())
         fillUploadSlots(c, account)
     }
 
     // Admission is persisted per file so multipart continuations retain their slot.
     private fun fillUploadSlots(c: Context, account: String) {
         val waiting = mutableListOf<Pair<String, JSONObject>>()
-        var available = policies(c).getInt("slots:$account", 2).coerceIn(1, 4)
+        var photoSlots = photoUploadSlots
+        var otherSlots = policies(c).getInt("slots:$account", maxOtherUploadSlots).coerceIn(1, maxOtherUploadSlots)
         for (dir in File(c.noBackupFilesDir, "transfers").listFiles().orEmpty()) {
             val job = runCatching { read(c, dir.name) }.getOrNull() ?: continue
             if (job.optString("account") != account || job.optString("direction") != "upload" ||
                 job.optString("state") != "running" || job.optBoolean("verifying")) continue
-            if (job.optBoolean("queued")) waiting.add(dir.name to job) else available--
+            when {
+                job.optBoolean("queued") -> waiting.add(dir.name to job)
+                job.optString("kind") == "image" -> photoSlots--
+                else -> otherSlots--
+            }
         }
-        for ((id, job) in waiting.sortedBy { it.second.getLong("queuedAt") }.take(available.coerceAtLeast(0))) {
+        for ((id, job) in waiting.sortedBy { it.second.getLong("queuedAt") }) {
+            if (job.optString("kind") == "image") {
+                if (photoSlots <= 0) continue
+                photoSlots--
+            } else {
+                if (otherSlots <= 0) continue
+                otherSlots--
+            }
             job.put("queued", false)
             save(c, id, job)
             try {
@@ -184,8 +198,10 @@ object Transfers {
         if (job.optString("direction") == "upload" && job.optString("state") == "running" &&
             !job.has("waitingFor") && !job.optBoolean("verifying")) {
             val sample = synchronized(this) { progress[id] }
-            if (sample != null && sample.generation == job.getInt("generation") && sample.done > job.getLong("done")) {
-                job.put("done", sample.done).put("speed", sample.speed)
+            job.put("speed", 0)
+            if (sample != null && sample.generation == job.getInt("generation")) {
+                if (sample.done > job.getLong("done")) job.put("done", sample.done)
+                if (SystemClock.elapsedRealtime() - sample.updatedAt <= 3000) job.put("speed", sample.speed)
             }
         }
         return job.toString()

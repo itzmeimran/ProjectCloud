@@ -18,6 +18,7 @@ export function ProfilePreferences({ page, navigation }: {
   const appearance = page === "Settings";
   const theme = useWorkspace(s => s.theme);
   const concurrency = useWorkspace(s => s.concurrency);
+  const videoAndFileConcurrency = concurrency === 1 ? 1 : 2;
   const prefs = useWorkspace(s => s.prefs);
   const folders = useWorkspace(s => s.galleryFolders);
   const account = useWorkspace(s => s.mediaAccount);
@@ -69,8 +70,8 @@ export function ProfilePreferences({ page, navigation }: {
         </View>
         {toggle("Animated background", "Animated background", true)}
         <ButtonSurface style={outline} onPress={() =>
-          workspace.preferences({ concurrency: concurrency % 4 + 1 }).catch(report)}>
-          <Label size={14} strong>Simultaneous uploads · {concurrency}</Label>
+          workspace.preferences({ concurrency: videoAndFileConcurrency === 1 ? 2 : 1 }).catch(report)}>
+          <Label size={14} strong>Simultaneous video and file uploads · {videoAndFileConcurrency}</Label>
         </ButtonSurface>
         {toggle("Wi-Fi only", "Wi-Fi only", true)}
       </> : <>
