@@ -355,7 +355,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
             j.group?.name ??
             "All files"
           }
-        /> : <Label muted>{j.status === "Running" && j.verifying ? "Uploaded � Verifying" : j.status === "Complete" ? (j.direction === "Upload" ? "Uploaded � Verified" : "Downloaded") : j.status}</Label>}
+        /> : <Label muted>{j.status === "Running" && j.verifying ? "Uploaded \u00B7 Verifying" : j.status === "Complete" ? (j.direction === "Upload" ? "Uploaded \u00B7 Verified" : "Downloaded") : j.status}</Label>}
         {j.status === "Failed" && <Label muted>{j.error}</Label>}
         <View
           style={[
