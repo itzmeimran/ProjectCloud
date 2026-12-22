@@ -38,8 +38,7 @@ try {
         $name = "ProjectCloud_v$($release.versionName).apk"
         $apk = Join-Path $output $name
         Copy-Item -LiteralPath (Join-Path $metadata.DirectoryName $release.outputFile) -Destination $apk
-        $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
-        Set-Content -LiteralPath "$apk.sha256" -Value "$hash  $name" -Encoding ASCII
+        & (Join-Path $PSScriptRoot 'write-apk-checksum.ps1') -Apk $apk
         Write-Output $apk
     } finally {
         Pop-Location
