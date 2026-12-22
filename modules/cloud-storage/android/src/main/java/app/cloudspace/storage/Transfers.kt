@@ -27,10 +27,8 @@ object Transfers {
 
     // WorkManager calls the worker executor for each part. Excess work waits there
     // without consuming retry attempts or delaying the next available slot.
-    // Each photo can hold an encrypted stream and several storage requests.
-    // Leave capacity for browsing, thumbnails and Android's UI under large imports.
-    private const val photoUploadSlots = 4
-    private const val maxOtherUploadSlots = 2
+    private const val photoUploadSlots = UploadSlots.PHOTO_LIMIT
+    private const val maxOtherUploadSlots = UploadSlots.OTHER_LIMIT
     internal val uploadExecutor = Executors.newFixedThreadPool(photoUploadSlots + maxOtherUploadSlots)
     internal val downloadExecutor = Executors.newFixedThreadPool(2)
 

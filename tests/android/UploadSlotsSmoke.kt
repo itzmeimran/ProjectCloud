@@ -21,7 +21,8 @@ fun main() {
     check(grant.forDownload("owner", true, "read", 100) == null)
     slots.download("d", "photo", false)
     check(!slots.hasDownload("d", "photo") && slots.localRemaining == 0)
-    val limit = 4
+    val limit = UploadSlots.PHOTO_LIMIT
+    check(limit == 20 && UploadSlots.OTHER_LIMIT == 2)
     val total = 774
     fun queue(id: String, photo: Boolean = true) = slots.update(id, photo, true, true, false)
     fun admit(id: String, photo: Boolean = true) {
@@ -37,10 +38,14 @@ fun main() {
     check(slots.active == limit && slots.queued == total - limit && slots.next(limit, 2) == null)
     queue("video", false)
     admit("video", false)
-    queue("document", false)
+    queue("second-video", false)
     check(slots.next(limit, 1) == null)
+    admit("second-video", false)
+    queue("document", false)
+    check(slots.active == 22 && slots.next(limit, UploadSlots.OTHER_LIMIT) == null)
+    slots.update("video", false, false, false, false)
     admit("document", false)
-    for (id in listOf("video", "document")) slots.update(id, false, false, false, false)
+    for (id in listOf("second-video", "document")) slots.update(id, false, false, false, false)
     // Pause and resume moves the waiting job to the back without duplicating it.
     slots.update("20", true, false, false, false)
     queue("20")

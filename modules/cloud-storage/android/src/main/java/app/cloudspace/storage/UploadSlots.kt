@@ -3,6 +3,11 @@ package app.cloudspace.storage
 // Rebuilt from durable job records once per account. All access is under the
 // Transfers monitor. A file being verified no longer occupies an upload slot.
 internal class UploadSlots {
+    companion object {
+        const val PHOTO_LIMIT = 20
+        const val OTHER_LIMIT = 2
+    }
+
     private class Lane {
         val waiting = linkedSetOf<String>()
         val active = mutableSetOf<String>()
