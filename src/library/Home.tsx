@@ -206,8 +206,9 @@ export function StorageCard({
   const committed = useWorkspace(s => s.consumed);
   const available = useWorkspace(s => s.available);
   const plan = useWorkspace(s => s.plan);
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const diameter = Math.min(108, Math.round(width * 0.26));
+  const stack = width < 285 || fontScale > 1.35;
   const numberSize = typeSize(Math.min(14, diameter * 0.16));
   const usage = React.useMemo(() => totals ?? (inventory && storageTotals(inventory)), [totals, inventory]);
   const breakdown = React.useMemo(() => {
@@ -221,7 +222,9 @@ export function StorageCard({
     };
     if (usage) for (const key of Object.keys(groups) as (keyof typeof groups)[]) groups[key].bytes = usage[key];
     const segments = Object.values(groups);
+    const known = segments.reduce((sum, group) => sum + group.bytes, 0);
     const reserved = Math.max(0, Math.round(plan * 1e9) - committed - available);
+    if (usage && committed > known) segments.push({ label: "Uncategorized", color: "#596680", bytes: committed - known, icon: File });
     if (reserved) segments.push({ label: "Reserved", color: "#ae7735", bytes: reserved, icon: Clock3 });
     segments.push({ label: "Free", color: c.line, bytes: available, icon: HardDrive });
     return segments;
@@ -246,9 +249,9 @@ export function StorageCard({
           <ArrowRight size={15} color={c.accent} />
         </ButtonSurface>}
       </View>
-      <View style={styles.chartRow}>
+      <View style={[styles.chartRow, stack && { flexDirection: "column" }]}>
         <View style={[styles.chart, { width: diameter, height: diameter }]}>
-          <Svg width={diameter} height={diameter} viewBox="0 0 102 102" accessibilityLabel={`Storage breakdown, ${formatSize(available)} free`}>
+          <Svg width={diameter} height={diameter} viewBox="0 0 102 102" accessibilityLabel={`Storage used by file type, ${formatSize(available)} free`}>
             <Circle cx={51} cy={51} r={46} stroke={c.line} strokeWidth={8} fill="none" />
             {arcs.map(({ label: key, color, bytes, start, sweep, end }) => {
               if (bytes === total) return <Circle key={key} cx={51} cy={51} r={46} stroke={color} strokeWidth={8} fill="none" />;
@@ -280,7 +283,7 @@ export function StorageCard({
             </View>
           </View>
         </View>
-        <View style={[styles.legend, dashboard && styles.dashboardLegend]}>
+        <View style={[styles.legend, dashboard && !stack && styles.dashboardLegend, stack && { width: "100%", flex: 0 }]}>
           {breakdown.map(({ label: title, color, bytes, icon: Icon }) => {
             const amount = usage || title === "Free" || title === "Reserved"
               ? formatSize(bytes)
