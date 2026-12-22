@@ -10,16 +10,14 @@ import {
   groups,
   sorts,
   photoSorts,
-  modes,
   FilterSheet,
   Tool,
   Options,
-  SizeSlider,
   empty,
   tomorrow,
   type Criteria,
-  type Mode,
 } from "./Browse";
+import { fileLayouts, mediaLayouts, selectedLayout, storedMode, waterfall } from "./browseLayouts";
 
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -72,7 +70,6 @@ import { ButtonSurface,
 } from "../ui";
 import { Entry, formatSize, isPdf } from "./model";
 import { Home, AddMode } from "./Home";
-import { imageAspect } from "./media";
 import { BrandMark } from "../BrandMark";
 import { Controls } from "./Controls";
 import { Account } from "../profile/Account";
@@ -92,12 +89,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   const browsing = focused && !queue && !account && tab !== "Profile";
   const c = useColors(),
     photo = tab === "Photos",
-    insets = useSafeAreaInsets(),
-    mode = useWorkspace((s) =>
-      photo
-        ? (s.photoMode ?? "Compact list")
-        : (s.fileMode ?? (s.grid ? "Medium grid" : "Detailed list")),
-    );
+    insets = useSafeAreaInsets();
   const [group, setGroup] = useState<(typeof groups)[number]>("Month");
   const [photoSort, setPhotoSort] = useState<(typeof photoSorts)[number]>();
   const [panel, show] = useState<"view" | "sort" | "filters" | "group" | "selection" | null>(
@@ -108,6 +100,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     kind: route.params.category ?? "All",
   });
   const { kind: filter, range, from, to, min, location } = criteria;
+  const media = photo || filter === "image" || filter === "video";
+  const mode = useWorkspace(s => selectedLayout(media, media ? s.photoMode : s.fileMode, s.grid));
   const count = Object.entries(criteria).filter(
     ([key, v]) => v !== empty[key as keyof Criteria] && v != null,
   ).length;
@@ -218,7 +212,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             : undefined,
       until_at: to != null ? new Date(tomorrow(to)).toISOString() : undefined,
     },
-    browsing, photo || tab === "Files" || tab === "Favorites", tab === "Home" ? 2 : photo && mode === "Compact list" ? 100 : 50,
+    browsing, photo || tab === "Files" || tab === "Favorites", tab === "Home" ? 2 : mode === "Compact thumbnails" ? 100 : 50,
   );
   const scrollY = useRef(0);
   const albumX = useRef(0);
@@ -266,9 +260,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       navigation.navigate("Preview", { id: f.id, kind: f.kind });
     }
   }
-  const compact = mode === "Compact list",
-    mini = photo && compact,
-    masonry = mode === "Masonry";
+  const mini = mode === "Compact thumbnails",
+    masonry = mode === "Waterfall",
+    useGrid = mode === "Folder view";
   const photoDivider = {
     borderRightWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -277,14 +271,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   const { width } = useWindowDimensions();
   const columns = mini
     ? Math.max(1, Math.floor((Math.min(width, 800) - 44) / 75))
-    : mode === "Small grid"
-      ? 4
-      : mode === "Medium grid"
-        ? 3
-        : mode === "Large grid" || masonry
-          ? 2
-          : 1;
-  const useGrid = columns > 1 || mode === "Single preview";
+    : useGrid || masonry ? 2 : 1;
+  const tileWidth = (Math.min(width, 800) - 44) / columns;
   const rows = useMemo(() => {
     const result: { label?: string; items: Entry[] }[] = [];
     const formatter = groupByDate ? new Intl.DateTimeFormat("en-US", group === "Year"
@@ -729,11 +717,11 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             )
           }
           renderItem={({ item: row, index }) => {
-            function cell(f: Entry) {
+            const tiles = masonry ? waterfall(row.items) : undefined;
+            function cell(f: Entry, aspect: number) {
               const Icon = kindIcons[f.kind],
                 selected = ids.includes(f.id),
                 image = f.kind === "image";
-              const aspect = image ? imageAspect(f) : undefined;
               const presentation = /\.pptx?$/i.test(f.name);
               const mark = (
                 <View
@@ -753,7 +741,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                   )}
                 </View>
               );
-              if (mini) {
+              if (media) {
 
                 return (
                   <ButtonSurface
@@ -767,13 +755,14 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                     }}
                     onPress={() => open(f)}
                     style={{
-                      width: 75,
-                      height: 75,
+                      width: "100%",
+                      aspectRatio: aspect,
+                      borderRadius: mini ? 0 : 10,
                       backgroundColor: c.tint,
                       overflow: "hidden",
                     }}
                   >
-                    {mediaAccount && <GalleryThumbnail square allowVideoGeneration={false} file={f} owner={mediaAccount} edge={128} icon={<Icon color={c.accent} size={28}/>}/>}
+                    {mediaAccount && <GalleryThumbnail square allowVideoGeneration={false} file={f} owner={mediaAccount} edge={mini ? 128 : 256} icon={<Icon color={c.accent} size={28}/>}/>}
                     {selected && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `${c.accent}59` }]} />}
                     {(f.kind === "video" || selected) && (
                       <View
@@ -802,7 +791,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               }
               const visual =
                 (image || f.kind==="video" || f.kind==="audio" || isPdf(f)) && mediaAccount ? (
-                  <GalleryThumbnail file={f} owner={mediaAccount} allowVideoGeneration={false} edge={mode==="Small grid"?128:256} icon={<Icon color={c.accent} size={28}/>}/>
+                  <GalleryThumbnail file={f} owner={mediaAccount} allowVideoGeneration={false} edge={useGrid ? 256 : 128} icon={<Icon color={c.accent} size={28}/>}/>
                 ) : (
                   <Icon
                     strokeWidth={1.65}
@@ -828,7 +817,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                   }}
                   onPress={() => open(f)}
                   style={{
-                    flexGrow: useGrid && !masonry ? 1 : 0,
+                    flexGrow: useGrid ? 1 : 0,
                     overflow: "hidden",
                     flexDirection: useGrid ? "column" : "row",
                     justifyContent: "center",
@@ -846,7 +835,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                     borderBottomRightRadius:
                       useGrid || index === rows.length - 1 ? 14 : 0,
                     paddingHorizontal: useGrid ? 0 : 10,
-                    minHeight: useGrid ? undefined : compact ? 48 : 63,
+                    minHeight: useGrid ? undefined : 48,
                     paddingVertical: useGrid ? 0 : 2,
                     gap: useGrid ? 0 : 10,
                   }}
@@ -861,9 +850,9 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                           : f.kind === "folder" && c.card === "#ffffff"
                             ? "#e1efff"
                             : c.tint,
-                      width: useGrid ? "100%" : compact ? 32 : 40,
+                      width: useGrid ? "100%" : 32,
                       minHeight: useGrid ? 44 : undefined,
-                      aspectRatio: useGrid ? aspect : 1,
+                      aspectRatio: useGrid ? 2 : 1,
                       borderRadius: useGrid ? 0 : 10,
                       overflow: "hidden",
                     }}
@@ -880,69 +869,53 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                         {mark}
                       </View>
                     )}
-                    {photo && useGrid && <View pointerEvents="none" style={[StyleSheet.absoluteFill, photoDivider]} />}
                   </View>
-                  {!mini && (
-                    <View
-                      style={[
-                        layout.row,
-                        {
-                          gap: 0,
-                          width: useGrid ? "100%" : undefined,
-                          flex: useGrid ? undefined : 1,
-                          paddingHorizontal: useGrid
-                            ? columns > 2
-                              ? 6
-                              : 10
-                            : 0,
-                          paddingVertical: useGrid ? (columns > 2 ? 6 : 9) : 0,
-                        },
-                      ]}
-                    >
-                      <View style={{ flex: 1, gap: 3 }}>
-                        <Label
-                          lines={1}
-                          size={columns === 4 ? 11 : useGrid ? 13 : 14}
-                          strong
-                        >
-                          {f.name}
-                        </Label>
-                        {f.sharingSummary && <Label size={11} muted lines={2}>{f.sharingSummary}</Label>}
-                        {!compact && (
-                          <Label lines={1} size={columns === 4 ? 10 : 11} muted>
-                            {f.kind === "folder"
-                              ? "Folder · " + (f.children ?? 0) + " items"
-                              : (presentation
-                                  ? "Presentation"
-                                  : f.kind === "image"
-                                    ? "Photo"
-                                    : f.kind[0].toUpperCase() +
-                                      f.kind.slice(1)) +
-                                " · " +
-                                formatSize(f.size)}
-                            {!useGrid &&
+                  <View
+                    style={[
+                      layout.row,
+                      {
+                        gap: 0,
+                        width: useGrid ? "100%" : undefined,
+                        flex: useGrid ? undefined : 1,
+                        paddingHorizontal: useGrid ? 10 : 0,
+                        paddingVertical: useGrid ? 9 : 0,
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <Label
+                        lines={1}
+                        size={useGrid ? 13 : 14}
+                        strong
+                      >
+                        {f.name}
+                      </Label>
+                      {f.sharingSummary && <Label size={11} muted lines={2}>{f.sharingSummary}</Label>}
+                      {useGrid && (
+                        <Label lines={1} size={11} muted>
+                          {f.kind === "folder"
+                            ? "Folder · " + (f.children ?? 0) + " items"
+                            : (presentation
+                                ? "Presentation"
+                                : f.kind === "image"
+                                  ? "Photo"
+                                  : f.kind[0].toUpperCase() +
+                                    f.kind.slice(1)) +
                               " · " +
-                                new Date(f.modified).toLocaleDateString(
-                                  "en-US",
-                                  {
-                                    month: "short",
-                                    day: "numeric",
-                                  },
-                                )}
-                          </Label>
-                        )}
-                      </View>
-                      {choosing && !useGrid && mark}
-                      {!choosing && !useGrid && (
-                        <Action plain iconOnly icon={Ellipsis} title={"Actions for " + f.name}
-                          onPress={() => {
-                            setIds([f.id]);
-                            setSheet("actions");
-                          }}
-                        />
+                              formatSize(f.size)}
+                        </Label>
                       )}
                     </View>
-                  )}
+                    {choosing && !useGrid && mark}
+                    {!choosing && !useGrid && (
+                      <Action plain iconOnly icon={Ellipsis} title={"Actions for " + f.name}
+                        onPress={() => {
+                          setIds([f.id]);
+                          setSheet("actions");
+                        }}
+                      />
+                    )}
+                  </View>
                 </ButtonSurface>
               );
             }
@@ -965,19 +938,17 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                   style={{
                     flexDirection: "row",
                     gap,
-                    marginBottom: useGrid ? gap : 0,
+                    marginBottom: useGrid || masonry ? gap : 0,
                   }}
                 >
                   {Array.from({ length: columns }, (_, i) => (
                     <View
                       key={i}
-                      style={mini ? { width: 75 } : { flex: 1, gap }}
+                      style={mini ? { width: tileWidth } : { flex: 1, gap }}
                     >
                       {row.items.map((f, k) =>
-                        (masonry
-                          ? Math.floor(k / Math.ceil(row.items.length / 2))
-                          : k % columns) === i
-                          ? cell(f)
+                        (tiles?.[k].column ?? k % columns) === i
+                          ? cell(f, tiles?.[k].aspect ?? 1)
                           : null,
                       )}
                     </View>
@@ -1091,8 +1062,8 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           dense
           title={
             panel === "view"
-              ? photo
-                ? "Photo layout"
+              ? media
+                ? "Photo and video layout"
                 : "File layout"
               : panel === "sort"
                 ? photo ? "Sort photos and videos" : "Sort files"
@@ -1101,39 +1072,25 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           close={() => show(null)}
         >
           <Options
-            items={panel === "view" ? modes : panel === "sort" ? photo
+            items={panel === "view" ? (media ? mediaLayouts : fileLayouts) : panel === "sort" ? photo
               ? collection === "Recent" ? ["Recently opened", ...photoSorts] : photoSorts
               : sorts : groups}
             selected={panel === "view" ? mode : panel === "sort" ? photo
               ? photoOrdering === "Accessed" ? "Recently opened" : photoOrdering
               : sort : group}
-            photo={photo}
             choose={(v) => {
               if (panel === "sort") {
                 if (photo) setPhotoSort(v === "Recently opened" ? undefined : v as (typeof photoSorts)[number]);
                 else setSort(v as typeof sort);
               }
               else if (panel === "group") setGroup(v as typeof group);
-              else
-                workspace
-                  .preferences(
-                    photo ? { photoMode: v as Mode } : { fileMode: v as Mode },
-                  )
-                  .catch(report);
+              else {
+                const value = storedMode[v as keyof typeof storedMode];
+                workspace.preferences(media ? { photoMode: value } : { fileMode: value }).catch(report);
+              }
               show(null);
             }}
           />
-          {panel === "view" && (
-            <SizeSlider
-              mode={mode}
-              choose={(v) => {
-                workspace
-                  .preferences(photo ? { photoMode: v } : { fileMode: v })
-                  .catch(report);
-                show(null);
-              }}
-            />
-          )}
         </Sheet>
       )}
     </SafeAreaView>

@@ -12,16 +12,7 @@ import {
 import { ButtonSurface, Label, Sheet, Field, Action, layout, useColors, fonts } from "../ui";
 import type { Entry, Kind } from "./model";
 
-export const modes = [
-  "Compact list",
-  "Detailed list",
-  "Small grid",
-  "Medium grid",
-  "Large grid",
-  "Single preview",
-  "Masonry",
-] as const;
-export type Mode = (typeof modes)[number];
+export type { Mode } from "./browseLayouts";
 export const sorts = ["Name", "Name descending", "Size", "Modified", "Created", "Oldest", "Accessed", "Type"] as const;
 export const photoSorts = ["Date taken (newest)", "Date taken (oldest)", "Largest first", "Smallest first", "Name A to Z", "Name Z to A"] as const;
 export const groups = ["Day", "Month", "Year"] as const;
@@ -47,12 +38,10 @@ export function Options({
   items,
   selected,
   choose,
-  photo = false,
 }: {
   items: readonly string[];
   selected: string;
   choose: (s: string) => void;
-  photo?: boolean;
 }) {
   const c = useColors();
   return (
@@ -81,92 +70,11 @@ export function Options({
               flex: 1,
             }}
           >
-            {photo && m === "Compact list" ? "Compact thumbnails" : m}
+            {m}
           </Text>
           {m === selected && <Check size={17} color={c.accent} />}
         </ButtonSurface>
       ))}
-    </View>
-  );
-}
-export function SizeSlider({
-  mode,
-  choose,
-}: {
-  mode: Mode;
-  choose: (m: Mode) => void;
-}) {
-  const [width, measure] = useState(1),
-    [drag, set] = useState<number>();
-  const c = useColors(),
-    index = modes.indexOf(mode),
-    value = drag ?? (index >= 2 && index <= 5 ? index - 2 : 2);
-  const at = (x: number) =>
-    Math.min(3, Math.max(0, Math.round((3 * x) / width)));
-  return (
-    <View style={{ marginTop: 10, marginBottom: 12 }}>
-      <Label strong size={12}>
-        Thumbnail size
-      </Label>
-      <View
-        accessibilityLabel="Thumbnail size"
-        accessibilityRole="adjustable"
-        accessibilityValue={{
-          min: 1,
-          max: 4,
-          now: value + 1,
-          text: modes[value + 2],
-        }}
-        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-        onAccessibilityAction={(e) =>
-          choose(
-            modes[
-              2 +
-                Math.min(
-                  3,
-                  Math.max(
-                    0,
-                    value + (e.nativeEvent.actionName === "increment" ? 1 : -1),
-                  ),
-                )
-            ],
-          )
-        }
-        onLayout={(e) => measure(e.nativeEvent.layout.width)}
-        onStartShouldSetResponder={() => true}
-        onResponderGrant={(e) => set(at(e.nativeEvent.locationX))}
-        onResponderMove={(e) => set(at(e.nativeEvent.locationX))}
-        onResponderRelease={(e) =>
-          choose(modes[at(e.nativeEvent.locationX) + 2])
-        }
-        onResponderTerminate={() => set(undefined)}
-        style={{ height: 54, justifyContent: "center", marginHorizontal: 7 }}
-      >
-        <View
-          pointerEvents="none"
-          style={{ backgroundColor: c.line, height: 7, borderRadius: 6 }}
-        >
-          <View
-            style={{
-              width: ((value / 3) * 100 + "%") as `${number}%`,
-              height: 7,
-              backgroundColor: "#087cff",
-              borderRadius: 6,
-            }}
-          />
-          <View
-            style={{
-              position: "absolute",
-              left: (width * value) / 3 - 8,
-              top: -4,
-              width: 16,
-              height: 16,
-              borderRadius: 8,
-              backgroundColor: "#087cff",
-            }}
-          />
-        </View>
-      </View>
     </View>
   );
 }
