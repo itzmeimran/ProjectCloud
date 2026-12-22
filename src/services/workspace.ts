@@ -4,7 +4,7 @@ import { observeUploadProgress, setTransferConcurrency, setTransferWifiOnly, set
 import * as library from "./library";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
 import type { Mode } from "../library/Browse";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { readWorkspace, writeWorkspace } from "./workspaceCache";
 import { create } from "zustand";
 import { Entry, Change } from "../library/model";
 import { AppState, Platform } from "react-native";
@@ -99,7 +99,6 @@ let nameVersion = 0;
 let checking: { ticket: number; task: Promise<void> } | undefined;
 let unlocked = "";
 let backgroundAt = 0;
-const cacheKey = (id: string) => "cloudspace.workspace." + id;
 const lockKey = (id: string) => "cloudspace.lock." + id;
 let transfers: BackgroundTransfers | undefined;
 // Keep the snapshot outside the UI store while locked. Only a verified
@@ -170,7 +169,7 @@ export const useWorkspace = create<Workspace>(() => ({
 let queue = Promise.resolve();
 
 // Files and unfinished local work are the user's only copy of the library index.
-// Keep session-derived identity, quota and MFA state out of AsyncStorage.
+// Keep session-derived identity, quota and MFA state out of local snapshots.
 function localData(snapshot: Snapshot, endingSession = false) {
   const { files, avatar, theme, grid, language, prefs, fileMode, photoMode } =
     snapshot;
@@ -206,10 +205,10 @@ function endSession() {
   if (!id) return queue;
   // Wait for an already-running write before stripping transient history.
   const cleanup = queue.then(async () => {
-    const raw = await AsyncStorage.getItem(cacheKey(id));
+    const raw = await readWorkspace(id);
     if (!raw) return;
     const saved = localData({ ...initial(), ...JSON.parse(raw) }, true);
-    await AsyncStorage.setItem(cacheKey(id), JSON.stringify(saved));
+    await writeWorkspace(id, JSON.stringify(saved));
   });
   queue = cleanup.catch(() => {
     useWorkspace.setState({
@@ -258,7 +257,7 @@ function commit(update: (current: Snapshot) => Partial<Snapshot>, persist = true
     if (persist) {
       if (changes.jobs) changes.notices = transferNotices(current, changes.jobs);
       const local = localData({ ...current, ...changes });
-      await AsyncStorage.setItem(cacheKey(id), JSON.stringify(local));
+      await writeWorkspace(id, JSON.stringify(local));
       if (generation !== version && suspended?.account === id) suspended.local = local;
     }
     if (version !== generation) return;
@@ -574,6 +573,7 @@ async function syncModes(account: string) {
 
 async function verifyAccount(ticket: number) {
   const nameAtStart = nameVersion;
+  let readingCache = false;
   try {
     const { session } = checked(await api.auth.getSession());
     if (ticket !== validation) return;
@@ -624,14 +624,18 @@ async function verifyAccount(ticket: number) {
     let saved: Partial<Snapshot> = {};
     let cloudAvatar = useWorkspace.getState().cloudAvatar;
     if (owner !== user.id) {
-      await queue;
-      if (ticket !== validation) return;
       if (suspended?.account === user.id) {
+        await queue;
+        if (ticket !== validation) return;
         saved = suspended.local;
         cloudAvatar = suspended.cloudAvatar;
       } else {
         cloudAvatar = undefined;
-        const raw = await AsyncStorage.getItem(cacheKey(user.id));
+        readingCache = true;
+        const restore = queue.then(() => ticket === validation ? readWorkspace(user.id) : null);
+        queue = restore.then(() => {}, () => {});
+        const raw = await restore;
+        readingCache = false;
         try {
           if (raw) saved = localData({ ...initial(), ...JSON.parse(raw) });
         } catch {
@@ -674,8 +678,9 @@ async function verifyAccount(ticket: number) {
     clear();
     useWorkspace.setState({
       ready: false,
-      failure:
-        "Couldn’t verify your session. Please try again.",
+      failure: readingCache
+        ? "Couldn’t open your saved workspace on this device. Check free space and retry."
+        : "Couldn’t verify your session. Please try again.",
     });
   }
 }

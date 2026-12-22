@@ -16,6 +16,16 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     },
   });
   const native = storage(secure);
+  const snapshots = new Map<string, string>();
+  let failWrite = false;
+  const cache = {
+    readWorkspace: async (id: string) => snapshots.get(id) ?? null,
+    readLegacyWorkspace: async (id: string) => plain.get("cloudspace.workspace." + id)!,
+    writeWorkspace: async (id: string, json: string) => {
+      if (failWrite) throw Error("Disk full");
+      snapshots.set(id, json);
+    },
+  };
   let credentialAccepted = true;
   let transition: (state: string) => void = () => {};
   const mocks: Record<string, unknown> = {
@@ -45,7 +55,15 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       setItemAsync: native.setItem,
       deleteItemAsync: native.removeItem,
     },
-    "@react-native-async-storage/async-storage": storage(plain),
+    "expo-modules-core": { requireOptionalNativeModule: () => cache },
+    "@react-native-async-storage/async-storage": {
+      ...storage(plain),
+      getItem: async (key: string) => {
+        const value = plain.get(key) ?? null;
+        if (value && value.length > 2 ** 21) throw Error("Row too big to fit into CursorWindow");
+        return value;
+      },
+    },
   };
   const loader = Module as unknown as {
     _load: (name: string, ...args: unknown[]) => unknown;
@@ -135,7 +153,20 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       "cloudspace.session",
       JSON.stringify({ ...session(), expires_at: 1 }),
     );
+    const key = "cloudspace.workspace.alice";
+    const large = JSON.stringify({jobs: [{ id: "pending", status: "Paused", file: {name: "x".repeat(2 ** 21)} }]});
+    plain.set(key, large);
+    plain.set("cloudspace.workspace.other", "untouched");
+    failWrite = true;
     await workspace.load();
+    assert.match(state().failure, /saved workspace/);
+    assert.equal(plain.get(key), large);
+    failWrite = false;
+    await workspace.load();
+    assert.equal(state().jobs[0].id, "pending");
+    assert.equal(snapshots.get("alice"), large);
+    assert.equal(plain.has(key), false);
+    assert.equal(plain.get("cloudspace.workspace.other"), "untouched");
     assert.equal(refreshes, 1);
     assert.equal(state().signedIn, true);
     const usersBefore = userChecks;
@@ -155,9 +186,8 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     assert.deepEqual(state().searches, []);
     await workspace.saveSearch("Trip");
     await workspace.preferences({ language: "English (India)" });
-    assert.ok(!JSON.stringify([...plain]).includes("synthetic-refresh"));
-    const key = "cloudspace.workspace.alice";
-    assert.ok(!plain.get(key)?.includes("alice@example.test"));
+    assert.ok(!JSON.stringify([...snapshots]).includes("synthetic-refresh"));
+    assert.ok(!snapshots.get("alice")?.includes("alice@example.test"));
     await auth.configureLock(0);
     let requestToken!: (event: { account: string }) => void;
     let renewed = 0;
@@ -195,12 +225,12 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       const beforeLock = cleared;
       const beforeSearches = state().searches;
       const beforeJobs = state().jobs;
-      const beforeSnapshot = plain.get(key);
+      const beforeSnapshot = snapshots.get("alice");
       transition("background");
       assert.equal(state().signedIn, false);
       assert.equal(state().cacheAccount, "alice");
       assert.deepEqual(state().searches, []);
-      assert.equal(plain.get(key), beforeSnapshot);
+      assert.equal(snapshots.get("alice"), beforeSnapshot);
       assert.equal(cleared, beforeLock);
       transition("active");
       await workspace.load();
@@ -226,7 +256,7 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       await assert.rejects(auth.unlock(), /verification was cancelled/);
       assert.equal(state().signedIn, false);
       assert.equal(state().cacheAccount, "alice");
-      assert.equal(plain.get(key), beforeSnapshot);
+      assert.equal(snapshots.get("alice"), beforeSnapshot);
       credentialAccepted = true;
       await auth.unlock();
       assert.equal(state().signedIn, true);
@@ -256,10 +286,10 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       assert.ok(cleared > 0);
     }
     // A pre-upgrade snapshot may include server-derived fields and completed jobs.
-    plain.set(
-      key,
+    snapshots.set(
+      "alice",
       JSON.stringify({
-        ...JSON.parse(plain.get(key)!),
+        ...JSON.parse(snapshots.get("alice")!),
         email: "alice@example.test",
         name: "Private name",
         notices: [{ text: "private alert" }],
@@ -268,7 +298,7 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     );
     await auth.logout();
     assert.equal(state().cacheAccount, undefined);
-    const saved = JSON.parse(plain.get(key)!);
+    const saved = JSON.parse(snapshots.get("alice")!);
     assert.equal(saved.email, undefined);
     assert.equal(saved.name, undefined);
     assert.deepEqual(saved.notices, []);
@@ -291,11 +321,10 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     assert.deepEqual(state().searches, []);
     assert.equal(state().language, "English");
     await workspace.preferences({ language: "English (UK)" });
-    const bobKey = "cloudspace.workspace.bob";
-    plain.set(
-      bobKey,
+    snapshots.set(
+      "bob",
       JSON.stringify({
-        ...JSON.parse(plain.get(bobKey)!),
+        ...JSON.parse(snapshots.get("bob")!),
         notices: [{ text: "private alert" }],
       }),
     );
@@ -303,7 +332,7 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     await workspace.load();
     assert.equal(state().signedIn, false);
     assert.equal(secure.has("cloudspace.session"), false);
-    assert.deepEqual(JSON.parse(plain.get(bobKey)!).notices, []);
+    assert.deepEqual(JSON.parse(snapshots.get("bob")!).notices, []);
   } finally {
     await api.auth.stopAutoRefresh();
     mock.restoreAll();

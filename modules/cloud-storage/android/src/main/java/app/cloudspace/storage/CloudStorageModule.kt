@@ -22,6 +22,18 @@ class CloudStorageModule : Module() {
         // Scanning imports can read entire files. Keep Expo's SecureStore queue free.
         val imports = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
         val transfers = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
+        // Restored only after the JS session, MFA, account and device-lock checks.
+        // Sign-out also needs access to strip history after credentials are cleared.
+        val snapshots = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
+        AsyncFunction("readWorkspace") { account: String ->
+            WorkspaceCache(context.noBackupFilesDir, account).read()
+        }.runOnQueue(snapshots)
+        AsyncFunction("readLegacyWorkspace") { account: String ->
+            WorkspaceCache(context.noBackupFilesDir, account).readLegacy(context.getDatabasePath("RKStorage"))
+        }.runOnQueue(snapshots)
+        AsyncFunction("writeWorkspace") { account: String, json: String ->
+            WorkspaceCache(context.noBackupFilesDir, account).write(json)
+        }.runOnQueue(snapshots)
         Events("uploadProgress", "transferSessionNeeded")
         OnCreate {
             BackgroundTransfers.refresh = { account ->
