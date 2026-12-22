@@ -34,6 +34,7 @@ internal fun prepareCommand(job: JSONObject, action: String, bulk: Boolean = fal
     if (bulk && action == "pause") job.put("batchPaused", true) else job.remove("batchPaused")
     job.put("state", state).put("generation", job.getInt("generation") + 1)
     job.remove("sourceUnavailable")
+    job.remove("needsSpace")
     job.remove("waitingSession")
     job.remove("storageRetry")
     job.remove("storageLimit")

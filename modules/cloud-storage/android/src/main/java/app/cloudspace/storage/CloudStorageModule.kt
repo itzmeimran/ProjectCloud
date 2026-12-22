@@ -34,7 +34,29 @@ class CloudStorageModule : Module() {
         AsyncFunction("writeWorkspace") { account: String, json: String ->
             WorkspaceCache(context.noBackupFilesDir, account).write(json)
         }.runOnQueue(snapshots)
-        Events("uploadProgress", "transferSessionNeeded")
+        val incoming = IncomingFiles()
+        Events("uploadProgress", "transferSessionNeeded", "filesShared")
+        OnNewIntent { intent ->
+            if (incoming.accept(intent)) sendEvent("filesShared", emptyMap<String, Any>())
+        }
+        AsyncFunction("incomingFiles") { account: String ->
+            requireAccount(account)
+            incoming.accept(appContext.currentActivity?.intent)
+            val selection = incoming.read(context)
+            requireAccount(account)
+            selection
+        }.runOnQueue(imports)
+        AsyncFunction("reconnectUpload") { account: String, target: String ->
+            requireAccount(account)
+            Transfers.reconnect(context, account, target)
+        }.runOnQueue(imports)
+        AsyncFunction("beginSelection") { account: String, raw: String ->
+            requireAccount(account)
+            Transfers.beginSelection(context, account, raw)
+        }.runOnQueue(imports)
+        AsyncFunction("finishSelection") { account: String, batch: String ->
+            Transfers.finishSelection(context, account, batch)
+        }.runOnQueue(imports)
         OnCreate {
             BackgroundTransfers.refresh = { account ->
                 sendEvent("transferSessionNeeded", mapOf("account" to account))
@@ -98,7 +120,7 @@ class CloudStorageModule : Module() {
             rows
         }.runOnQueue(imports)
         AsyncFunction("enqueue") { request: String -> requireAccount(org.json.JSONObject(request).getString("account")); Transfers.enqueue(context, request) }
-            .runOnQueue(transfers)
+            .runOnQueue(imports)
         AsyncFunction("waitingUploads") { account: String ->
             requireAccount(account)
             Transfers.waitingUploads(context, account)

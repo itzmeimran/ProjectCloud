@@ -208,6 +208,10 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
     }
 
     private fun upload() {
+        // The original grant can expire immediately after an external share.
+        // Always read the committed snapshot when one exists.
+        val input = UploadInput.staged(dir, job)?.let { Uri.fromFile(it) }
+            ?: if (job.has("source")) Uri.parse(job.getString("source")) else null
         if (job.optBoolean("retryUpload")) {
             if (job.optBoolean("requested")) {
                 when (api("status").getString("status")) {
@@ -216,7 +220,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                             .put("reserved",false).put("requested",false).put("verifying",false)
                         job.remove("pendingPut")
                         job.remove("pendingVerification")
-                        job.remove("sourceDigest")
+                        if (!job.has("localInput")) job.remove("sourceDigest")
                         job.remove("capturedAt")
                         job.remove("verifyDelay")
                     }
@@ -231,6 +235,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             job.remove("retryUpload")
             check(Transfers.checkpoint(c,id,job))
         }
+        val fresh = !job.optBoolean("reserved") && !job.optBoolean("requested")
         if (!job.optBoolean("reserved")) {
             // A pause can arrive after the server committed reserve but before its reply.
             if (job.optBoolean("requested") && api("status").getString("status")=="paused") {
@@ -244,7 +249,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 job.put("partSize", source.getInt("partSize")).put("segment", source.getInt("segment"))
                 source.getLong("total") to source.getString("sha256")
             } else {
-                val source = Uri.parse(job.getString("source"))
+                val source = requireNotNull(input)
                 try {
                     digest(c.contentResolver.openInputStream(source) ?: throw java.io.FileNotFoundException())
                 } catch (failure: Exception) {
@@ -258,7 +263,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             val fields = JSONObject().put("total",total).put("sha256",sha).put("protocol","staged-v1")
             for (k in listOf("parent","name","kind","partSize","segment")) fields.put(k,job.get(k))
             if (!job.has("capturedAt") && job.has("source")) {
-                val captured = captureTime(c, Uri.parse(job.getString("source")), job.getString("kind"))
+                val captured = captureTime(c, requireNotNull(input), job.getString("kind"))
                 job.put("capturedAt", captured ?: JSONObject.NULL)
             }
             if (!job.isNull("capturedAt")) fields.put("capturedAt", job.getLong("capturedAt"))
@@ -268,8 +273,10 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             job.put("reserved",true).put("total",total).put("count",manifest.getInt("count"))
             check(Transfers.checkpoint(c,id,job))
         }
-        val state = api("status")
-        when (state.getString("status")) {
+        // A new reservation already authorizes part one. Reconcile every
+        // subsequent attempt, including a lost reservation response.
+        val state = if (fresh) null else api("status")
+        when (state?.getString("status")) {
             "complete" -> {
                 job.put("state","complete").put("verifying",false)
                 return
@@ -280,7 +287,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 return
             }
         }
-        if (state.optBoolean("verifying")) {
+        if (state?.optBoolean("verifying") == true) {
             job.put("verifying",true)
             return
         }
@@ -344,7 +351,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 check(source.getString("owner") == job.optString("copyOwner", job.getString("account")) && lease.getString("owner") == job.getString("account"))
                 transport.copyPart(source, lease, n, staged, onProgress)
             } else {
-                transport.upload(job.getString("source"),spec,lease.getString("dek"),lease.getString("url"),staged,onProgress)
+                transport.upload(requireNotNull(input).toString(),spec,lease.getString("dek"),lease.getString("url"),staged,onProgress)
             }
             if (staged) {
                 // Advance the cursor only after the server has checked and assembled this part.

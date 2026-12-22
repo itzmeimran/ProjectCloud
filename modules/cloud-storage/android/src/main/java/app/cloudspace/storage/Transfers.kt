@@ -1,7 +1,6 @@
 package app.cloudspace.storage
 
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -86,6 +85,8 @@ object Transfers {
             throw e
         }
         val account = job.getString("account")
+        if (job.has("localInput") && job.optString("state") in listOf("complete", "cancelled"))
+            UploadInput.staged(directory(c, id), job)?.delete()
         indexes[account]?.let { index ->
             index.recordJob(id, job)
             BackgroundTransfers.update(account, index.localRemaining)
@@ -211,9 +212,53 @@ object Transfers {
             }
         }
     }
-    @Synchronized fun enqueue(c: Context, json: String): String {
+    // A flat picker/share selection can outlive its temporary grants. Journal
+    // the IDs before the first copy. Never reopen an unconfirmed URI after a
+    // process restart: any uncommitted rows become reconnectable failures.
+    private val openSelections = mutableSetOf<String>()
+    private fun journal(c: Context, account: String, batch: String) =
+        File(c.noBackupFilesDir, "upload-intake/${UUID.fromString(account)}/${UUID.fromString(batch)}.json")
+
+    @Synchronized fun beginSelection(c: Context, account: String, raw: String): String {
+        val batch = UUID.randomUUID().toString()
+        val rows = JSONArray(raw)
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            require(row.getString("account") == account && row.getString("direction") == "upload" && !row.has("copyFrom"))
+            row.put("intakeId", UUID.randomUUID().toString())
+        }
+        val record = AtomicFile(journal(c, account, batch))
+        record.baseFile.parentFile?.mkdirs()
+        val stream = record.startWrite()
+        try {
+            stream.write(rows.toString().toByteArray())
+            record.finishWrite(stream)
+        } catch (e: Exception) {
+            record.failWrite(stream)
+            throw e
+        }
+        openSelections.add(batch)
+        return JSONObject().put("batch", batch).put("ids", JSONArray((0 until rows.length()).map {
+            rows.getJSONObject(it).getString("intakeId")
+        })).toString()
+    }
+
+    @Synchronized fun finishSelection(c: Context, account: String, batch: String) {
+        openSelections.remove(batch)
+        val file = journal(c, account, batch)
+        if (!file.exists()) return
+        val rows = JSONArray(AtomicFile(file).readFully().toString(Charsets.UTF_8))
+        restoreSelection(rows, account, { id ->
+            val saved = record(c, id).baseFile
+            saved.exists() || File(saved.path + ".bak").exists()
+        }) { row -> enqueue(c, row.toString(), interrupted = true) }
+        file.delete()
+    }
+
+    fun enqueue(c: Context, json: String, interrupted: Boolean = false): String {
         val input = JSONObject(json)
-        val id = UUID.randomUUID().toString()
+        val id = if (input.has("intakeId")) UUID.fromString(input.getString("intakeId")).toString()
+            else UUID.randomUUID().toString()
         val direction = input.getString("direction")
         require(direction == "upload" || direction == "download")
         val account = UUID.fromString(input.getString("account")).toString()
@@ -233,27 +278,83 @@ object Transfers {
             } else {
                 val source = Uri.parse(input.getString("source"))
                 require(source.scheme == "file" || source.scheme == "content")
-                if (source.scheme == "content" && !(android.provider.DocumentsContract.isTreeUri(source) &&
+                val tree = !interrupted && source.scheme == "content" && android.provider.DocumentsContract.isTreeUri(source) &&
                     c.contentResolver.persistedUriPermissions.any { grant -> grant.isReadPermission &&
                         grant.uri.authority == source.authority && android.provider.DocumentsContract.isTreeUri(grant.uri) &&
-                        android.provider.DocumentsContract.getTreeDocumentId(grant.uri) == android.provider.DocumentsContract.getTreeDocumentId(source) })) {
-                    c.contentResolver.takePersistableUriPermission(source, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
+                        android.provider.DocumentsContract.getTreeDocumentId(grant.uri) == android.provider.DocumentsContract.getTreeDocumentId(source) }
                 job.put("source",source.toString())
+                val size = input.optLong("size")
+                if (size > 0) job.put("total", size)
+                if (interrupted) job.put("state", "failed").put("sourceUnavailable", true)
+                else if (!tree) {
+                    try {
+                        stageSource(c, id, job, source, size)
+                    } catch (failure: Exception) {
+                        // Keep this job recoverable, and continue with the other
+                        // files even if this provider revoked a temporary grant.
+                        job.put("state", "failed").put("sourceUnavailable", true)
+                        if (failure.message?.startsWith("Not enough free space") == true)
+                            job.put("needsSpace", true)
+                    }
+                }
             }
             job.put("name",input.getString("name"))
                 .put("kind",input.getString("kind")).put("parent",input.opt("parent") ?: JSONObject.NULL)
                 .put("partSize",input.optInt("partSize",32 * 1048576))
                 .put("segment",input.optInt("segment",1048576))
         }
-        if (direction == "upload") job.put("queued", true).put("queuedAt", System.currentTimeMillis())
-        directory(c,id).mkdirs()
-        save(c,id,job)
-        if (direction == "upload") {
-            fillUploadSlots(c, account)
-        } else schedule(c,id,job,ExistingWorkPolicy.REPLACE)
-        startTransfers(c, account)
+        if (direction == "upload") job.put("queued", job.getString("state") == "running").put("queuedAt", System.currentTimeMillis())
+        synchronized(this) {
+            directory(c,id).mkdirs()
+            if (input.has("intakeId")) {
+                val saved = record(c, id).baseFile
+                check(!saved.exists() && !File(saved.path + ".bak").exists())
+            }
+            if (job.has("localInput") && session?.accessTokenFor(UUID.fromString(account)) == null) {
+                UploadInput.staged(directory(c,id), job)?.delete()
+                error("Unlock the original account to continue.")
+            }
+            job.put("wifi", policies(c).getBoolean(account, job.getBoolean("wifi")))
+            save(c,id,job)
+            if (job.getString("state") == "failed") return id
+            if (direction == "upload") {
+                fillUploadSlots(c, account)
+            } else schedule(c,id,job,ExistingWorkPolicy.REPLACE)
+            startTransfers(c, account)
+        }
         return id
+    }
+
+    private fun stageSource(c: Context, id: String, job: JSONObject, uri: Uri, size: Long) {
+        UploadInput.stage(directory(c, id), job, size) {
+            c.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException()
+        }
+    }
+
+    // Stage outside the queue monitor, then recheck the durable generation
+    // before changing the original job. Never create a replacement job.
+    fun reconnect(c: Context, account: String, json: String): Boolean {
+        val target = JSONObject(json)
+        val id = UUID.fromString(target.getString("id")).toString()
+        val job = read(c, id)
+        if (!recoverable(job, target, account)) return false
+        val source = Uri.parse(target.getString("uri"))
+        require(source.scheme == "content")
+        stageSource(c, id, job, source, target.getLong("size"))
+        synchronized(this) {
+            val current = read(c, id)
+            if (!recoverable(current, target, account) || session?.accessTokenFor(UUID.fromString(account)) == null) {
+                UploadInput.staged(directory(c,id), job)?.delete()
+                return false
+            }
+            job.put("wifi", current.getBoolean("wifi"))
+            job.put("source", source.toString())
+            check(prepareCommand(job, "retry"))
+            save(c, id, job)
+            fillUploadSlots(c, account)
+            startTransfers(c, account)
+        }
+        return true
     }
 
     fun status(c: Context, id: String): String = describeStatus(c, read(c,id), id)
@@ -295,11 +396,21 @@ object Transfers {
     }
 
     @Synchronized fun list(c: Context, account: String): List<String> {
+        File(c.noBackupFilesDir, "upload-intake/${UUID.fromString(account)}").listFiles().orEmpty()
+            .filter { it.extension == "json" && it.nameWithoutExtension !in openSelections }
+            .forEach { finishSelection(c, account, it.nameWithoutExtension) }
         fillUploadSlots(c, account)
         startTransfers(c, account)
         return File(c.noBackupFilesDir,"transfers").listFiles().orEmpty().mapNotNull { dir ->
-            val job = runCatching { read(c,dir.name) }.getOrNull() ?: return@mapNotNull null
+            val job = runCatching { read(c,dir.name) }.getOrNull()
+            if (job == null) {
+                if (!File(dir, "job.json").exists() && !File(dir, "job.json.bak").exists()) UploadInput.sweep(dir, null)
+                return@mapNotNull null
+            }
             if (job.optString("account") != account) return@mapNotNull null
+            if (job.optString("state") in listOf("complete", "cancelled"))
+                UploadInput.staged(dir, job)?.delete()
+            if (job.optString("state") == "failed") UploadInput.sweep(dir, job)
             // A crash can persist job.json before WorkManager commits the request.
             if (job.optString("direction") == "upload" && job.optString("state") == "running")
                 restoreUpload(c, dir.name, job)

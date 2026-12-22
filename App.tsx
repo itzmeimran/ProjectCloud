@@ -18,6 +18,7 @@ import { Access } from "./src/access/Access";
 import { StartupSplash } from "./src/access/StartupSplash";
 import { getProfilePhoto, photoUrlLifetime } from "./src/profile/profilePhoto";
 import { Workspace } from "./src/library/Workspace";
+import { IncomingUploads } from "./src/library/RecoverUploads";
 import { useReducedMotion } from "./src/library/StorageRain";
 import { Preview } from "./src/library/Preview";
 import { Billing } from "./src/profile/Billing";
@@ -294,6 +295,7 @@ function Shell() {
         importantForAccessibility={showingSplash ? "no-hide-descendants" : "auto"}
       >
         {navigation}
+        {!showingSplash && signed && mediaAccount && <IncomingUploads key={mediaAccount} account={mediaAccount} />}
       </View>
       {showingSplash && (
         <View style={StyleSheet.absoluteFill}>

@@ -28,6 +28,7 @@ import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../se
 import { ButtonSurface, Label, Action, confirm, layout, fonts, Sheet, report, useColors } from "../ui";
 import { chooseDocuments } from "./chooseDocuments";
 import { Import } from "./Import";
+import { RecoverUploads } from "./RecoverUploads";
 import { uploadBatches, uploadProgress, uploadTime, type BatchAction } from "./uploadProgress";
 import { type Entry } from "./model";
 import { useReducedMotion } from "./StorageRain";
@@ -315,7 +316,7 @@ function Progress({
               ? "Verifying in the background. Files appear when ready."
               : waitingForConnection ? "Waiting for connection"
               : remaining === 0 && total > 0 ? "Finalizing transfer…"
-              : speed > 0 ? `${bytes(Math.round(speed))}/s · ${timeLeft(remaining, speed)}`
+              : speed > 0 ? `${bytes(Math.round(speed))}/s${label === "uploaded" ? " avg · 10s" : ""} · ${timeLeft(remaining, speed)}`
               : live && reading && !reading.measuring ? "Waiting for upload progress…"
               : "Calculating speed…"}
           </Label>
@@ -347,6 +348,7 @@ function tabFor(job: Transfer) {
 export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) => void }) {
   const c = useColors(),
     jobs = useWorkspace((s) => s.jobs),
+    account = useWorkspace((s) => s.mediaAccount),
     files = useWorkspace((s) => s.files),
     reduce = useReducedMotion();
   const [expanded, set] = useState<string[]>([]),
@@ -507,6 +509,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
               </ButtonSurface>
             ))}
           </ScrollView>
+          {tab === "Failed" && account && <RecoverUploads key={account} account={account} />}
           {showProgress && (
             <View style={card}>
               <Label strong>{overall.active ? "Overall progress" : "Last upload batch"}</Label>

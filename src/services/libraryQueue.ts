@@ -5,6 +5,7 @@ import { sharedDetail } from "./sharing";
 import { api } from "./supabase";
 import { sourceGroups } from "../library/uploadMatches";
 import type { BatchAction, BatchResult } from "../library/uploadProgress";
+import type { RecoveryMatch } from "../library/uploadRecovery";
 
 export interface UploadProgress {
   uploadedAt?: number;
@@ -17,9 +18,12 @@ export interface UploadProgress {
   speed: number;
 }
 export interface QueueStatus {
+  localInput?: string;
+  sourceDigest?: string;
   selection?: string;
   batchPaused?: boolean;
   sourceUnavailable?: boolean;
+  needsSpace?: boolean;
   uploadedAt?: number;
   uploadBatch?: string;
   generation?: number;
@@ -40,6 +44,9 @@ export interface QueueStatus {
   speed?: number;
 }
 interface NativeQueue {
+  beginSelection?(account: string, rows: string): Promise<string>;
+  finishSelection?(account: string, batch: string): Promise<void>;
+  reconnectUpload?(account: string, target: string): Promise<boolean>;
   commandUploads?(account: string, targets: string, action: BatchAction): Promise<string>;
   addListener?(name: "uploadProgress", listener: (sample: UploadProgress) => void): { remove(): void };
   setConcurrency?(account: string, limit: number): Promise<void>;
@@ -148,6 +155,15 @@ export async function enqueue(
   // selection its own controls, even when a previous import is still running.
   const selection = direction === "Upload" && !files[0]?.backupVersion ? newId() : undefined;
   let accepted = 0;
+  let intake: { batch: string; ids: string[] } | undefined;
+  if (direction === "Upload" && !copy && files.length > 1 && native.beginSelection && native.finishSelection &&
+      files.every(file => file.kind !== "folder" && file.uri)) {
+    intake = JSON.parse(await native.beginSelection(account, JSON.stringify(files.map(file => ({
+      direction: "upload", account, wifi, selection, uploadBatch, parent: file.parent ?? null,
+      name: file.name, kind: file.kind, source: file.uri, size: file.size,
+      requiresCharging: file.backupWhileCharging, backupVersion: file.backupVersion,
+    })))));
+  }
   try {
     for (const file of files) {
       const parent = parents.get(file.parent ?? "") ?? file.parent;
@@ -170,6 +186,7 @@ export async function enqueue(
               direction: "upload",
               uploadBatch,
               selection,
+              ...(!copy ? { size: file.size } : {}),
               requiresCharging: file.backupWhileCharging,
               backupVersion: file.backupVersion,
               ...(copy ? { copyFrom: file.id, ...(file.shared === "with" ? { copyOwner: file.owner } : {}) } : { source: file.uri }),
@@ -179,7 +196,7 @@ export async function enqueue(
             }
           : { direction: "download", version: file.id };
       const id = await native.enqueue(
-        JSON.stringify({ ...details, account, wifi }),
+        JSON.stringify({ ...details, account, wifi, intakeId: intake?.ids[accepted] }),
       );
       accepted++;
       await remember({ id, file, direction, selection, progress: 0, status: "Running",
@@ -190,6 +207,8 @@ export async function enqueue(
       (accepted ? accepted + " transfer(s) queued. " : "") +
         (e instanceof Error ? e.message : "Transfer unavailable."),
     );
+  } finally {
+    if (intake) await native.finishSelection!(account, intake.batch);
   }
 }
 async function statusFor(native: NativeQueue, id: string): Promise<QueueStatus | null> {
@@ -277,9 +296,12 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
     session: s.uploadBatch ?? job.session,
     selection: s.selection ?? job.selection,
     batchPaused: s.batchPaused,
+    hasSnapshot: !!s.localInput,
+    hasDigest: !!s.sourceDigest,
     file: {
       ...job.file,
       id: s.version,
+      parent: s.direction === "upload" && s.parent !== undefined ? s.parent : job.file.parent,
       owner: s.direction === "upload" ? s.account : job.file.owner ?? s.account,
       size: s.total || job.file.size,
       uri: s.direction === "download" ? undefined : s.source ?? job.file.uri,
@@ -290,8 +312,10 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
       ? s.uploadedAt ?? (job.file.id === s.version ? job.uploadedAt : undefined)
       : undefined,
     generation: s.generation,
-    error: s.state === "failed" && s.sourceUnavailable
-      ? "Android couldn’t open the original file. Restore access to it, then tap Retry."
+    error: s.state === "failed" && s.needsSpace
+      ? "Not enough phone storage. Free space, then reconnect the original."
+      : s.state === "failed" && s.sourceUnavailable
+      ? "Android couldn’t open the original file. Choose the originals above to recover failed uploads."
       : undefined,
     speed: s.verifying || s.waitingFor ? 0 : s.speed,
     waitingFor: s.state === "running" ? s.waitingFor : undefined,
@@ -309,6 +333,7 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
       next.transferredBytes === job.transferredBytes && next.generation === job.generation &&
       next.uploadedAt === job.uploadedAt &&
       next.session === job.session && next.selection === job.selection && next.batchPaused === job.batchPaused &&
+      next.hasSnapshot === job.hasSnapshot && next.hasDigest === job.hasDigest && next.file.parent === job.file.parent &&
       next.waitingFor === job.waitingFor && next.verifying === job.verifying &&
       next.error === job.error && next.file.id === job.file.id && next.file.size === job.file.size &&
       next.file.uri === job.file.uri && next.file.backupVersion === job.file.backupVersion &&
@@ -372,4 +397,14 @@ export async function controlUploads(account: string, jobs: Transfer[], action: 
   if (!native.commandUploads) throw Error("Update the Android app to manage a batch.");
   const targets = jobs.map(job => ({ id: job.id, generation: job.generation ?? 1 }));
   return JSON.parse(await native.commandUploads(account, JSON.stringify(targets), action));
+}
+
+export async function reconnectUpload(account: string, { job, file }: RecoveryMatch) {
+  const native = queue();
+  if (!native.reconnectUpload) throw Error("Install the updated Android app to reconnect files.");
+  return native.reconnectUpload(account, JSON.stringify({
+    id: job.id, generation: job.generation ?? 1, original: job.file.uri,
+    version: job.file.id, name: job.file.name, parent: job.file.parent ?? null,
+    uri: file.uri, size: file.size,
+  }));
 }

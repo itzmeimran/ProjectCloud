@@ -75,4 +75,50 @@ fun main() {
         check(!batchEligible(protected, "owner", 1, "cancel"))
     }
     println("901 batch pauses, restores, resumes and local cancellations passed")
+
+    val dir = java.nio.file.Files.createTempDirectory("upload-intake-test").toFile()
+    val committed = List(1001) { index ->
+        val row = upload()
+        val bytes = index.toString().toByteArray()
+        UploadInput.stage(dir, row, bytes.size.toLong()) { bytes.inputStream() }
+        row.toString()
+    }
+    committed.forEachIndexed { index, raw ->
+        val copy = requireNotNull(UploadInput.staged(dir, JSONObject(raw)))
+        check(copy.readText() == index.toString())
+        check(copy.delete())
+    }
+    val failed = upload().put("state", "failed").put("parent", JSONObject.NULL)
+        .put("name", "fixture").put("version", "v1").put("total", 4).put("done", 2).put("next", 2)
+    val target = JSONObject(failed.toString()).put("original", failed.getString("source")).put("size", 4)
+    check(recoverable(failed, target, "owner"))
+    check(!recoverable(failed, target, "other"))
+    for ((key, value) in listOf("parent" to "changed", "version" to "v2", "size" to 10, "generation" to 2))
+        check(!recoverable(failed, JSONObject(target.toString()).put(key, value), "owner"))
+    val hashed = JSONObject(failed.toString())
+    UploadInput.stage(dir, hashed, 4) { "test".byteInputStream() }
+    failed.put("sourceDigest", hashed.getString("sourceDigest"))
+    check(requireNotNull(UploadInput.staged(dir, hashed)).delete())
+    check(runCatching { UploadInput.stage(dir, failed, 4) { "edit".byteInputStream() } }.isFailure)
+    check(runCatching { UploadInput.stage(dir, failed, 4) { "abc".byteInputStream() } }.isFailure)
+    check(runCatching { UploadInput.stage(dir, failed, Long.MAX_VALUE) { error("should not open") } }.exceptionOrNull() is IOException)
+    check(!failed.has("localInput") && dir.listFiles()!!.isEmpty())
+    UploadInput.stage(dir, failed, 4) { "test".byteInputStream() }
+    check(prepareCommand(failed, "retry"))
+    check(!recoverable(failed, target, "owner"))
+    check(failed.getString("version") == "v1" && failed.getInt("next") == 2 && failed.getLong("done") == 2L)
+    check(requireNotNull(UploadInput.staged(dir, failed)).delete() && dir.delete())
+    println("1001 staged inputs survived metadata reload. Changed content, stale retries and low space rejected")
+    val intake = org.json.JSONArray(List(1250) { upload().put("intakeId", "id-$it") }).toString()
+    val saved = (0 until 806).map { "id-$it" }.toMutableSet()
+    val missing = mutableListOf<String>()
+    repeat(2) {
+        restoreSelection(org.json.JSONArray(intake), "owner", saved::contains) {
+            val id = it.getString("intakeId")
+            check(saved.add(id))
+            missing.add(id)
+        }
+    }
+    check(missing == (806 until 1250).map { "id-$it" })
+    println("Interrupted intake restores only missing IDs, once")
 }

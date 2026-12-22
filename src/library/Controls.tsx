@@ -236,6 +236,7 @@ export function Controls({
             icon={Folder}
             onPress={folderUpload}
           />
+          <Label muted size={12}>For 1,000+ files, choose a folder to avoid picker limits and extra storage. Keep it accessible until uploads finish.</Label>
           <MenuItem
             title="Take a photo"
             icon={Camera}

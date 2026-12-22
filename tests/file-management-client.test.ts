@@ -220,10 +220,33 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     waitingFor = undefined;
     const inaccessible = await readQueue(jobs[0]);
     assert.equal(inaccessible.status, "Failed");
-    assert.match(inaccessible.error ?? "", /Restore access.*Retry/);
+    assert.match(inaccessible.error ?? "", /Choose the originals.*recover/);
     assert.equal(inaccessible.file.uri, one.uri);
     sourceUnavailable = false;
     assert.equal((await readQueue(inaccessible)).error, undefined);
+    const originals = Array.from({ length: 1250 }, (_, i) => ({
+      ...makeEntry(i + ".jpg", "image", null, 10 + i), uri: "content://shared/" + i,
+    }));
+    const ids = originals.map((_, i) => "intake-" + i);
+    let finished = 0;
+    Object.assign(native, {
+      beginSelection: async (account: string, raw: string) => {
+        assert.equal(account, "isolated-account");
+        const rows = JSON.parse(raw);
+        assert.equal(rows.length, 1250);
+        assert.equal(rows[1249].source, originals[1249].uri);
+        assert.equal(rows[1249].size, 1259);
+        return JSON.stringify({ batch: "selection", ids });
+      },
+      finishSelection: async (account: string, batch: string) => {
+        assert.equal(account, "isolated-account");
+        assert.equal(batch, "selection");
+        finished++;
+      },
+    });
+    await enqueue("isolated-account", false, "Upload", originals, async () => {});
+    assert.deepEqual(requests.slice(4).map(row => row.intakeId), ids);
+    assert.equal(finished, 1);
   } finally {
     mock.restoreAll();
   }

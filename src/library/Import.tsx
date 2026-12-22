@@ -153,6 +153,9 @@ export function Import({
       <Label muted size={14}>
         {selected} {selected === 1 ? "file" : "files"} selected · {formatSize(totalBytes)}
       </Label>
+      {entries.some(file => file.uri && !file.uri.includes("/tree/")) && (
+        <Label muted size={12}>Keep the app open while files are copied into the queue. Temporary copies use phone storage until upload or cancellation.</Label>
+      )}
       <View pointerEvents={busy ? "none" : "auto"}>
         <Choice
           title={

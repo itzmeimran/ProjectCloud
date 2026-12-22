@@ -1,6 +1,6 @@
 import { withPlaybackPosition } from "../media/playbackPosition";
 import { applyBatchChanges, uploadSession, type BatchAction } from "../library/uploadProgress";
-import { observeUploadProgress, setTransferConcurrency, setTransferWifiOnly, setUploadNotifications, enqueueCopies, restoreQueue, enqueue, readQueueBatch, readQueue, controlQueue, controlUploads } from "./libraryQueue";
+import { observeUploadProgress, setTransferConcurrency, setTransferWifiOnly, setUploadNotifications, enqueueCopies, restoreQueue, enqueue, readQueueBatch, readQueue, controlQueue, controlUploads, reconnectUpload } from "./libraryQueue";
 import * as library from "./library";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
 import type { Mode } from "../library/Browse";
@@ -13,6 +13,7 @@ import * as LocalAuthentication from "expo-local-authentication";
 import { api, checked } from "./supabase";
 import { useOffline, watchConnection } from "./connection";
 import type { BackgroundTransfers } from "./libraryQueue";
+import type { RecoveryMatch } from "../library/uploadRecovery";
 
 export type Appearance = "System" | "Light" | "Dark";
 // Reconcile terminal states, connectivity and background transfers.
@@ -26,6 +27,8 @@ export const networkWaitLabels = {
   limit: "Cloud service limit reached · Retrying every 15 minutes",
 };
 export interface Transfer {
+  hasSnapshot?: boolean;
+  hasDigest?: boolean;
   selection?: string;
   batchPaused?: boolean;
   thumbnailVersion?: string;
@@ -125,6 +128,7 @@ function clear(suspend = false) {
   clearTimeout(thumbnailTimer);
   thumbnailTimer = undefined;
   publishedThumbnails.clear();
+  deferredThumbnails.clear();
   owner = "";
   generation++;
   useWorkspace.setState({
@@ -319,7 +323,22 @@ export async function copyEncrypted(ids: string[], destination: string | null, s
 
 // A burst of completed thumbnails should produce one history write per poll interval.
 const publishedThumbnails = new Map<string, string>();
+const deferredThumbnails = new Set<string>();
 let thumbnailTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleThumbnails(account: string, jobs: Iterable<Transfer>) {
+  const all = useWorkspace.getState().jobs;
+  const busy = all.some(job => job.direction === "Upload" && job.status === "Running" && !job.verifying);
+  for (const job of jobs) {
+    if (job.direction !== "Upload" || job.status !== "Complete" || job.thumbnailVersion === job.file.id) continue;
+    if (busy) deferredThumbnails.add(job.id);
+    else publishCompletedThumbnail(account, job);
+  }
+  if (!busy && deferredThumbnails.size) {
+    for (const job of all) if (deferredThumbnails.has(job.id)) publishCompletedThumbnail(account, job);
+    deferredThumbnails.clear();
+  }
+}
 
 function publishCompletedThumbnail(account: string, job: Transfer) {
   if (job.direction !== "Upload" || job.status !== "Complete" || job.thumbnailVersion === job.file.id) return;
@@ -377,12 +396,62 @@ export async function recoverTransfers(account: string) {
   });
   if (ticket === generation && owner === account) {
     const jobs = useWorkspace.getState().jobs;
-    for (const job of jobs) publishCompletedThumbnail(account, job);
+    scheduleThumbnails(account, jobs);
     if (jobs.some(job =>
       job.direction === "Upload" && job.status === "Complete" && previous.get(job.id)?.status !== "Complete")) {
       library.refreshLibrary();
     }
   }
+}
+
+export async function recoverOriginals(account: string, matches: RecoveryMatch[], progress: (count: number) => void) {
+  const ticket = generation;
+  const current = () => account === owner && generation === ticket && useWorkspace.getState().signedIn;
+  if (!current()) throw Error("Unlock the original account first.");
+  const groups = new Map<string | null, RecoveryMatch[]>();
+  for (const match of matches) {
+    const parent = match.job.file.parent;
+    const group = groups.get(parent) ?? [];
+    group.push(match);
+    groups.set(parent, group);
+  }
+  const selected: RecoveryMatch[] = [];
+  // Check the actual destination even if the local library is paginated.
+  for (const [parent, rows] of groups) {
+    for (let i = 0; i < rows.length; i += 500) {
+      if (!current()) throw Error("Account changed.");
+      const batch = rows.slice(i, i + 500);
+      const { data, error } = await api.rpc("cloud_existing_names", { parent, names: batch.map(m => m.job.file.name) });
+      if (error || !Array.isArray(data)) throw Error("Couldn’t check existing uploads. Try again when online.");
+      const occupied = new Set(data.map((name: string) => name.toLowerCase()));
+      selected.push(...batch.filter(m => !occupied.has(m.job.file.name.toLowerCase())));
+    }
+  }
+  let restored = 0;
+  const accepted = new Map<string, RecoveryMatch>();
+  async function flush() {
+    if (!accepted.size || !current()) return;
+    await commit(s => ({ jobs: s.jobs.map(job => {
+      const match = accepted.get(job.id);
+      if (!match || job.status !== "Failed" || job.generation !== match.job.generation) return job;
+      return { ...job, status: "Running", waitingFor: "queue", error: undefined,
+        generation: (job.generation ?? 1) + 1, hasSnapshot: true, hasDigest: true,
+        file: { ...job.file, uri: match.file.uri, size: match.file.size } };
+    }) }));
+    accepted.clear();
+  }
+  for (const [index, match] of selected.entries()) {
+    if (!current()) break;
+    const ok = await reconnectUpload(account, match).catch(() => false);
+    if (ok) {
+      restored++;
+      accepted.set(match.job.id, match);
+    }
+    if (accepted.size >= 50) await flush();
+    progress(index + 1);
+  }
+  await flush();
+  return restored;
 }
 
 export const workspace: WorkspaceService = {
@@ -489,11 +558,7 @@ export const workspace: WorkspaceService = {
     });
     await commit((s) => ({ jobs: s.jobs.map((j) => polled.get(j.id) === j ? updates.get(j.id) ?? j : j) }), persist);
     if (account === owner) {
-      for (const job of updates.values()) {
-        if (job.direction === "Upload" && job.status === "Complete") {
-          publishCompletedThumbnail(account, job);
-        }
-      }
+      scheduleThumbnails(account, updates.values());
     }
     if (account === owner && [...updates.values()].some(j =>
       j.direction === "Upload" && j.status === "Complete"))
