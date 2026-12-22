@@ -44,6 +44,10 @@ class CloudMediaModule : Module() {
         root.walkTopDown().filter { it.isFile && now - it.lastModified() > 900000L }.forEach { it.delete() }
         require(root.walkTopDown().filter { it.isFile }.sumOf { it.length() } < 48L * 1024 * 1024) { "Preview cache full" }
         val bitmap = render(context, local(source), kind, edge)
+        if (edge == 512) {
+          try { return@synchronized compactThumbnail(bitmap, dir) }
+          finally { bitmap.recycle() }
+        }
         val output = File.createTempFile("preview-", ".png", dir)
         try {
           output.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -85,7 +89,9 @@ class CloudMediaModule : Module() {
         if ((edge == 128 || edge == 256) && android.os.Build.VERSION.SDK_INT >= 28) {
           val bitmap = render(context, Uri.fromFile(image), "image", edge)
           try {
-            image.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            @Suppress("DEPRECATION")
+            val format = if (image.extension == "webp") Bitmap.CompressFormat.WEBP else Bitmap.CompressFormat.PNG
+            image.outputStream().use { check(bitmap.compress(format, 95, it)) }
           } finally { bitmap.recycle() }
         }
         mapOf("uri" to Uri.fromFile(image).toString(), "bytes" to image.length())

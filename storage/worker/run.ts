@@ -3,7 +3,7 @@ import { signJob, verifierTopic } from "../../supabase/functions/cloud-storage/w
 const roots=JSON.parse(Deno.env.get("CLOUD_STORAGE_ROOTS")!);
 const active=Deno.env.get("CLOUD_STORAGE_ACTIVE_KEY")!;
 Deno.env.delete("CLOUD_STORAGE_ROOTS");
-async function call(op:string, fields:Record<string,string>={}) {
+async function call(op:string, fields:Record<string,unknown>={}) {
   const body=JSON.stringify({op,...fields,time:Date.now(),nonce:crypto.randomUUID()});
   const res=await fetch("https://eoneamhdbajbgvetxdav.supabase.co/functions/v1/cloud-storage",{
     method:"POST",redirect:"error",signal:AbortSignal.timeout(45000),headers:{"Content-Type":"application/json",
@@ -55,7 +55,10 @@ async function drain() {
 }
 
 try {
-  if (Deno.args.includes("--watch")) {
+  if (Deno.args[0]==="--thumbnails") {
+    const { backfill } = await import("./thumbnails.ts");
+    await backfill(call, roots, active, Deno.args);
+  } else if (Deno.args.includes("--watch")) {
     const { watchVerifier } = await import("./watch.ts");
     const stop = () => stopping.abort();
     Deno.addSignalListener("SIGINT", stop);

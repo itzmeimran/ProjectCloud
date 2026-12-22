@@ -1,4 +1,5 @@
 import { thumbnailBudget } from "./media.ts";
+import { thumbnailJob } from "./thumbnailJobs.ts";
 import type postgres from "npm:postgres@3.4.7";
 import { timingSafeEqual } from "node:crypto";
 import { signJob } from "./workerAuth.ts";
@@ -20,6 +21,7 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
   const job=await transaction(async tx=>{
     await tx`delete from cloud_private.worker_requests where used_at<now()-interval '5 minutes'`;
     await tx`insert into cloud_private.worker_requests(nonce) values(${nonce})`;
+    if (op==="thumbnailBatch" || op==="thumbnailPublish") return {task:"thumbnail"};
     if(op==="check"){
       const [usage]=await tx`select physical_bytes from cloud_private.media_usage`;
       const [queue] = await tx`select
@@ -99,6 +101,7 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
     return row;
   });
   const r=job as postgres.Row;
+  if (r.task==="thumbnail") return await thumbnailJob(db, roots, active, JSON.parse(raw));
   if(!r.task)return r;
   if(r.task==="path"){
     return await transaction(async tx=>{

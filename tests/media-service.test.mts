@@ -38,6 +38,7 @@ Deno.test(
           stored,
           width,
           height,
+          mime,
           key,
           wrapped,
         ] = args;
@@ -51,10 +52,11 @@ Deno.test(
           stored_bytes: stored,
           width,
           height,
+          mime,
           encryption_ref: key,
           wrapped,
           status: "reserved",
-          object_key: "test",
+          object_key: owner + "/.projectcloud/thumbnails/" + id + ".enc",
         };
         return [row];
       }
@@ -102,12 +104,15 @@ Deno.test(
         limit,
       );
     }
-    const image = { width: 512, height: 320, total: 12345 };
+    const image = { width: 512, height: 320, total: 12345, mime: "image/webp" };
+    await assert.rejects(invoke(owner, "thumbnailReserve", {...image, total:32769}), /too large/);
+    await assert.rejects(invoke(owner, "thumbnailReserve", {...image, mime:"image/svg+xml"}), /format/);
     await assert.rejects(invoke(viewer, "thumbnailReserve", image), /Owner/);
     await assert.rejects(invoke(owner, "thumbnailReserve", image), /Budget/);
     limit = 100000;
     const first = await invoke(owner, "thumbnailReserve", image);
     assert.ok("dek" in first);
+    assert.equal(first.mime, "image/webp");
     assert.equal(first.url, "synthetic-put");
     assert.deepEqual(await invoke(viewer, "thumbnailRead"), { missing: true });
     await assert.rejects(

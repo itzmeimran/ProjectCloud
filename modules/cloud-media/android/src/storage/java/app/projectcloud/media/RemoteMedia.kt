@@ -61,9 +61,11 @@ class RemoteMedia(val context:Context, account:String, item:String, val wifiOnly
   }
 
   fun publish(image:File,width:Int,height:Int) {
-    val grant=request("thumbnailReserve",JSONObject().put("total",image.length()).put("width",width).put("height",height))
+    require(image.extension=="webp" && image.length() in 1L..32768L)
+    val grant=request("thumbnailReserve",JSONObject().put("total",image.length()).put("width",width).put("height",height).put("mime","image/webp"))
     if(grant.optBoolean("ready"))return
     require(grant.getString("owner")==subject.toString())
+    require(grant.getString("mime")=="image/webp")
     uploadThumbnail(context.cacheDir,image,object:ThumbnailUpload {
       override val owner=subject
       override val version=UUID.fromString(grant.getString("version"))
@@ -95,7 +97,8 @@ class RemoteMedia(val context:Context, account:String, item:String, val wifiOnly
     val id=UUID.fromString(grant.getString("version"))
     val owner=UUID.fromString(grant.getString("owner"))
     val length=grant.getLong("total")
-    require(length in 1L..2097152L)
+    val mime=grant.optString("mime","image/png")
+    require((mime=="image/png" && length in 1L..2097152L) || (mime=="image/webp" && length in 1L..32768L))
     val key=Base64.decode(grant.remove("dek") as String,Base64.DEFAULT)
     val part=try {EncryptedPart(key,owner,id,length,5242880,65536,1)} finally {key.fill(0)}
     val cached=runCatching {cache.read(subject,file,id)}.getOrNull()
@@ -108,12 +111,12 @@ class RemoteMedia(val context:Context, account:String, item:String, val wifiOnly
         }
       } finally {c.disconnect()}
     }
-    val result=File.createTempFile("preview-",".png",dir)
+    val result=File.createTempFile("preview-",if(mime=="image/webp") ".webp" else ".png",dir)
     try {
       result.outputStream().use {part.decrypt(encrypted.inputStream(),it)}
       val bounds=android.graphics.BitmapFactory.Options().apply {inJustDecodeBounds=true}
       android.graphics.BitmapFactory.decodeFile(result.path,bounds)
-      check(bounds.outMimeType=="image/png" && bounds.outWidth==grant.getInt("width") && bounds.outHeight==grant.getInt("height"))
+      check(bounds.outMimeType==mime && bounds.outWidth==grant.getInt("width") && bounds.outHeight==grant.getInt("height"))
       access()
       if(cached==null)runCatching {cache.store(subject,file,id,encrypted)}
       return result

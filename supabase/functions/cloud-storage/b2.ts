@@ -44,6 +44,21 @@ export const signPart = (Key:string, UploadId:string, PartNumber:number, Content
   getSignedUrl(client,new UploadPartCommand({Bucket,Key,UploadId,PartNumber,ContentLength}),{expiresIn});
 export const signRead = (Key:string, VersionId:string, expiresIn:number) =>
   getSignedUrl(client,new GetObjectCommand({Bucket,Key,VersionId}),{expiresIn});
+
+// Only used after a charged, server-generated reservation has committed.
+export async function putThumbnail(Key:string, id:string, data:Uint8Array) {
+  if (!internalKey.test(Key) || !Key.endsWith("/thumbnails/"+id+".enc") || data.length>32824)
+    throw Error("Invalid thumbnail destination");
+  const response = await client.send(new PutObjectCommand({Bucket, Key, Body:data,
+    ServerSideEncryption:"AES256", Metadata:{"cloud-version":id}, ContentType:"application/octet-stream"}));
+  if (!response.VersionId) throw Error("Missing provider receipt");
+  const copy = await client.send(new GetObjectCommand({Bucket, Key, VersionId:response.VersionId}));
+  if (copy.Metadata?.["cloud-version"] !== id || copy.ContentLength !== data.length ||
+      copy.VersionId !== response.VersionId || !copy.Body) throw Error("Invalid thumbnail receipt");
+  const bytes = await copy.Body.transformToByteArray();
+  if (bytes.length !== data.length || !bytes.every((b,i) => b===data[i])) throw Error("Thumbnail readback failed");
+  return response.VersionId;
+}
 export async function existing(Key:string, version:string, expected:number) {
   try {
     const r = await client.send(new HeadObjectCommand({Bucket,Key}));

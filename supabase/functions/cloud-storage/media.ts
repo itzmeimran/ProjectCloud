@@ -37,15 +37,16 @@ export async function mediaRequest(
   if (reading && row?.status !== "ready") return { missing: true };
   if (!reading && row?.status === "ready") return { ready: true };
   if (!reading && data.action === "thumbnailReserve") {
-    const { total, width, height } = data;
+    const { total, width, height, mime = "image/png" } = data;
+    if (mime !== "image/webp" && mime !== "image/png") throw Error("Invalid thumbnail format");
     for (const n of [total, width, height])
       if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 1)
         throw Error("Invalid dimensions");
-    if (Number(total) > 2097152 || Number(width) > 512 || Number(height) > 512)
+    if (Number(total) > (row?.mime === "image/png" ? 2097152 : 32768) || Number(width) > 512 || Number(height) > 512)
       throw Error("Thumbnail too large");
     if (
       row &&
-      (Number(row.logical_bytes) !== total ||
+      (row.mime !== mime || Number(row.logical_bytes) !== total ||
         row.width !== width ||
         row.height !== height)
     )
@@ -70,7 +71,7 @@ export async function mediaRequest(
         throw Error("Budget exhausted");
       [row] = await tx`insert into cloud_private.media_derivatives
         (id,owner_id,item_id,source_version,edge,logical_bytes,stored_bytes,width,height,mime,encryption_ref,wrapped)
-        values(${id},${owner},${item},${source},512,${file.total},${file.storedBytes},${Number(width)},${Number(height)},'image/png',${activeKey},${wrapped}) returning *`;
+        values(${id},${owner},${item},${source},512,${file.total},${file.storedBytes},${Number(width)},${Number(height)},${mime},${activeKey},${wrapped}) returning *`;
     }
   }
   if (!row) throw Error("Missing reservation");
@@ -86,6 +87,7 @@ export async function mediaRequest(
     stored: f.storedBytes,
     width: row.width,
     height: row.height,
+    mime: row.mime,
   };
   async function grant(url: string) {
     const kid = row!.encryption_ref;
