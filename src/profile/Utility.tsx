@@ -3,6 +3,7 @@ import { ChangePassword } from "./ChangePassword";
 import { EditProfile } from "./EditProfile";
 import { ProfilePreferences } from "./ProfilePreferences";
 import { FileSkeleton } from "../library/FileSkeleton";
+import { openMusic } from "../media/MusicBar";
 import { recordAccess, useLibraryPage, useStorageFiles } from "../services/library";
 import { UploadQueue } from "../library/UploadQueue";
 import { PageNavigation } from "../library/PageNavigation";
@@ -80,9 +81,10 @@ export function Utility({ route, navigation }: Props<"Utility">) {
     if (f.kind === "folder")
       navigation.push("Workspace", { tab: "Files", folder: f.id });
     else {
-      useWorkspace.setState({ preview: f });
       if (!localOnly && !library.offline) recordAccess(f.id).catch(report);
-
+      openMusic(f);
+      if (f.kind === "audio") return;
+      useWorkspace.setState({ preview: f });
       navigation.navigate("Preview", { id: f.id, kind: f.kind });
     }
   };

@@ -19,6 +19,7 @@ import { StartupSplash } from "./src/access/StartupSplash";
 import { getProfilePhoto, photoUrlLifetime } from "./src/profile/profilePhoto";
 import { Workspace } from "./src/library/Workspace";
 import { LibraryTabs } from "./src/library/LibraryTabs";
+import { MusicBar, MusicSession, openMusic } from "./src/media/MusicBar";
 import { IncomingUploads } from "./src/library/RecoverUploads";
 import { useReducedMotion } from "./src/library/StorageRain";
 import { Preview } from "./src/library/Preview";
@@ -168,6 +169,8 @@ function Shell() {
       if (!active || useWorkspace.getState().mediaAccount !== mediaAccount) return;
       if (file.kind === "folder") nav.navigate("Workspace",{tab:"Shared",folder:file.id});
       else {
+        openMusic(file);
+        if (file.kind === "audio") return;
         useWorkspace.setState({preview:file,mediaNeighbors:[file]});
         nav.navigate("Preview",{id:file.id,kind:file.kind});
       }
@@ -232,6 +235,7 @@ function Shell() {
               <View style={styles.app}>{children}</View>
               {showTabs && (
                 <SafeAreaView edges={["left", "right", "bottom"]} pointerEvents={modal ? "none" : "auto"}>
+                  <MusicBar />
                   <LibraryTabs
                     tab={params && "tab" in params ? params.tab : "Profile"}
                     onSelect={tab => navigation.reset({
@@ -344,6 +348,7 @@ function AppFrame() {
     <View style={[styles.app, { backgroundColor: colors.bg }]}>
       <ConnectionBanner />
       <Shell />
+      <MusicSession />
     </View>
   );
 }

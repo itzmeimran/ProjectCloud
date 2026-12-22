@@ -208,7 +208,7 @@ export function StorageCard({
   const plan = useWorkspace(s => s.plan);
   const { width, fontScale } = useWindowDimensions();
   const diameter = Math.min(108, Math.round(width * 0.26));
-  const stack = width < 285 || fontScale > 1.35;
+  const stack = !dashboard && (width < 285 || fontScale > 1.35);
   const numberSize = typeSize(Math.min(14, diameter * 0.16));
   const usage = React.useMemo(() => totals ?? (inventory && storageTotals(inventory)), [totals, inventory]);
   const breakdown = React.useMemo(() => {
@@ -249,7 +249,7 @@ export function StorageCard({
           <ArrowRight size={15} color={c.accent} />
         </ButtonSurface>}
       </View>
-      <View style={[styles.chartRow, stack && { flexDirection: "column" }]}>
+      <View style={[styles.chartRow, dashboard && styles.dashboardRow, stack && { flexDirection: "column" }]}>
         <View style={[styles.chart, { width: diameter, height: diameter }]}>
           <Svg width={diameter} height={diameter} viewBox="0 0 102 102" accessibilityLabel={`Storage used by file type, ${formatSize(available)} free`}>
             <Circle cx={51} cy={51} r={46} stroke={c.line} strokeWidth={8} fill="none" />
@@ -283,13 +283,13 @@ export function StorageCard({
             </View>
           </View>
         </View>
-        <View style={[styles.legend, dashboard && !stack && styles.dashboardLegend, stack && { width: "100%", flex: 0 }]}>
+        <View style={[styles.legend, dashboard && styles.dashboardLegend, stack && { width: "100%", flex: 0 }]}>
           {breakdown.map(({ label: title, color, bytes, icon: Icon }) => {
             const amount = usage || title === "Free" || title === "Reserved"
               ? formatSize(bytes)
               : "—";
             return (
-              <View key={title} style={styles.legendItem}>
+              <View key={title} style={dashboard ? [styles.dashboardItem, width < 310 && { width: "100%" }] : styles.legendItem}>
                 <View style={styles.legendHeading}>
                   <Icon size={legendIconSize} strokeWidth={1.8} color={title === "Free" ? c.muted : color} style={styles.legendIcon} />
                   <View style={styles.legendTitle}>
@@ -330,7 +330,9 @@ const styles = StyleSheet.create({
   chartLabels: { width: "70%" },
   chartLabel: { textAlign: "center", includeFontPadding: false },
   legend: { flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", rowGap: 12 },
-  dashboardLegend: { marginLeft: 6, marginRight: -6 },
+  dashboardRow: { flexWrap: "nowrap", justifyContent: "space-between", gap: 10 },
+  dashboardLegend: { flex: 0, flexShrink: 1, flexBasis: "64%", justifyContent: "space-between" },
+  dashboardItem: { width: "48%" },
   legendItem: { width: "50%", paddingRight: 6 },
   legendHeading: { flexDirection: "row", alignItems: "center", gap: legendIconGap },
   legendIcon: { flexShrink: 0 },

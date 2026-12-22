@@ -1,17 +1,22 @@
 import React from "react";
-import { StyleSheet, View } from "react-native";
-import { Check, Heart, Image as Photo, Play, Video } from "lucide-react-native";
+import { Animated, StyleSheet, View, type GestureResponderEvent } from "react-native";
+import { Check, Heart, Play } from "lucide-react-native";
+import { FileIcon } from "./FileIcon";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { useWorkspace } from "../services/workspace";
 import { ButtonSurface, Label, useColors } from "../ui";
 import { waterfall, type MediaLayout } from "./browseLayouts";
 import type { Entry } from "./model";
 
+export const compactGap = 2;
+
 export function MediaRow({
-  items, columns, mode = "Tiles", open, longPress, selected, caption, captionIncludesName,
+  items, columns, mode = "Tiles", open, longPress, selected, caption, captionIncludesName, zoomScale, startOnTile,
 }: {
   items: Entry[];
   columns: number;
+  zoomScale?: Animated.Value;
+  startOnTile?: (event: GestureResponderEvent) => void;
   mode?: MediaLayout;
   open: (file: Entry) => void;
   longPress?: (file: Entry) => void;
@@ -23,16 +28,20 @@ export function MediaRow({
   const owner = useWorkspace(s => s.mediaAccount);
   const compact = mode === "Compact thumbnails";
   const placements = mode === "Waterfall" ? waterfall(items) : undefined;
-  const gap = compact ? StyleSheet.hairlineWidth : 6;
+  const gap = compact ? compactGap : 6;
+  const [rowWidth, setRowWidth] = React.useState(0);
+  const tileWidth = (rowWidth - gap * (columns - 1)) / columns;
 
   function tile(file: Entry, aspect: number) {
+    const shortEdge = tileWidth / Math.max(1, aspect);
+    const iconSize = Math.max(20, Math.round(shortEdge * 0.48));
+    const playSize = Math.max(16, Math.round(shortEdge * 0.28));
     const checked = selected?.(file);
-    const video = file.kind === "video";
-    const Icon = video ? Video : Photo;
-    const icon = file.trashed || file.deletionPending ? <Icon size={24} color={c.muted} /> : (
+    const playable = file.kind === "video" || file.kind === "audio";
+    const icon = (
       <>
-        {!video && <Photo size={compact ? 20 : 24} color={c.muted} />}
-        {!captionIncludesName && (
+        <FileIcon file={file} size={iconSize} />
+        {!compact && !captionIncludesName && !file.trashed && !file.deletionPending && (
           <View style={styles.filename}>
             <Label size={10} muted center lines={1}>{file.name}</Label>
           </View>
@@ -41,28 +50,30 @@ export function MediaRow({
     );
     const detail = caption?.(file);
     return (
-      <View key={file.id} style={{ gap: 4 }}>
+      <Animated.View key={file.id} style={{ gap: 4, transform: zoomScale ? [{ scale: zoomScale }] : undefined }}>
         <ButtonSurface
-          accessibilityLabel={[file.name, video ? "Video" : "Photo", file.favorite && "Favorite", file.sharingSummary].filter(Boolean).join(", ")}
+          onTouchStart={startOnTile}
+          accessibilityLabel={[file.name, file.kind === "audio" ? "Audio" : playable ? "Video" : "Photo", file.favorite && "Favorite", file.sharingSummary].filter(Boolean).join(", ")}
           accessibilityState={{ selected: checked, disabled: file.deletionPending }}
           disabled={file.deletionPending}
           onPress={() => open(file)}
           onLongPress={longPress ? () => longPress(file) : undefined}
           style={{
             width: "100%", aspectRatio: aspect, overflow: "hidden",
-            borderRadius: compact ? 0 : 7, backgroundColor: c.tint,
+            borderRadius: compact ? 0 : 7, backgroundColor: c.card,
             alignItems: "center", justifyContent: "center",
           }}
         >
           {owner && !file.trashed && !file.deletionPending ? (
-            <GalleryThumbnail square allowVideoGeneration={false} file={file} owner={owner}
-              edge={compact ? 128 : 256} icon={icon} />
+            <GalleryThumbnail square file={file} owner={owner}
+              edge={compact && columns > 3 ? 128 : 256} icon={icon}
+              overlay={playable && (
+                <View pointerEvents="none" style={[styles.play, { width: playSize, height: playSize, borderRadius: playSize / 2 }]}>
+                  <Play size={Math.round(playSize / 2)} color="white" fill="white" />
+                </View>
+              )} />
           ) : icon}
-          {video && !file.trashed && !file.deletionPending && (
-            <View pointerEvents="none" style={[styles.play, compact && styles.smallPlay]}>
-              <Play size={compact ? 11 : 15} color="white" fill="white" />
-            </View>
-          )}
+          {compact && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: 1, borderColor: c.line }]} />}
           {checked && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.accent + "59" }]} />}
           {(checked || file.favorite) && (
             <View pointerEvents="none" style={[styles.badge, { backgroundColor: checked ? c.accent : "#ffffffec" }]}>
@@ -71,12 +82,13 @@ export function MediaRow({
           )}
         </ButtonSurface>
         {detail ?? (file.sharingSummary && <Label size={11} muted lines={2}>{file.sharingSummary}</Label>)}
-      </View>
+      </Animated.View>
     );
   }
 
   return (
-    <View style={{ flexDirection: "row", gap }}>
+    <View onLayout={event => setRowWidth(event.nativeEvent.layout.width)}
+      style={{ flexDirection: "row", gap, overflow: zoomScale ? "hidden" : "visible" }}>
       {Array.from({ length: columns }, (_, i) => (
         <View key={i} style={{ flex: 1, gap }}>
           {placements
@@ -91,11 +103,10 @@ export function MediaRow({
 const styles = StyleSheet.create({
   filename: { position: "absolute", bottom: 6, left: 4, right: 4 },
   play: {
-    position: "absolute", width: 32, height: 32, borderRadius: 16, paddingLeft: 2,
+    position: "absolute", paddingLeft: 2,
     alignItems: "center", justifyContent: "center", backgroundColor: "#0c1739b3",
     borderWidth: 1, borderColor: "#ffffff94",
   },
-  smallPlay: { width: 22, height: 22, borderRadius: 11 },
   badge: {
     position: "absolute", top: 5, right: 5, width: 19, height: 19, borderRadius: 7,
     alignItems: "center", justifyContent: "center",

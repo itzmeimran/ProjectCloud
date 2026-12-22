@@ -1,5 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+$config = (Get-Content -LiteralPath (Join-Path $root 'app.json') -Raw | ConvertFrom-Json).expo
+if ($config.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a MAJOR.MINOR.PATCH app version.' }
 $buildRoot = 'D:\ProjectCloud-build'
 $env:GRADLE_USER_HOME = Join-Path $buildRoot 'gradle'
 $env:TEMP = Join-Path $buildRoot 'temp'
@@ -29,9 +31,15 @@ try {
         $redirect = Get-Item 'app/build/intermediates/apk_ide_redirect_file/release/createReleaseApkListingFileRedirect/redirect.txt'
         $listing = (Get-Content $redirect.FullName | Where-Object { $_ -like 'listingFile=*' }) -replace '^listingFile=', ''
         $metadata = Get-Item (Join-Path $redirect.DirectoryName $listing)
-        $filename = (Get-Content $metadata.FullName -Raw | ConvertFrom-Json).elements[0].outputFile
-        $apk = Join-Path $output 'project-cloud-arm64.apk'
-        Copy-Item -LiteralPath (Join-Path $metadata.DirectoryName $filename) -Destination $apk
+        $release = (Get-Content $metadata.FullName -Raw | ConvertFrom-Json).elements[0]
+        if ($release.versionName -ne $config.version -or $release.versionCode -ne $config.android.versionCode) {
+            throw 'APK version does not match app.json.'
+        }
+        $name = "ProjectCloud_v$($release.versionName).apk"
+        $apk = Join-Path $output $name
+        Copy-Item -LiteralPath (Join-Path $metadata.DirectoryName $release.outputFile) -Destination $apk
+        $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+        Set-Content -LiteralPath "$apk.sha256" -Value "$hash  $name" -Encoding ASCII
         Write-Output $apk
     } finally {
         Pop-Location

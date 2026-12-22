@@ -3,12 +3,13 @@
     "name": "Project Cloud",
     "slug": "project-cloud",
     "scheme": "cloudspace",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "userInterfaceStyle": "automatic",
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "android": {
+      "versionCode": 2,
       "package": "app.projectcloud.mobile",
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-launcher-foreground.png",

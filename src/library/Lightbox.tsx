@@ -1,5 +1,6 @@
 import { supportsCloudPreview } from "../media/useRemoteOriginal";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
+import { FileIcon } from "./FileIcon";
 import { ImageStage } from "../media/ImageStage";
 import { manage } from "../services/library";
 import React, { useEffect, useRef, useState } from "react";
@@ -200,7 +201,7 @@ export function Lightbox({
                           owner={account}
                           file={p}
                           edge={128}
-                          icon={null}
+                          icon={<FileIcon file={p} size={28} />}
                         />
                       )}
                     </ButtonSurface>

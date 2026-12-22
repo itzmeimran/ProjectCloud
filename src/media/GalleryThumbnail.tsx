@@ -60,6 +60,7 @@ export function GalleryThumbnail({
   ]);
   const identity = { owner, file: file.id, version: key };
   const [retry, setRetry] = useState<string>();
+  const [failedImage, setFailedImage] = useState<string>();
   const cached = retain ? pool.peek(identity, edge) : undefined;
   useEffect(() => {
     const engine = nativeMedia;
@@ -77,7 +78,7 @@ export function GalleryThumbnail({
       { owner, file: file.id, version: key },
       edge,
       async () => {
-        const local = source ?? (kind === "image" ? uploadedSource : undefined);
+        const local = source ?? uploadedSource;
         if (local) {
           try {
             return await engine.thumbnail(owner, local, kind, edge);
@@ -90,20 +91,24 @@ export function GalleryThumbnail({
             return await engine.fetchGalleryThumbnail(owner, file.id, wifi, edge);
           return await engine.fetchThumbnail(owner, file.id, wifi);
         } catch (error) {
-          if (!canCreateVideoThumbnail || useMediaAccount.getState() !== owner) throw error;
+          if (!active || useMediaAccount.getState() !== owner) throw error;
+          if (kind === "image" && remote) {
+            const original = engine.issueSource(owner, file.id, "image", wifi);
+            try {
+              return await engine.thumbnail(owner, original, "image", edge);
+            } finally {
+              engine.releaseSource(original);
+            }
+          }
+          if (!canCreateVideoThumbnail) throw error;
         }
 
-        let thumbnail = uploadedSource
-          ? await engine.thumbnail(owner, uploadedSource, "video", 512).catch(() => undefined)
-          : undefined;
-        if (!thumbnail) {
-          if (useMediaAccount.getState() !== owner) throw Error("Preview closed");
-          const original = engine.issueSource(owner, file.id, "video", wifi);
-          try {
-            thumbnail = await engine.thumbnail(owner, original, "video", 512);
-          } finally {
-            engine.releaseSource(original);
-          }
+        const original = engine.issueSource(owner, file.id, "video", wifi);
+        let thumbnail;
+        try {
+          thumbnail = await engine.thumbnail(owner, original, "video", 512);
+        } finally {
+          engine.releaseSource(original);
         }
         if (useMediaAccount.getState() === owner) {
           // A thumbnail can still be displayed if cloud publication is unavailable.
@@ -128,17 +133,21 @@ export function GalleryThumbnail({
   const image =
     cached ? { uri: cached } : loaded?.key === key
       ? { uri: loaded.uri }
-      : file.kind === "image" && (!source || !nativeMedia)
+      : file.kind === "image"
         ? picture(file)
         : undefined;
-  return image ? (
+  const imageKey = image ? JSON.stringify([key, image]) : undefined;
+  return image && imageKey !== failedImage ? (
     <>
       <Image
         source={image}
         fadeDuration={retain ? 0 : undefined}
         onError={() => {
           // Android can reclaim a temporary file before its normal expiry.
-          if (!retain || retry === key || (!cached && loaded?.key !== key)) return;
+          if (!retain || retry === key || (!cached && loaded?.key !== key)) {
+            setFailedImage(imageKey);
+            return;
+          }
           pool.invalidate(owner, [file.id]);
           setLoaded(undefined);
           setRetry(key);

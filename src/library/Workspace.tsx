@@ -18,8 +18,10 @@ import {
   type Criteria,
 } from "./Browse";
 import { browseRows, datedFolderRows, fileBlockSize, fileLayouts, folderRows, folderSummary, mediaColumns, mediaLayouts, selectedLayout, storedMode } from "./browseLayouts";
-import { MediaRow } from "./MediaRow";
+import { compactGap, MediaRow } from "./MediaRow";
 import { usePageScroll } from "./usePageScroll";
+import { usePhotoZoom } from "./usePhotoZoom";
+import { openMusic } from "../media/MusicBar";
 
 import { FolderRow } from "./FolderRow";
 import React, { useEffect, useMemo, useState } from "react";
@@ -252,18 +254,22 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         folder: f.id,
       });
     else {
-      const index=listing.findIndex(item=>item.id===f.id);
-        const neighbors=listing.slice(Math.max(0,index-48),index+49).filter(item=>item.kind==="image" && !item.trashed && !item.deletionPending);
-        useWorkspace.setState({ preview:f,mediaNeighbors:neighbors });
       if (!localOnly && f.shared !== "with")
         workspace.tag(f.id, { accessed: Date.now() }).catch(report);
+      openMusic(f, { entries: listing, ordering: sort, complete: folderView && !queue &&
+        !query && !count && !page.hasMore && listing.some(item => item.id === f.id) });
+      if (f.kind === "audio") return;
+      const index=listing.findIndex(item=>item.id===f.id);
+      const neighbors=listing.slice(Math.max(0,index-48),index+49).filter(item=>item.kind==="image" && !item.trashed && !item.deletionPending);
+      useWorkspace.setState({ preview:f,mediaNeighbors:neighbors });
       navigation.navigate("Preview", { id: f.id, kind: f.kind });
     }
   }
   const mini = mediaMode === "Compact thumbnails";
   const summary = useMemo(() => folderSummary(listing, page.hasMore), [listing, page.hasMore]);
   const { width } = useWindowDimensions();
-  const columns = mediaColumns(width, mediaMode);
+  const zoom = usePhotoZoom(photo && mini, mediaColumns(width, mediaMode));
+  const columns = zoom.columns;
   const rows = useMemo(() => {
     const mediaBlock = mediaMode === "Waterfall" ? 8 : columns;
     if (tab === "Files" && folderView) {
@@ -621,7 +627,9 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           }
         />
       ) : (
+        <View style={{ flex: 1, overflow: "hidden" }} {...zoom.handlers}>
         <FlatList
+          scrollEnabled={!zoom.pinching}
           key={fileMode + mediaMode + group + tab + collection + album + shareTab + groupMedia}
           data={rows}
           {...scrollProps}
@@ -675,9 +683,11 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               </View>
             ) : null;
             if (row.media) return (
-              <View style={{ marginBottom: last || !mini ? 6 : 1, marginTop: first && index > 0 && !heading ? 6 : 0 }}>
+              <View style={{ marginBottom: last || !mini ? 6 : compactGap, marginTop: first && index > 0 && !heading ? 6 : 0 }}>
                 {heading}
                 <MediaRow items={row.items} columns={columns} mode={mediaMode}
+                  zoomScale={photo && mini ? zoom.scale : undefined}
+                  startOnTile={photo && mini ? zoom.startOnTile : undefined}
                   open={open} selected={file => ids.includes(file.id)}
                   longPress={file => {
                     if (!photo) setSelecting(true);
@@ -702,6 +712,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
             );
           }}
         />
+        </View>
       )}
       {!queue && tab !== "Profile" && !choosing && (
         <View

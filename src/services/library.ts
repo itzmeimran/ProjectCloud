@@ -187,13 +187,17 @@ export async function manage(command: Change, selected: Entry[] = []) {
   invalidateLibrary();
 }
 export async function downloadChildren(folder: Entry): Promise<Entry[]> {
-  const shared = folder.shared === "with";
+  return folderContents(folder.id, folder.shared === "with", "Name");
+}
+
+export async function folderContents(parent: string | null, shared: boolean, ordering: string, category?: Kind, signal?: AbortSignal): Promise<Entry[]> {
   const result: Entry[] = [];
   for (;;) {
-    const { data, error } = await api.rpc(shared ? "cloud_shared_browse" : "cloud_browse", {
-      scope: shared ? "received_folder" : "folder", parent: folder.id, ordering: "Name",
+    const request = api.rpc(shared ? "cloud_shared_browse" : "cloud_browse", {
+      scope: shared ? (parent ? "received_folder" : "received") : "folder", parent, ordering, category,
       page_start: result.length, page_size: 100,
     });
+    const { data, error } = await (signal ? request.abortSignal(signal) : request);
     if (error) throw Error(error.message);
     const rows = data as Row[];
     result.push(...rows.map(entry));

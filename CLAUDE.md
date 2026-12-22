@@ -11,6 +11,13 @@ Every worktree must update the local main branch whenever a session finishes or 
 
 Updating local main does not authorize a remote push or deployment. Never force-push or discard another session’s work.
 
+## Android APK releases
+
+- Name every delivered APK `ProjectCloud_vMAJOR.MINOR.PATCH.apk`. The first release under this convention is `ProjectCloud_v1.0.0.apk`.
+- Choose the next version from the highest-impact app change since the previous release. Increment PATCH for fixes and visual refinements, MINOR for new compatible features, or MAJOR for breaking changes. Reset lower numbers to zero. Rebuilding the same release needs no version bump.
+- Keep `expo.version` in `app.json`, `package.json`, and the root package entries in `package-lock.json` in sync. Increase `expo.android.versionCode` for every new release. Version 1.0.0 uses code 2.
+- Build the verified commit from a clean Android checkout under `D:\ProjectCloud-build` using `npm run apk`. Verify the packaged version, signature and checksum. Keep APKs and checksums outside Git. Record the commit separately from the filename.
+
 ## Private Space implementation plan
 
 Build Private Space in this repository, starting at **Shared → Private Space** on Android. It supports one-to-one conversations, temporary rooms and invite-only groups. Keep the regular Drive and Shared workflows available. This is a backlog. Unchecked items have no end-to-end sign-off.
