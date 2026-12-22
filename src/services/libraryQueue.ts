@@ -1,9 +1,10 @@
 import type * as Expo from "expo-modules-core";
-import type { Entry } from "../library/model";
+import { newId, type Entry } from "../library/model";
 import type { Transfer } from "./workspace";
 import { sharedDetail } from "./sharing";
 import { api } from "./supabase";
 import { sourceGroups } from "../library/uploadMatches";
+import type { BatchAction, BatchResult } from "../library/uploadProgress";
 
 export interface UploadProgress {
   uploadedAt?: number;
@@ -16,6 +17,8 @@ export interface UploadProgress {
   speed: number;
 }
 export interface QueueStatus {
+  selection?: string;
+  batchPaused?: boolean;
   sourceUnavailable?: boolean;
   uploadedAt?: number;
   uploadBatch?: string;
@@ -37,6 +40,7 @@ export interface QueueStatus {
   speed?: number;
 }
 interface NativeQueue {
+  commandUploads?(account: string, targets: string, action: BatchAction): Promise<string>;
   addListener?(name: "uploadProgress", listener: (sample: UploadProgress) => void): { remove(): void };
   setConcurrency?(account: string, limit: number): Promise<void>;
   setWifiOnly(account: string, wifi: boolean): Promise<void>;
@@ -140,6 +144,9 @@ export async function enqueue(
 ) {
   const native = queue();
   const parents = new Map<string, string>();
+  // The progress session can span separate imports. Give each manual
+  // selection its own controls, even when a previous import is still running.
+  const selection = direction === "Upload" && !files[0]?.backupVersion ? newId() : undefined;
   let accepted = 0;
   try {
     for (const file of files) {
@@ -162,6 +169,7 @@ export async function enqueue(
           ? {
               direction: "upload",
               uploadBatch,
+              selection,
               requiresCharging: file.backupWhileCharging,
               backupVersion: file.backupVersion,
               ...(copy ? { copyFrom: file.id, ...(file.shared === "with" ? { copyOwner: file.owner } : {}) } : { source: file.uri }),
@@ -174,7 +182,7 @@ export async function enqueue(
         JSON.stringify({ ...details, account, wifi }),
       );
       accepted++;
-      await remember({ id, file, direction, progress: 0, status: "Running",
+      await remember({ id, file, direction, selection, progress: 0, status: "Running",
         waitingFor: direction === "Upload" ? "queue" : undefined });
     }
   } catch (e) {
@@ -267,6 +275,8 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
   const next: Transfer = {
     ...job,
     session: s.uploadBatch ?? job.session,
+    selection: s.selection ?? job.selection,
+    batchPaused: s.batchPaused,
     file: {
       ...job.file,
       id: s.version,
@@ -298,7 +308,8 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
   if (next.status === job.status && next.progress === job.progress && next.speed === job.speed &&
       next.transferredBytes === job.transferredBytes && next.generation === job.generation &&
       next.uploadedAt === job.uploadedAt &&
-      next.session === job.session && next.waitingFor === job.waitingFor && next.verifying === job.verifying &&
+      next.session === job.session && next.selection === job.selection && next.batchPaused === job.batchPaused &&
+      next.waitingFor === job.waitingFor && next.verifying === job.verifying &&
       next.error === job.error && next.file.id === job.file.id && next.file.size === job.file.size &&
       next.file.uri === job.file.uri && next.file.backupVersion === job.file.backupVersion &&
       next.file.owner === job.file.owner) return job;
@@ -354,4 +365,11 @@ export async function controlQueue(
   action: "pause" | "resume" | "retry" | "cancel",
 ) {
   await queue().command(id, action);
+}
+
+export async function controlUploads(account: string, jobs: Transfer[], action: BatchAction): Promise<BatchResult> {
+  const native = queue();
+  if (!native.commandUploads) throw Error("Update the Android app to manage a batch.");
+  const targets = jobs.map(job => ({ id: job.id, generation: job.generation ?? 1 }));
+  return JSON.parse(await native.commandUploads(account, JSON.stringify(targets), action));
 }

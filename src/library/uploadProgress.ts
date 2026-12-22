@@ -24,6 +24,42 @@ function unfinished(job: Transfer) {
   return job.status === "Running" || job.status === "Paused" || job.status === "Cancelling";
 }
 
+export type BatchAction = "pause" | "resume" | "cancel";
+export interface BatchResult {
+  changes: Record<string, { state: "paused" | "running" | "cancelled" | "cancelling"; generation: number }>;
+  failures: number;
+}
+
+export function uploadBatches(jobs: Transfer[]) {
+  const groups = new Map<string, Transfer[]>();
+  for (const job of jobs) {
+    if (!isUpload(job) || job.verifying || (job.status !== "Running" && job.status !== "Paused")) continue;
+    // Pre-update jobs only have a progress session. Keep backups separate.
+    const key = job.selection ?? (job.file.backupVersion ? "backup:" : "legacy:") + (job.session ?? "");
+    const group = groups.get(key) ?? [];
+    group.push(job);
+    groups.set(key, group);
+  }
+  return [...groups].filter(([, rows]) => rows.length > 1 || rows.some(job => job.batchPaused))
+    .map(([key, rows]) => ({
+      key, rows,
+      running: rows.filter(job => job.status === "Running"),
+      paused: rows.filter(job => job.status === "Paused" && job.batchPaused),
+    }));
+}
+
+export function applyBatchChanges(jobs: Transfer[], changes: BatchResult["changes"]): Transfer[] {
+  const states = { paused: "Paused", running: "Running", cancelled: "Cancelled", cancelling: "Cancelling" } as const;
+  return jobs.map(job => {
+    const change = changes[job.id];
+    if (!change || !isUpload(job) || job.verifying || !["Running", "Paused"].includes(job.status) ||
+        (job.generation ?? 1) >= change.generation) return job;
+    return { ...job, generation: change.generation, status: states[change.state],
+      batchPaused: change.state === "paused" || undefined, speed: 0,
+      waitingFor: change.state === "running" ? "queue" : undefined };
+  });
+}
+
 // Files stacked while a queue is running stay in the same overall count.
 export function uploadSession(jobs: Transfer[], firstId: string) {
   return jobs.find(job => isUpload(job) && unfinished(job) && job.session)?.session

@@ -1,6 +1,6 @@
 import { withPlaybackPosition } from "../media/playbackPosition";
-import { uploadSession } from "../library/uploadProgress";
-import { observeUploadProgress, setTransferConcurrency, setTransferWifiOnly, setUploadNotifications, enqueueCopies, restoreQueue, enqueue, readQueueBatch, readQueue, controlQueue } from "./libraryQueue";
+import { applyBatchChanges, uploadSession, type BatchAction } from "../library/uploadProgress";
+import { observeUploadProgress, setTransferConcurrency, setTransferWifiOnly, setUploadNotifications, enqueueCopies, restoreQueue, enqueue, readQueueBatch, readQueue, controlQueue, controlUploads } from "./libraryQueue";
 import * as library from "./library";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
 import type { Mode } from "../library/Browse";
@@ -26,6 +26,8 @@ export const networkWaitLabels = {
   limit: "Cloud service limit reached · Retrying every 15 minutes",
 };
 export interface Transfer {
+  selection?: string;
+  batchPaused?: boolean;
   thumbnailVersion?: string;
   generation?: number;
   session?: string;
@@ -292,6 +294,7 @@ export interface WorkspaceService {
   transfer(direction: Transfer["direction"], files: Entry[], onQueued?: (count: number) => void): Promise<void>;
   tick(): Promise<void>;
   control(id: string, action: "pause" | "resume" | "retry"): Promise<void>;
+  controlUploads(jobs: Transfer[], action: BatchAction): Promise<void>;
   cancel(id: string): Promise<void>;
   markRead(): Promise<void>;
   share(file: Entry): Promise<string>;
@@ -495,6 +498,15 @@ export const workspace: WorkspaceService = {
     if (account === owner && [...updates.values()].some(j =>
       j.direction === "Upload" && j.status === "Complete"))
       library.refreshLibrary();
+  },
+  async controlUploads(jobs, action) {
+    const account = owner;
+    const ticket = generation;
+    if (!account || !useWorkspace.getState().signedIn) throw Error("Unlock your account first.");
+    const result = await controlUploads(account, jobs, action);
+    if (account !== owner || ticket !== generation) return;
+    await commit(s => ({ jobs: applyBatchChanges(s.jobs, result.changes) }));
+    if (result.failures) throw Error("Some transfers couldn’t be updated. Check the remaining items and try again.");
   },
   async control(id, action) {
     const job = useWorkspace.getState().jobs.find((j) => j.id === id);

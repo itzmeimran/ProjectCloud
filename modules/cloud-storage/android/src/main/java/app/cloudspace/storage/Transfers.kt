@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.util.AtomicFile
 import androidx.work.*
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.net.URL
 import java.util.UUID
@@ -217,6 +218,7 @@ object Transfers {
             .put("next",1).put("done",0).put("total",0)
         if (direction == "upload") {
             if (input.has("uploadBatch")) job.put("uploadBatch", input.getString("uploadBatch"))
+            if (input.has("selection")) job.put("selection", input.getString("selection"))
             if (input.has("copyFrom")) {
                 job.put("copyFrom", UUID.fromString(input.getString("copyFrom")).toString())
                 job.put("copyOwner", UUID.fromString(input.optString("copyOwner", account)).toString())
@@ -299,40 +301,55 @@ object Transfers {
         }
     }
 
+    // Hold admission until the entire selection is checkpointed. Otherwise
+    // pausing the first file can start the very next file we're about to pause.
+    @Synchronized fun commandUploads(c: Context, account: String, targets: String, action: String): String {
+        require(action in listOf("pause", "resume", "cancel"))
+        val rows = JSONArray(targets)
+        val changes = JSONObject()
+        var failures = 0
+        var last: JSONObject? = null
+        val slots = uploads(c, account)
+        for (i in 0 until rows.length()) {
+            try {
+                val target = rows.getJSONObject(i)
+                val id = UUID.fromString(target.getString("id")).toString()
+                val job = read(c, id)
+                if (!batchEligible(job, account, target.getInt("generation"), action)) continue
+                val wasQueued = job.optBoolean("queued")
+                if (!prepareCommand(job, action, bulk = true)) continue
+                save(c, id, job)
+                last = job
+                changes.put(id, JSONObject().put("state", job.getString("state"))
+                    .put("generation", job.getInt("generation")))
+                // No remote reservation means no network cleanup. Invalidate an
+                // admitted worker, but never create hundreds of empty workers.
+                if (action != "resume") {
+                    if (job.optBoolean("requested")) schedule(c, id, job, ExistingWorkPolicy.REPLACE)
+                    else if (!wasQueued && id in running)
+                        WorkManager.getInstance(c).cancelUniqueWork("cloud-storage-" + id)
+                }
+            } catch (_: Exception) {
+                failures++
+            }
+        }
+        if (last != null) {
+            fillUploadSlots(c, account)
+            if (action == "resume") startTransfers(c, account)
+            TransferNotifications.uploads(c, last, slots)
+        }
+        return JSONObject().put("changes", changes).put("failures", failures).toString()
+    }
+
     @Synchronized fun command(c: Context, id: String, action: String) {
         val job = read(c,id)
-        val current = job.getString("state")
-        val state = when (action) {
-            "pause" -> "paused"
-            "cancel" -> "cancelling"
-            "resume","retry" -> "running"
-            else -> error("Invalid command")
-        }
-        val allowed = when (action) {
-            "pause" -> current == "running"
-            "resume" -> current == "paused"
-            "retry" -> current == "failed"
-            else -> current in listOf("running", "paused", "failed")
-        }
-        if (!allowed) return
-        if (state=="running" && job.getString("state")=="failed" && job.getString("direction")=="upload") {
-            job.put("retryUpload",true).put("verifying",false)
-            job.remove("uploadedAt")
-        }
-        job.put("state",state).put("generation",job.getInt("generation")+1)
-        job.remove("sourceUnavailable")
-        job.remove("waitingSession")
-        job.remove("storageRetry")
-        job.remove("storageLimit")
-        job.put("speed",0).remove("etaSeconds")
+        if (!prepareCommand(job, action)) return
+        val state = job.getString("state")
         val upload = job.getString("direction") == "upload"
-        val queue = upload && state == "running" && !job.optBoolean("verifying")
-        job.put("queued", queue)
-        if (queue) job.put("queuedAt", System.currentTimeMillis())
         save(c,id,job)
         if (upload) TransferNotifications.uploads(c, job, uploads(c, job.getString("account")))
         else TransferNotifications.clear(c, id, job)
-        if (!queue) schedule(c,id,job,ExistingWorkPolicy.REPLACE)
+        if (!job.optBoolean("queued")) schedule(c,id,job,ExistingWorkPolicy.REPLACE)
         if (upload) {
             val account = job.getString("account")
             fillUploadSlots(c, account)

@@ -4,7 +4,7 @@ $repo = (Resolve-Path "$PSScriptRoot/../..").Path
 $dir = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("cloud-transfer-"+[guid]::NewGuid()))).FullName
 $src = New-Item -ItemType Directory -Path "$dir/src/main/java" -Force
 $storage = "$repo/modules/cloud-storage/android/src/main/java/app/cloudspace/storage"
-foreach ($file in 'PartWorker.kt','Transfers.kt','TransferNotifications.kt','UploadSlots.kt','TransferGrant.kt','TransferService.kt','MediaCaptureTime.kt','EncryptedPart.java','PartSpec.kt','PartTransport.kt','BucketUrl.kt') {
+foreach ($file in 'PartWorker.kt','Transfers.kt','TransferCommands.kt','UploadRecovery.kt','TransferNotifications.kt','UploadSlots.kt','TransferGrant.kt','TransferService.kt','MediaCaptureTime.kt','EncryptedPart.java','PartSpec.kt','PartTransport.kt','BucketUrl.kt') {
   Copy-Item "$storage/$file" $src.FullName
 }
 if ($Package -in 'app.cloudspace.live','app.cloudspace.playtest') {

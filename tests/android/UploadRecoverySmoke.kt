@@ -42,4 +42,31 @@ fun main() {
     }
     check(admitted == ids && slots.remaining == 0)
     println("900 waiting IDs admitted once in order, paused and protected jobs excluded")
+
+    fun upload() = local().put("account", "owner").put("generation", 1).put("queued", true)
+    val queue = List(901) { upload() }
+    val individuallyPaused = upload()
+    check(prepareCommand(individuallyPaused, "pause"))
+    check(!batchEligible(individuallyPaused, "owner", 2, "resume"))
+    for (row in queue) {
+        check(batchEligible(row, "owner", 1, "pause"))
+        check(prepareCommand(row, "pause", true))
+        check(row.getString("state") == "paused" && !row.getBoolean("queued"))
+        val restored = JSONObject(row.toString())
+        check(batchEligible(restored, "owner", 2, "resume"))
+        check(prepareCommand(restored, "resume", true))
+        check(restored.getBoolean("queued") && !restored.optBoolean("batchPaused"))
+        check(!batchEligible(restored, "owner", 1, "cancel"))
+        check(batchEligible(restored, "owner", 3, "cancel"))
+        check(prepareCommand(restored, "cancel", true))
+        check(restored.getString("state") == "cancelled" && !restored.getBoolean("queued"))
+        check(restored.getString("source") == row.getString("source"))
+    }
+    val remote = upload().put("requested", true)
+    check(prepareCommand(remote, "cancel", true) && remote.getString("state") == "cancelling")
+    for (protected in listOf(upload().put("account", "other"), upload().put("direction", "download"),
+        upload().put("state", "complete"), upload().put("verifying", true))) {
+        check(!batchEligible(protected, "owner", 1, "cancel"))
+    }
+    println("901 batch pauses, restores, resumes and local cancellations passed")
 }

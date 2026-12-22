@@ -25,10 +25,10 @@ import {
 import { observeUploadProgress } from "../services/libraryQueue";
 import { sent, TransferMeter } from "./transferMeter";
 import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../services/workspace";
-import { ButtonSurface, Label, Action, layout, fonts, Sheet, report, useColors } from "../ui";
+import { ButtonSurface, Label, Action, confirm, layout, fonts, Sheet, report, useColors } from "../ui";
 import { chooseDocuments } from "./chooseDocuments";
 import { Import } from "./Import";
-import { uploadProgress, uploadTime } from "./uploadProgress";
+import { uploadBatches, uploadProgress, uploadTime, type BatchAction } from "./uploadProgress";
 import { type Entry } from "./model";
 import { useReducedMotion } from "./StorageRain";
 
@@ -360,6 +360,19 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
     borderWidth: 1,
   };
   const [tab, setTab] = useState<(typeof tabs)[number]>("Active");
+  const [busy, setBusy] = useState<BatchAction>();
+  const batches = tab === "Active" ? uploadBatches(jobs) : [];
+  function manage(rows: Transfer[], action: BatchAction) {
+    const run = () => {
+      setBusy(action);
+      void workspace.controlUploads(rows, action).catch(report).finally(() => setBusy(undefined));
+    };
+    if (action !== "cancel") return run();
+    const paused = rows.filter(job => job.status === "Paused").length;
+    confirm(`Cancel ${rows.length} uploads?`,
+      (paused ? `This includes ${paused} paused. ` : "") +
+      "Original files and completed uploads will stay intact. To upload cancelled files later, select them again.", run);
+  }
   const visible = jobs.filter(job => tabFor(job) === tab);
   if (tab === "Active") visible.sort((a, b) =>
     Number(a.waitingFor === "queue") - Number(b.waitingFor === "queue"));
@@ -502,6 +515,25 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
               </Text>
               {!!overall.details && <Label muted size={13}>{overall.details}</Label>}
               <Progress jobs={overall.batch} reduce={reduce} />
+              {batches.map(({ key, rows, running, paused }) => (
+                <View key={key} style={{ gap: 6 }}>
+                  <Label strong size={13} lines={1}>
+                    {rows[0].file.backupVersion ? "Automatic backup" : "Upload batch"} · {rows.length} files
+                  </Label>
+                  {batches.length > 1 && <Label muted size={12} lines={1}>
+                    {rows[0].file.name}{rows.length > 1 ? ` and ${rows.length - 1} more` : ""}
+                  </Label>}
+                  <View style={[layout.row, { flexWrap: "wrap", gap: 6 }]}>
+                    {!!running.length && <Action small outline icon={Pause} title={`Pause (${running.length})`}
+                      disabled={!!busy} onPress={() => manage(running, "pause")} />}
+                    {!!paused.length && <Action small outline icon={Play} title={`Resume (${paused.length})`}
+                      disabled={!!busy} onPress={() => manage(paused, "resume")} />}
+                    <Action small plain danger icon={X} title={`Cancel (${rows.length})`}
+                      disabled={!!busy} onPress={() => manage(rows, "cancel")} />
+                  </View>
+                </View>
+              ))}
+              {!!busy && <Label muted size={12}>Updating uploads…</Label>}
             </View>
           )}
           {!visible.length && !showProgress && (
@@ -553,7 +585,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
           </View>
         );
       }}
-      ListFooterComponent={
+      ListFooterComponent={tab === "Active" ? (
         <>
           <Action
             outline
@@ -571,7 +603,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
             </Sheet>
           )}
         </>
-      }
+      ) : undefined}
     />
   );
 }

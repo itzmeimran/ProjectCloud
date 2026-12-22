@@ -119,6 +119,8 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     );
     assert.equal(requests[0].parent, "server-folder-id");
     assert.equal(requests[0].account, "isolated-account");
+    assert.ok(requests[0].selection);
+    assert.equal(requests[1].selection, requests[0].selection);
     assert.equal(jobs.length, 1);
     assert.equal((await readQueue(jobs[0])).progress, 15);
     for (const reason of ["wifi", "network", "storage"] as const) {
@@ -184,6 +186,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
       },
     );
     assert.deepEqual(requests[3], {
+      selection: requests[3].selection,
       direction: "upload",
       copyFrom: "original",
       parent: "server-folder-id",
@@ -192,6 +195,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
       account: "isolated-account",
       wifi: true,
     });
+    assert.notEqual(requests[3].selection, requests[0].selection);
     await assert.rejects(
       enqueueCopies("wrong", true, ["original"], null, async () => {}),
       /Account changed/,

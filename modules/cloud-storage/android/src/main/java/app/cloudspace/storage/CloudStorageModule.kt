@@ -115,6 +115,10 @@ class CloudStorageModule : Module() {
         }
         AsyncFunction("command") { id: String, action: String -> requireJob(id); Transfers.command(context, id, action) }
             .runOnQueue(transfers)
+        AsyncFunction("commandUploads") { account: String, targets: String, action: String ->
+            requireAccount(account)
+            Transfers.commandUploads(context, account, targets, action)
+        }.runOnQueue(transfers)
         AsyncFunction("status") { id: String ->
             val job = Transfers.read(context, id)
             val account = UUID.fromString(job.getString("account"))

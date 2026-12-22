@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { makeEntry } from "../src/library/model";
-import { uploadProgress, uploadSession, uploadTime } from "../src/library/uploadProgress";
+import { applyBatchChanges, uploadBatches, uploadProgress, uploadSession, uploadTime } from "../src/library/uploadProgress";
 import type { Transfer } from "../src/services/workspace";
 
 test("upload labels advance at the next second, minute, hour or day", () => {
@@ -51,6 +51,31 @@ test("a stalled photo batch distinguishes storage retries from the waiting queue
   const jobs = Array.from({ length: 774 }, (_, i) =>
     upload(i, { status: "Running", waitingFor: i < 4 ? "storage" : "queue" }));
   assert.equal(uploadProgress(jobs).details, "770 queued · 4 retrying");
+});
+
+test("batch controls isolate legacy uploads, manual selections and protected jobs", () => {
+  const legacy = Array.from({ length: 901 }, (_, i) => upload(i, { status: "Running", waitingFor: "queue" }));
+  const manual = [902, 903].map(id => upload(id, { status: "Running", selection: "new" }));
+  const jobs = [...legacy, ...manual, upload(904, { status: "Paused" }), upload(905),
+    upload(906, { status: "Running", verifying: true }), upload(907, { status: "Running", direction: "Download" })];
+  const [old, added] = uploadBatches(jobs);
+  assert.equal(old.running.length, 901);
+  assert.equal(old.rows.length, 902);
+  assert.deepEqual(added.rows, manual);
+  const paused = applyBatchChanges(jobs, Object.fromEntries(old.running.map(job =>
+    [job.id, { state: "paused", generation: 2 }])));
+  const batch = uploadBatches(paused)[0];
+  assert.equal(batch.paused.length, 901);
+  assert.equal(batch.running.length, 0);
+  assert.equal(batch.paused.some(job => job.id === "904"), false);
+  const resumed = applyBatchChanges(paused, { "0": { state: "running", generation: 3 } });
+  assert.equal(resumed[0].waitingFor, "queue");
+  const stale = applyBatchChanges(resumed, { "0": { state: "cancelled", generation: 2 } });
+  assert.equal(stale[0], resumed[0]);
+  const cancelled = applyBatchChanges(paused, Object.fromEntries(batch.rows.map(job =>
+    [job.id, { state: "cancelled", generation: 3 }])));
+  assert.equal(cancelled.filter(job => job.status === "Cancelled").length, 902);
+  assert.deepEqual(uploadBatches(cancelled)[0].rows, manual);
 });
 
 test("the last verification keeps the summary active until all files complete", () => {
