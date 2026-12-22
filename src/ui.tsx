@@ -1,6 +1,9 @@
 import React, { ReactNode } from "react";
 import {
   Alert,
+  Animated,
+  Easing,
+  StyleSheet,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -18,6 +21,7 @@ import type { LucideIcon } from "lucide-react-native";
 import { ChevronRight, X } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useWorkspace } from "./services/workspace";
+import { useMotionPreference } from "./useMotionPreference";
 import config from "../app.json";
 export const brand = config.expo.name;
 const light = {
@@ -53,6 +57,11 @@ export const fonts = {
   bold: "Jakarta700",
   heading: "Jakarta800",
 };
+// Keep the smallest captions readable. Native accessibility scaling still
+// applies on top of these design sizes.
+export function typeSize(size: number) {
+  return size <= 11 ? size : Math.round(size * 0.94 * 2) / 2;
+}
 export const layout = {
   row: {
     flexDirection: "row" as const,
@@ -78,6 +87,7 @@ export function Label({
   lines?: number;
 }) {
   const c = useColors();
+  const fontSize = typeSize(size);
   return (
     <Text
       numberOfLines={lines}
@@ -91,9 +101,8 @@ export function Label({
         letterSpacing: size >= 26 ? -1.3 : size >= 18 ? -0.65 : -0.15,
         includeFontPadding: false,
         color: muted ? c.muted : c.ink,
-        fontSize: size,
-
-        lineHeight: Math.round(size * (size >= 26 ? 1.22 : 1.35)),
+        fontSize,
+        lineHeight: Math.round(fontSize * (size >= 26 ? 1.22 : 1.35)),
       }}
     >
       {children}
@@ -214,7 +223,7 @@ export function Action({
             textAlignVertical: "center",
             flexShrink: 1,
             fontFamily: fonts.bold,
-            fontSize: small || plain ? 12 : 15,
+            fontSize: typeSize(small || plain ? 12 : 15),
             color,
           }}
         >
@@ -235,7 +244,7 @@ export function Row({
   title: string;
   grouped?: boolean;
   detail?: string;
-  icon: LucideIcon;
+  icon: LucideIcon | React.ReactElement;
   onPress: () => void;
 }) {
   const c = useColors();
@@ -256,7 +265,7 @@ export function Row({
         },
       ]}
     >
-      <Icon color={c.muted} size={18} strokeWidth={1.8} />
+      {React.isValidElement(Icon) ? Icon : <Icon color={c.muted} size={18} strokeWidth={1.8} />}
       <View style={{ flex: 1 }}>
         <Label strong size={14}>
           {title}
@@ -312,7 +321,7 @@ export function Field({
           padding: 10,
           minHeight: 44,
           fontFamily: fonts.bold,
-          fontSize: 15,
+          fontSize: typeSize(15),
         }}
       />
     </View>
@@ -370,24 +379,63 @@ export function Sheet({
   children: ReactNode;
 }) {
   const c = useColors();
+  const reduceMotion = useMotionPreference();
+  const [progress] = React.useState(() => new Animated.Value(inline ? 1 : 0));
+  const [height, measure] = React.useState(0);
+  const closing = React.useRef(false);
+  React.useEffect(() => {
+    if (inline || !height || reduceMotion === undefined || closing.current) return;
+    if (reduceMotion) {
+      progress.setValue(1);
+      return;
+    }
+    const animation = Animated.timing(progress, {
+      toValue: 1, duration: 230, easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [height, inline, progress, reduceMotion]);
+  React.useEffect(() => () => progress.stopAnimation(), [progress]);
+
+  function dismiss() {
+    if (closing.current) return;
+    if (inline || reduceMotion !== false || !height) return close();
+    closing.current = true;
+    Animated.timing(progress, {
+      toValue: 0, duration: 165, easing: Easing.in(Easing.quad),
+      useNativeDriver: Platform.OS !== "web",
+    }).start(({ finished }) => {
+      if (finished) close();
+    });
+  }
+
   const sheet = (
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      style={{
+        flex: 1,
+        justifyContent: "flex-end",
+      }}
+    >
+      <Animated.View pointerEvents="none"
+        style={[StyleSheet.absoluteFill, { backgroundColor: "#11182755", opacity: progress }]} />
+      <ButtonSurface accessibilityLabel="Close dialog" onPress={dismiss} style={{ flex: 1 }} />
+      <Animated.View
+        onLayout={event => {
+          const measured = event.nativeEvent.layout.height;
+          if (!inline && !height && measured > 0) measure(measured);
+        }}
         style={{
-          flex: 1,
-          justifyContent: "flex-end",
-          backgroundColor: "#11182755",
+          maxHeight: "85%",
+          opacity: inline || height ? 1 : 0,
+          transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }],
         }}
       >
-        <ButtonSurface
-          accessibilityLabel="Close dialog"
-          onPress={close}
-          style={{ flex: 1 }}
-        />
         <SafeAreaView
           edges={["bottom"]}
           style={{
-            maxHeight: "85%",
+            flexShrink: 1,
             backgroundColor: c.card,
             borderTopLeftRadius: 18,
             borderTopRightRadius: 18,
@@ -421,7 +469,7 @@ export function Sheet({
                 {title}
               </Label>
             </View>
-            <Action plain title="Close" icon={X} iconOnly onPress={close} />
+            <Action plain title="Close" icon={X} iconOnly onPress={dismiss} />
           </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -441,11 +489,12 @@ export function Sheet({
             {children}
           </ScrollView>
         </SafeAreaView>
-      </KeyboardAvoidingView>
+      </Animated.View>
+    </KeyboardAvoidingView>
   );
   if (inline) return sheet;
   return (
-    <Modal transparent animationType="slide" onRequestClose={close}>
+    <Modal transparent animationType="none" onRequestClose={dismiss}>
       {sheet}
     </Modal>
   );
@@ -517,7 +566,7 @@ export function MenuItem({
         <Text
           style={{
             fontFamily: fonts.medium,
-            fontSize: 14,
+            fontSize: typeSize(14),
             color: danger ? c.danger : c.ink,
           }}
         >

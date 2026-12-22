@@ -101,6 +101,13 @@ class CloudMediaModule : Module() {
       val record = org.json.JSONObject(app.cloudspace.storage.Transfers.status(context,job))
       require(record.getString("account")==account && record.getString("version")==item)
       require(record.getString("direction")=="download" && record.getString("state")=="complete")
+      require(!record.has("members"))
+      if (record.has("destination")) {
+        val uri = Uri.parse(record.getString("path"))
+        require(uri.scheme == "content" && uri.authority == "media")
+        checkNotNull(context.contentResolver.openFileDescriptor(uri, "r")).close()
+        return@AsyncFunction uri.toString()
+      }
       val file = File(context.noBackupFilesDir,"transfers/" + UUID.fromString(job) + "/content")
       require(file.isFile && file.absolutePath==record.getString("path"))
       Uri.fromFile(file).toString()

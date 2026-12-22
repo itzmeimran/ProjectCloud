@@ -1,26 +1,15 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
-import Svg, { Path } from "react-native-svg";
-import { Check, Ellipsis, File, FileText, Folder, Heart, Image, Music, Play, Video } from "lucide-react-native";
+import { Check, Ellipsis, Heart, Play } from "lucide-react-native";
+import { FileIcon } from "./FileIcon";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { useWorkspace } from "../services/workspace";
 import { ButtonSurface, Label, layout, useColors } from "../ui";
 import { waterfall, type FileLayout } from "./browseLayouts";
-import { formatSize, isPdf, type Entry } from "./model";
+import { formatSize, type Entry } from "./model";
 
-const kindIcons = { folder: Folder, image: Image, video: Video, document: FileText, audio: Music, other: File };
 const kindNames = { folder: "Folder", image: "Photo", video: "Video", document: "Document", audio: "Audio", other: "File" };
 const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
-
-function FolderIcon({ small }: { small: boolean }) {
-  return (
-    <Svg width={small ? 30 : 54} height={small ? 24 : 42} viewBox="0 0 54 42">
-      <Path fill="#3879db" d="M3 9Q3 3 9 3H20Q23 3 25 6L28 9H44Q50 9 50 15V32H3Z" />
-      <Path fill="#d1e6ff" d="M6 17Q6 12 10 12H44Q48 12 48 17V26H6Z" />
-      <Path fill="#72abf8" d="M1 21Q0 15 6 15H48Q54 15 53 21L50 34Q49 39 44 39H10Q5 39 4 34Z" />
-    </Svg>
-  );
-}
 
 export function FolderRow({
   items, mode, first, last, choosing, ids, open, longPress, actions,
@@ -42,14 +31,13 @@ export function FolderRow({
   const masonry = mode === "Waterfall";
 
   function cell(file: Entry, aspect = 1) {
-    const Icon = kindIcons[file.kind];
     const selected = ids.includes(file.id);
     const folder = file.kind === "folder";
+    const timestamp = folder ? file.created : file.modified;
     const media = file.kind === "image" || file.kind === "video";
-    const preview = media || file.kind === "audio" || isPdf(file);
     const count = file.children ?? 0;
     const detail = folder ? count + (count === 1 ? " item" : " items") : formatSize(file.size);
-    const icon = <Icon size={list ? 20 : 34} color={c.accent} strokeWidth={1.6} />;
+    const icon = <FileIcon file={file} size={list ? 34 : folder ? 62 : 56} />;
     const menu = choosing ? (
       <View pointerEvents="none" style={styles.control}>
         <View style={[styles.circle, { borderColor: selected ? c.accent : c.muted, backgroundColor: selected ? c.accent : c.card }]}>
@@ -76,23 +64,23 @@ export function FolderRow({
           list ? styles.small : grid ? styles.basicPreview : { width: "100%", aspectRatio: aspect },
           { backgroundColor: masonry && !media ? c.bg : "transparent" },
         ]}>
-          {folder ? <FolderIcon small={list} /> : preview && owner ? (
+          {media && owner ? (
             <GalleryThumbnail square allowVideoGeneration={false} contain={grid}
-              file={file} owner={owner} edge={list ? 128 : 256} icon={file.kind === "video" ? null : icon} />
+              file={file} owner={owner} edge={list ? 128 : 256} icon={icon}
+              overlay={file.kind === "video" && (
+                <View pointerEvents="none" style={[styles.play, list && styles.smallPlay]}>
+                  <Play size={list ? 10 : 15} color="white" fill="white" />
+                </View>
+              )} />
           ) : icon}
-          {file.kind === "video" && (
-            <View pointerEvents="none" style={[styles.play, list && styles.smallPlay]}>
-              <Play size={list ? 10 : 15} color="white" fill="white" />
-            </View>
-          )}
           {file.favorite && !list && <View style={styles.favorite}>
             <Heart size={12} color="#c82147" fill="#c82147" />
           </View>}
         </View>
         <View style={[styles.caption, list && { flex: 1 }, masonry && styles.cardCaption]}>
-          <Label size={13} center={grid} strong lines={1}>{file.name}</Label>
+          <Label size={13} center={grid} strong lines={list ? 1 : 2}>{file.name}</Label>
           <Label size={11} center={grid} muted lines={1}>
-            {list ? kindNames[file.kind] + (Number.isFinite(file.modified) ? " · " + date.format(file.modified) : "") : detail}
+            {list ? kindNames[file.kind] + (timestamp != null && Number.isFinite(timestamp) ? " · " + date.format(timestamp) : "") : detail}
           </Label>
           {file.sharingSummary && <Label muted size={11} lines={2}>{file.sharingSummary}</Label>}
         </View>
@@ -140,8 +128,8 @@ const styles = StyleSheet.create({
   card: { borderWidth: 1, borderRadius: 11 },
   preview: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
   basicPreview: { alignSelf: "center", width: "68%", aspectRatio: 1.12, maxWidth: 150 },
-  small: { width: 34, height: 36, borderRadius: 4 },
-  caption: { paddingHorizontal: 6, gap: 4 },
+  small: { width: 36, height: 36, borderRadius: 4 },
+  caption: { paddingHorizontal: 8, gap: 4 },
   cardCaption: { paddingHorizontal: 11, paddingVertical: 10 },
   corner: { position: "absolute", right: 0, top: 0 },
   control: { width: 40, height: 40, borderRadius: 10, alignItems: "center", justifyContent: "center" },

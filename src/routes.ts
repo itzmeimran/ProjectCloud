@@ -18,7 +18,6 @@ export type Routes = {
     tab: Tab;
     queue?: boolean;
     account?: boolean;
-    selectedId?: string;
     folder?: string;
     search?: boolean;
     category?: import("./library/model").Kind;

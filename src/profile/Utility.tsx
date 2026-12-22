@@ -2,9 +2,11 @@ import { RequestAccountDeletion } from "./RequestAccountDeletion";
 import { ChangePassword } from "./ChangePassword";
 import { EditProfile } from "./EditProfile";
 import { ProfilePreferences } from "./ProfilePreferences";
+import { FileSkeleton } from "../library/FileSkeleton";
 import { recordAccess, useLibraryPage, useStorageFiles } from "../services/library";
 import { UploadQueue } from "../library/UploadQueue";
 import { PageNavigation } from "../library/PageNavigation";
+import { Notifications } from "./Notifications";
 import { Security } from "./Security";
 
 import { StorageScreen } from "./StorageScreen";
@@ -16,14 +18,14 @@ import { useShallow } from "zustand/react/shallow";
 
 import { ActivityIndicator, FlatList, useWindowDimensions, View } from "react-native";
 import { browseRows, mediaColumns } from "../library/browseLayouts";
+import { FileIcon } from "../library/FileIcon";
 import { MediaRow } from "../library/MediaRow";
 import { usePageScroll } from "../library/usePageScroll";
 
 import {
-  MailCheck, CreditCard,
+  CreditCard,
   Check,
   ChevronRight,
-  File,
   Monitor,
 } from "lucide-react-native";
 
@@ -48,7 +50,6 @@ export function Utility({ route, navigation }: Props<"Utility">) {
     c = useColors(),
     state = useWorkspace(useShallow(s => ({
       files: s.files, consumed: s.consumed, plan: s.plan, language: s.language,
-      notices: page === "Notifications" ? s.notices : undefined,
     }))),
     [help, setHelp] = useState("");
 
@@ -94,6 +95,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
   if (page === "Storage") return <StorageScreen navigation={navigation} inventory={inventory} open={open} />;
   if (page === "Trash") return <TrashScreen navigation={navigation} />;
 
+  if (page === "Notifications") return <Notifications />;
   if (page === "Transfers") return <UploadQueue open={open} />;
 
   if (remote || page === "Offline files" || page === "Duplicates") {
@@ -120,11 +122,9 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           : remote && library.error ? <PageNavigation page={library} /> : undefined}
         keyExtractor={row => row.items[0].id}
         ListEmptyComponent={
-          <Label muted>
-            {library.error || library.busy
-              ? ""
-              : page === "Duplicates" && !inventory ? "Loading files…" : inventory?.error ?? "No matching files."}
-          </Label>
+          library.error ? undefined : library.busy || (page === "Duplicates" && !inventory)
+            ? <FileSkeleton />
+            : <Label muted>{inventory?.error ?? "No matching files."}</Label>
         }
 
         renderItem={({ item: row }) => {
@@ -138,7 +138,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
               ) : undefined} />
           );
           const file = row.items[0];
-          return <Row title={file.name} detail={formatSize(file.size)} icon={File} onPress={() => open(file)} />;
+          return <Row title={file.name} detail={formatSize(file.size)} icon={<FileIcon file={file} size={38} />} onPress={() => open(file)} />;
         }}
       />
     );
@@ -170,31 +170,6 @@ export function Utility({ route, navigation }: Props<"Utility">) {
             onPress={() => prefs({ language: l })}
           />
         ))}
-
-      {page === "Notifications" && (
-        <>
-          {state.notices?.some((n) => !n.read) && (
-            <Action
-              icon={MailCheck}
-              title="Mark all read"
-
-              onPress={() => workspace.markRead().catch(report)}
-            />
-          )}
-
-          {state.notices?.length ? (
-            state.notices.map((n) => (
-              <View key={n.id} style={card}>
-                <Label strong={!n.read}>{n.text}</Label>
-              </View>
-            ))
-          ) : (
-            <Label muted>
-              Youâ€™re all caught up. Transfer a file to see activity here.
-            </Label>
-          )}
-        </>
-      )}
 
       {page === "Storage plans" &&
         [

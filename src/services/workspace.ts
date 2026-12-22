@@ -1,7 +1,9 @@
+import { startOfWeekWindow, type Notice } from "./activity";
 import { withPlaybackPosition } from "../media/playbackPosition";
 import { applyBatchChanges, uploadSession, type BatchAction } from "../library/uploadProgress";
-import { observeUploadProgress, setTransferConcurrency, setTransferWifiOnly, setUploadNotifications, enqueueCopies, restoreQueue, enqueue, readQueueBatch, readQueue, controlQueue, controlUploads, reconnectUpload } from "./libraryQueue";
+import { observeUploadProgress, setTransferConcurrency, setTransferWifiOnly, setUploadNotifications, enqueueCopies, enqueueDownloads, restoreQueue, enqueue, readQueueBatch, readQueue, controlQueue, controlUploads, reconnectUpload } from "./libraryQueue";
 import * as library from "./library";
+import { downloadPlan } from "../library/downloadPlan";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
 import type { Mode } from "../library/Browse";
 import { readWorkspace, writeWorkspace } from "./workspaceCache";
@@ -39,6 +41,7 @@ export interface Transfer {
   measuredAt?: number;
   transferredBytes?: number;
   uploadedAt?: number;
+  finishedAt?: number;
   verifying?: boolean;
   waitingFor?: keyof typeof networkWaitLabels;
   id: string;
@@ -67,7 +70,7 @@ interface Snapshot {
   email?: string;
   avatar?: string;
   twoFactor: boolean;
-  notices: { id: string; text: string; read: boolean }[];
+  notices: Notice[];
   jobs: Transfer[];
 }
 function initial(): Snapshot {
@@ -236,12 +239,15 @@ function transferNotices(current: Snapshot, jobs: Transfer[]) {
     notices.push({
       id: `${job.id}:${job.generation ?? 1}:${result}`,
       text: `${job.direction} ${result} · ${job.file.name}`,
+      createdAt: job.finishedAt ?? (job.status === "Complete" ? job.uploadedAt : undefined) ?? Date.now(),
       read: false,
     });
   }
   if (!notices.length) return current.notices;
   const ids = new Set(notices.map(notice => notice.id));
-  return [...notices, ...current.notices.filter(notice => !ids.has(notice.id))].slice(0, 100);
+  const start = startOfWeekWindow(new Date());
+  return [...notices, ...current.notices.filter(notice =>
+    !ids.has(notice.id) && (notice.createdAt === undefined || notice.createdAt >= start))];
 }
 
 function commit(update: (current: Snapshot) => Partial<Snapshot>, persist = true) {
@@ -295,7 +301,7 @@ export interface WorkspaceService {
       >
     >,
   ): Promise<void>;
-  transfer(direction: Transfer["direction"], files: Entry[], onQueued?: (count: number) => void): Promise<void>;
+  transfer(direction: Transfer["direction"], files: Entry[], onQueued?: (count: number) => void, zip?: boolean): Promise<void>;
   tick(): Promise<void>;
   control(id: string, action: "pause" | "resume" | "retry"): Promise<void>;
   controlUploads(jobs: Transfer[], action: BatchAction): Promise<void>;
@@ -505,7 +511,7 @@ export const workspace: WorkspaceService = {
     if (values.name !== undefined) nameVersion++;
     await commit(() => values);
   },
-  async transfer(direction, files, onQueued) {
+  async transfer(direction, files, onQueued, zip = false) {
     const account = owner;
     if (!account || !useWorkspace.getState().signedIn)
       throw Error("Sign in again.");
@@ -524,12 +530,18 @@ export const workspace: WorkspaceService = {
       count += batch.length;
       onQueued?.(count);
     }
+    async function remember(job: Transfer) {
+      if (owner !== account || generation !== ticket) throw Error("Account changed.");
+      accepted.push({ ...job, session });
+      if (accepted.length >= 25) await flush();
+    }
     try {
-      await enqueue(account, !!useWorkspace.getState().prefs["Wi-Fi only"], direction, files, async job => {
+      const wifi = !!useWorkspace.getState().prefs["Wi-Fi only"];
+      if (direction === "Download") {
+        const plan = await downloadPlan(files, library.downloadChildren);
         if (owner !== account || generation !== ticket) throw Error("Account changed.");
-        accepted.push({ ...job, session });
-        if (accepted.length >= 25) await flush();
-      }, false, session);
+        await enqueueDownloads(account, wifi, plan, zip, remember);
+      } else await enqueue(account, wifi, direction, files, remember, false, session);
     } finally {
       await flush();
     }
@@ -582,6 +594,7 @@ export const workspace: WorkspaceService = {
     const acknowledged: Transfer = {
       ...job,
       status: action === "pause" ? "Paused" : "Running",
+      finishedAt: undefined,
       waitingFor: undefined,
       error: undefined,
     };
@@ -599,7 +612,7 @@ export const workspace: WorkspaceService = {
     // Poll the acknowledged command even if native status is briefly unavailable.
     await commit((s) => ({
       jobs: s.jobs.map((j) => j.id === id && !["Complete", "Cancelled"].includes(j.status)
-        ? { ...j, status: "Cancelling", waitingFor: undefined, error: undefined }
+        ? { ...j, status: "Cancelling", finishedAt: undefined, waitingFor: undefined, error: undefined }
         : j),
     }));
   },

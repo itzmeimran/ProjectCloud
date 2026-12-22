@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { browseRows, folderRows, folderSummary, mediaColumns, fileLayouts, mediaLayouts, selectedLayout, storedMode, waterfall } from "../src/library/browseLayouts";
+import { browseRows, datedFolderRows, folderRows, folderSummary, mediaColumns, fileLayouts, mediaLayouts, selectedLayout, storedMode, waterfall } from "../src/library/browseLayouts";
 import { makeEntry } from "../src/library/model";
 
 test("file and media layouts round-trip saved preferences", () => {
@@ -19,6 +19,26 @@ test("waterfall places the next video on the shorter side and handles missing di
   const tiles = waterfall([{ ...media, aspectRatio: 0.7 }, { ...media, aspectRatio: 1.6 }, media]);
   assert.deepEqual(tiles.map(tile => tile.column), [0, 1, 1]);
   assert.ok(tiles.every(tile => tile.aspect > 0));
+});
+
+test("Files uses local creation days, merges folders across pages, and separates loose files", () => {
+  const folder = (name: string, day: number, hour: number) => ({
+    ...makeEntry(name, "folder", null),
+    created: new Date(2022, 11, day, hour).getTime(),
+    modified: new Date(2026, 1, 1).getTime(),
+  });
+  const a = folder("Archives", 22, 23), b = folder("Photos", 21, 23), c = folder("Drafts", 22, 0);
+  const pdf = makeEntry("Brand guidelines.pdf", "document", null);
+  const photo = makeEntry("View.jpg", "image", null);
+  for (const layout of fileLayouts) {
+    const rows = datedFolderRows([a, b, c, pdf, photo], layout);
+    assert.deepEqual(rows.map(r => r.label).filter(Boolean), ["22 December 2022", "21 December 2022", "Files"]);
+    assert.deepEqual(rows.flatMap(r => r.items), [a, c, b, pdf, photo]);
+    assert.ok(rows.every(row => !row.items.includes(b) || row.items.length === 1));
+    assert.deepEqual(datedFolderRows([photo], layout), folderRows([photo], layout));
+  }
+  assert.equal(datedFolderRows([a, photo], "List", 3)[1].media, true);
+  assert.equal(datedFolderRows([{ ...a, created: undefined }], "Basic grid")[0].label, "Date unavailable");
 });
 
 test("mixed folders keep the sorted order and tile photos and videos together", () => {

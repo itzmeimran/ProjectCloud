@@ -1,34 +1,26 @@
 import { ProfilePage } from "./ProfilePage";
+import { FileSkeleton } from "../library/FileSkeleton";
 import { useIsFocused } from "@react-navigation/native";
 import React, { useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { Archive, ChevronRight, Copy, Ellipsis, FileText, Image, Music, Trash2, Video } from "lucide-react-native";
+import { ChevronRight, Copy, Ellipsis, Trash2 } from "lucide-react-native";
+import { FileIcon } from "../library/FileIcon";
+import { fileType } from "../library/fileFormat";
 import { MediaRow } from "../library/MediaRow";
 import { browseRows } from "../library/browseLayouts";
 import { StorageCard } from "../library/Home";
 import { Controls } from "../library/Controls";
-import { activeFiles, Entry, formatSize, isPdf } from "../library/model";
+import { activeFiles, Entry, formatSize } from "../library/model";
 import { invalidateLibrary, useLibraryPage } from "../services/library";
 import type { Props } from "../routes";
 import { Action, ButtonSurface, Label, layout, useColors } from "../ui";
 
-const types = {
-  Video: [Video, "#6955cd"], Archive: [Archive, "#6b7890"], Photo: [Image, "#147cac"],
-  PDF: [FileText, "#bc516d"], Audio: [Music, "#a4640d"], Trash: [Trash2, "#557295"],
-  Presentation: [FileText, "#ba6c28"], Spreadsheet: [FileText, "#28846d"],
-  Document: [FileText, "#4179be"], Other: [FileText, "#707891"],
+const colors = {
+  Video: "#6955cd", Archive: "#6b7890", Photo: "#147cac",
+  PDF: "#bc516d", Audio: "#a4640d", Trash: "#557295",
+  Presentation: "#ba6c28", Spreadsheet: "#28846d",
+  Document: "#4179be", Other: "#707891",
 } as const;
-
-function fileType(file: Entry): keyof typeof types {
-  if (file.kind === "image") return "Photo";
-  if (file.kind === "video") return "Video";
-  if (file.kind === "audio") return "Audio";
-  if (isPdf(file)) return "PDF";
-  if (/\.(zip|rar|7z|tar|gz)$/i.test(file.name)) return "Archive";
-  if (/\.(pptx?|odp|key)$/i.test(file.name)) return "Presentation";
-  if (/\.(xlsx?|csv|ods)$/i.test(file.name)) return "Spreadsheet";
-  return file.kind === "document" ? "Document" : "Other";
-}
 
 export function StorageScreen({ navigation, inventory, open }: {
   navigation: Props<"Utility">["navigation"];
@@ -42,7 +34,7 @@ export function StorageScreen({ navigation, inventory, open }: {
   const groups = useMemo(() => {
     const files = inventory?.files ?? [];
     const live = new Set(activeFiles(files));
-    const totals = new Map<keyof typeof types, number>();
+    const totals = new Map<keyof typeof colors, number>();
     for (const file of files) {
       if (file.kind === "folder") continue;
       const type = live.has(file) ? fileType(file) : "Trash";
@@ -66,7 +58,7 @@ export function StorageScreen({ navigation, inventory, open }: {
                   <Label size={12} muted>{formatSize(bytes)}</Label>
                 </View>
                 <View style={[styles.track, { backgroundColor: c.line }]}>
-                  <View style={{ height: "100%", borderRadius: 4, backgroundColor: types[type][1],
+                  <View style={{ height: "100%", borderRadius: 4, backgroundColor: colors[type],
                     width: sum ? `${bytes / sum * 100}%` : "0%", minWidth: bytes ? 2 : 0 }} />
                 </View>
               </View>
@@ -108,10 +100,9 @@ export function StorageScreen({ navigation, inventory, open }: {
                 </View>
               );
               const type = fileType(file);
-              const [Icon, color] = types[type];
               return <View key={file.id} style={[styles.row, { borderColor: c.line, borderTopWidth: index ? 1 : 0 }]}>
                 <ButtonSurface onPress={() => open(file)} style={[layout.row, { flex: 1 }]}>
-                  <View style={[styles.icon, { backgroundColor: color + "20" }]}><Icon size={18} color={c.card === "#ffffff" ? color : c.ink} /></View>
+                  <FileIcon file={file} size={40} />
                   <View style={{ flex: 1, gap: 3 }}>
                     <Label size={14} strong lines={1}>{file.name}</Label>
                     <Label size={11} muted>{type} · {formatSize(file.size)} · {new Date(file.modified).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</Label>
@@ -121,7 +112,8 @@ export function StorageScreen({ navigation, inventory, open }: {
               </View>;
             })}
             {!largest.entries.length && <View style={styles.breakdown}>
-              <Label muted>{largest.error || (largest.busy ? "Loading files…" : "No files in storage.")}</Label>
+              {largest.busy && !largest.error ? <FileSkeleton rows={3} /> :
+                <Label muted>{largest.error || "No files in storage."}</Label>}
               {!!largest.error && <ButtonSurface onPress={largest.refresh}><Label strong>Retry</Label></ButtonSurface>}
             </View>}
           </View>

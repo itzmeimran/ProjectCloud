@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { makeEntry } from "../src/library/model";
-import { applyBatchChanges, uploadBatches, uploadProgress, uploadSession, uploadTime } from "../src/library/uploadProgress";
+import { applyBatchChanges, currentUploads, uploadBatches, uploadProgress, uploadSession, uploadTime } from "../src/library/uploadProgress";
 import type { Transfer } from "../src/services/workspace";
 
 test("upload labels advance at the next second, minute, hour or day", () => {
@@ -30,6 +30,22 @@ function upload(id: number, changes: Partial<Transfer> = {}): Transfer {
     ...changes,
   };
 }
+
+test("Home shows the newest sending file, then blocked, queued or verifying uploads", () => {
+  const running = { status: "Running" } as const;
+  const recent = upload(1, running);
+  const queued = upload(2, { ...running, waitingFor: "queue" });
+  const blocked = upload(3, { ...running, waitingFor: "wifi" });
+  const verifying = upload(4, { ...running, verifying: true });
+  assert.deepEqual(currentUploads([queued, blocked, recent, upload(5, running)]), { latest: recent, count: 4 });
+  assert.deepEqual(currentUploads([queued, blocked]), { latest: blocked, count: 2 });
+  assert.deepEqual(currentUploads([verifying, queued]), { latest: queued, count: 2 });
+  assert.deepEqual(currentUploads([verifying]), { latest: verifying, count: 1 });
+  assert.deepEqual(currentUploads([upload(6), upload(7, { ...running, direction: "Download" }),
+    upload(8, { ...running, file: makeEntry("Photos", "folder", null) }),
+    upload(9, { status: "Paused" }), upload(10, { status: "Failed" }),
+    upload(11, { status: "Cancelling" }), upload(12, { status: "Cancelled" })]), { latest: undefined, count: 0 });
+});
 
 test("the 800-file count excludes history, downloads, folders and unverified bytes", () => {
   const jobs = Array.from({ length: 800 }, (_, i) =>

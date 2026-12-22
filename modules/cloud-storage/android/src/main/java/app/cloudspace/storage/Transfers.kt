@@ -73,6 +73,11 @@ object Transfers {
         JSONObject(record(c,id).readFully().toString(Charsets.UTF_8))
 
     private fun save(c: Context, id: String, job: JSONObject) {
+        if (job.optString("state") in setOf("complete", "failed", "cancelled")) {
+            if (!job.has("finishedAt")) job.put("finishedAt", System.currentTimeMillis())
+        } else {
+            job.remove("finishedAt")
+        }
         val file = record(c,id)
         val stream = file.startWrite()
         try {
@@ -260,13 +265,32 @@ object Transfers {
         val direction = input.getString("direction")
         require(direction == "upload" || direction == "download")
         val account = UUID.fromString(input.getString("account")).toString()
-        val version = if (direction == "upload") id else UUID.fromString(input.getString("version")).toString()
+        val version = if (direction == "upload" || input.optJSONObject("archive")?.getJSONArray("members")?.length() == 0)
+            id else UUID.fromString(input.getString("version")).toString()
         val job = JSONObject().put("account",account).put("direction",direction).put("version",version)
             .put("wifi",policies(c).getBoolean(account, input.optBoolean("wifi"))).put("state","running").put("generation",1)
             .put("requiresCharging", input.optBoolean("requiresCharging"))
         if (input.has("backupVersion")) job.put("backupVersion", input.getString("backupVersion"))
         job
             .put("next",1).put("done",0).put("total",0)
+        if (direction == "download" && input.has("path")) {
+            job.put("destination", PublicDownloads.safe(input.getString("path")))
+                .put("name", input.getString("name")).put("kind", input.getString("kind"))
+                .put("total", input.getLong("size"))
+            input.optJSONObject("archive")?.let { archive ->
+                val members = archive.getJSONArray("members")
+                for (i in 0 until members.length()) {
+                    val member = members.getJSONObject(i)
+                    PublicDownloads.safe(member.getString("path"))
+                    UUID.fromString(member.getString("version"))
+                }
+                val folders = archive.getJSONArray("directories")
+                for (i in 0 until folders.length()) PublicDownloads.safe(folders.getString(i).removeSuffix("/"))
+                directory(c, id).mkdirs()
+                File(directory(c, id), "archive.json").writeText(archive.toString())
+                job.put("members", members.length()).put("member", 0).put("offset", 0)
+            }
+        }
         if (direction == "upload") {
             if (input.has("uploadBatch")) job.put("uploadBatch", input.getString("uploadBatch"))
             if (input.has("selection")) job.put("selection", input.getString("selection"))
@@ -358,10 +382,14 @@ object Transfers {
     fun status(c: Context, id: String): String = describeStatus(c, read(c,id), id)
 
     internal fun describeStatus(c: Context, job: JSONObject, id: String = job.getString("version")): String {
-        // Older completed jobs were last written when the worker finished.
-        if (job.optString("direction") == "upload" && job.optString("state") == "complete" && !job.has("uploadedAt")) {
+        // Legacy jobs only have the timestamp of their last saved checkpoint.
+        if (job.optString("state") in setOf("complete", "failed", "cancelled") && !job.has("finishedAt")) {
             val finished = record(c, id).baseFile.lastModified()
-            if (finished > 0) job.put("uploadedAt", finished)
+            if (finished > 0) job.put("finishedAt", finished)
+        }
+        if (job.optString("direction") == "upload" && job.optString("state") == "complete" &&
+            !job.has("uploadedAt") && job.has("finishedAt")) {
+            job.put("uploadedAt", job.getLong("finishedAt"))
         }
         // Report current constraints without persisting stale connectivity across restarts.
         if (job.getString("state") == "running") {
@@ -485,6 +513,14 @@ object Transfers {
             job.put("uploadedAt", System.currentTimeMillis())
         }
         save(c,id,job)
+        if (job.has("destination") && (state == "complete" || state == "cancelled")) {
+            val dir = directory(c, id)
+            File(dir, "content.partial").delete()
+            if (job.has("members")) {
+                File(dir, "archive.json").delete()
+                for (i in 0 until job.getInt("members")) File(dir, "member-$i").delete()
+            }
+        }
         if (job.getString("direction") == "upload") {
             val account = job.getString("account")
             if (previous.optString("state") == "running" && !previous.optBoolean("verifying") &&

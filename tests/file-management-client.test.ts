@@ -31,6 +31,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
               version: "download-version",
               direction: "download",
               state: "complete",
+              finishedAt: 1720000000000,
               done: 720,
               total: 720,
               path: "/private/download",
@@ -118,6 +119,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
       /1 transfer\(s\) queued.*Network unavailable/,
     );
     assert.equal(requests[0].parent, "server-folder-id");
+    assert.deepEqual(jobs[0].group, { id: "server-folder-id", name: root.name });
     assert.equal(requests[0].account, "isolated-account");
     assert.ok(requests[0].selection);
     assert.equal(requests[1].selection, requests[0].selection);
@@ -158,6 +160,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     assert.equal(restored.length, 2);
     assert.equal(restored[1].status, "Complete");
     assert.equal(restored[1].uploadedAt, undefined);
+    assert.equal(restored[1].finishedAt, 1720000000000);
     assert.equal(restored[1].file.id, "download-version");
     assert.equal(restored[1].transferredBytes, 720);
     // Only the media module may authorize a completed download for preview.

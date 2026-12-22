@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   View,
   FlatList,
+  useWindowDimensions,
   ScrollView,
   Text,
   Animated,
@@ -11,27 +12,30 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused } from "@react-navigation/native";
 import {
-  ArrowUpDown, Image as Photo, Video, Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
+  ArrowUpDown, Ellipsis, Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
   Upload,
   Clock,
   WifiOff,
   Check,
   ChevronRight,
   ChevronDown,
-  Folder,
   Pause,
   AlertCircle,
 } from "lucide-react-native";
+import { FileIcon } from "./FileIcon";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { observeUploadProgress } from "../services/libraryQueue";
 import { sent, TransferMeter } from "./transferMeter";
 import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../services/workspace";
-import { ButtonSurface, Label, Action, confirm, layout, fonts, Sheet, report, useColors } from "../ui";
+import { ButtonSurface, Label, Action, confirm, layout, fonts, typeSize, Sheet, report, useColors } from "../ui";
 import { chooseDocuments } from "./chooseDocuments";
 import { Import } from "./Import";
 import { RecoverUploads } from "./RecoverUploads";
-import { uploadBatches, uploadProgress, uploadTime, type BatchAction } from "./uploadProgress";
-import { type Entry } from "./model";
+import { currentUploads, uploadBatches, uploadProgress, uploadTime, type BatchAction } from "./uploadProgress";
+import { formatSize, type Entry } from "./model";
+import { mediaColumns } from "./browseLayouts";
+import { MediaRow } from "./MediaRow";
+import { transferRows, transferTime } from "./transferHistory";
 import { useReducedMotion } from "./StorageRain";
 
 function bytes(n: number) {
@@ -205,11 +209,13 @@ function Meter({
 function Progress({
   jobs: snapshots,
   detail,
+  dashboard,
   reduce,
   single,
 }: {
   jobs: Transfer[];
   detail?: string;
+  dashboard?: boolean;
   reduce: boolean;
   single?: boolean;
 }) {
@@ -278,13 +284,33 @@ function Progress({
           ? Pause
           : AlertCircle;
   const activity = label === "uploaded" ? "Uploading" : "Downloading";
+  const bar = <Meter active={transferring} percent={total > 0 ? Math.min(100, (100 * done) / total) : pct} color={color} reduce={reduce} />;
+  const amount = <Label muted size={12}>{bytes(done)} of {bytes(total)} {label}</Label>;
+  const state = waiting ?? (active ? activity : status);
+  if (dashboard) {
+    const title = verifying ? "Verifying upload" : transferring && total > 0 && !remaining ? "Finalizing upload" : state;
+    return (
+      <View style={{ gap: 6 }}>
+        <View style={[layout.row, { gap: 6 }]}>
+          <Icon size={14} color={color} />
+          <Text style={{ flex: 1, fontSize: typeSize(12), fontFamily: fonts.bold, color }}>{title}</Text>
+          <Label strong size={12}>{pct}%</Label>
+        </View>
+        {bar}
+        <View style={[layout.row, { flexWrap: "wrap", justifyContent: "space-between" }]}>
+          {amount}
+          {transferring && remaining > 0 && speed > 0 && <Label muted size={12}>{timeLeft(remaining, speed)}</Label>}
+        </View>
+      </View>
+    );
+  }
   return (
     <View style={{ gap: 6 }}>
       {detail && (
         <View style={[layout.row, { gap: 6 }]}>
           <Icon size={14} color={color} />
-          <Text style={{ flexShrink: 1, fontSize: 12, fontFamily: fonts.bold, color }}>
-            {verifying ? "Upload sent" : waiting ?? (active ? activity : status)}
+          <Text style={{ flexShrink: 1, fontSize: typeSize(12), fontFamily: fonts.bold, color }}>
+            {verifying ? "Upload sent" : state}
           </Text>
           <View style={{ flex: 1 }}>
             <Label muted size={11} lines={1}>
@@ -294,16 +320,12 @@ function Progress({
         </View>
       )}
       <View style={[layout.row, { gap: 6 }]}>
-        <View style={{ flex: 1 }}>
-          <Label muted size={12}>
-            {bytes(done)} of {bytes(total)} {label}
-          </Label>
-        </View>
+        <View style={{ flex: 1 }}>{amount}</View>
         <Label strong size={12}>
           {pct}%
         </Label>
       </View>
-      <Meter active={transferring} percent={total > 0 ? Math.min(100, (100 * done) / total) : pct} color={color} reduce={reduce} />
+      {bar}
       {waiting && !verifying && !detail && (
         <View style={[layout.row, { gap: 6 }]}>
           <WaitIcon size={14} color={color} />
@@ -326,6 +348,34 @@ function Progress({
     </View>
   );
 }
+
+export function LatestUpload({ open }: { open: () => void }) {
+  const jobs = useWorkspace(state => state.jobs);
+  const { latest: job, count } = useMemo(() => currentUploads(jobs), [jobs]);
+  const reduce = useReducedMotion();
+  const c = useColors();
+  if (!job) return null;
+  return (
+    <ButtonSurface
+      accessibilityRole="button"
+      accessibilityHint="Open Transfers"
+      onPress={open}
+      style={[layout.card, { borderRadius: 14, backgroundColor: c.card, borderColor: c.line, borderWidth: 1 }]}
+    >
+      <View style={layout.row}>
+        <View style={{ flex: 1 }}><Label strong size={14} lines={1}>{job.file.name}</Label></View>
+        {count > 1 && (
+          <View style={{ borderRadius: 8, backgroundColor: c.tint, paddingHorizontal: 8, paddingVertical: 4 }}>
+            <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: c.accent }}>+{count - 1} more</Text>
+          </View>
+        )}
+        <ChevronRight size={16} color={c.accent} />
+      </View>
+      <Progress key={job.id} jobs={[job]} single dashboard reduce={reduce} />
+    </ButtonSurface>
+  );
+}
+
 function UploadTime({ uploadedAt }: { uploadedAt?: number }) {
   const focused = useIsFocused();
   const [now, setNow] = useState(Date.now);
@@ -376,42 +426,42 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
       (paused ? `This includes ${paused} paused. ` : "") +
       "Original files and completed uploads will stay intact. To upload cancelled files later, select them again.", run);
   }
-  const visible = jobs.filter(job => tabFor(job) === tab);
-  if (tab === "Active") visible.sort((a, b) =>
-    Number(a.waitingFor === "queue") - Number(b.waitingFor === "queue"));
-  const groups = new Map<string, Transfer[]>();
-  for (const j of visible) {
-    const id = j.group?.id ?? j.id;
-    if (!groups.has(id)) groups.set(id, []);
-    groups.get(id)!.push(j);
-  }
+  const columns = mediaColumns(useWindowDimensions().width);
+  const [detailId, showDetail] = useState<string>();
+  const visible = useMemo(() => {
+    const matches = jobs.filter(job => tabFor(job) === tab);
+    return tab === "Active" ? matches.sort((a, b) =>
+      Number(a.waitingFor === "queue") - Number(b.waitingFor === "queue")) : matches;
+  }, [jobs, tab]);
+  const data = useMemo(() => transferRows(visible, expanded, tab !== "Active", columns),
+    [visible, expanded, tab, columns]);
+  const detail = detailId ? visible.find(job => job.id === detailId) : undefined;
   const overall = uploadProgress(jobs);
   const showProgress = tab === "Active" && overall.total > 0 && (overall.active || !visible.length);
-  type QueueRow = { key: string; job: Transfer } | { key: string; id: string; rows: Transfer[] };
-  const data: QueueRow[] = [];
-  for (const [id, rows] of groups) {
-    if (rows[0].group) {
-      data.push({ key: "group:" + id, id, rows });
-      if (!expanded.includes(id)) continue;
-    }
-    for (const job of rows) {
-      if (job.file.kind !== "folder") data.push({ key: job.id, job });
-    }
+  function historyFile(job: Transfer) {
+    const file = files.find(f => f.id === job.file.id) ?? job.file;
+    const local = job.direction === "Upload" && /^(content|file):\/\//.test(job.file.uri ?? "");
+    if (file.trashed || file.deletionPending) return;
+    if (job.status === "Complete") return file;
+    if (job.verifying && local) return { ...file, uri: job.file.uri };
+  }
+  function visit(job: Transfer) {
+    const file = historyFile(job);
+    showDetail(file ? undefined : job.id);
+    if (file) open(file, !!job.verifying);
   }
   function item(j: Transfer) {
-    const libraryFile = files.find(file => file.id === j.file.id);
-    const sent = j.direction === "Upload" && j.status === "Running" && j.verifying;
-    const localSource = j.direction === "Upload" && /^(content|file):\/\//.test(j.file.uri ?? "");
-    const f = libraryFile ?? (localSource || j.direction === "Download" ? j.file : undefined);
+    const f = historyFile(j);
+    const time = transferTime(j);
     return (
       <View style={{ gap: 10, paddingBottom: 10 }}>
         <View style={layout.row}>
-          {account && (j.file.kind === "image" || j.file.kind === "video") && !f?.trashed && !f?.deletionPending && (
+          {account && (j.file.kind === "image" || j.file.kind === "video") && !j.file.trashed && !j.file.deletionPending ? (
             <View style={{ width: 64, height: 64, borderRadius: 8, overflow: "hidden", backgroundColor: c.tint }}>
               <GalleryThumbnail file={f ?? j.file} owner={account} edge={128} square allowVideoGeneration={false}
-                icon={j.file.kind === "video" ? <Video size={22} color={c.muted} /> : <Photo size={22} color={c.muted} />} />
+                icon={<FileIcon file={j.file} size={44} />} />
             </View>
-          )}
+          ) : <FileIcon file={j.file} size={40} />}
           <View style={{ flex: 1 }}><Label strong>{j.file.name}</Label></View>
         </View>
         {tab === "Active" ? <Progress
@@ -424,11 +474,12 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
             "All files"
           }
         /> : tab === "Uploaded" ? (
-          <UploadTime uploadedAt={j.uploadedAt} />
+          <UploadTime uploadedAt={time} />
         ) : (
-          <Label muted>{j.status === "Complete" ? "Downloaded" : j.status}</Label>
+          <Label muted>{j.status === "Complete" ? "Downloaded" : j.direction + " · " + j.status}</Label>
         )}
-        {j.status === "Failed" && <Label muted>{j.error}</Label>}
+        {tab !== "Active" && <Label muted size={12}>{[formatSize(j.file.size), time ? new Date(time).toLocaleString() : ""].filter(Boolean).join(" · ")}</Label>}
+        {j.status === "Failed" && !!j.error && <Label muted>{j.error}</Label>}
         <View
           style={[
             layout.row,
@@ -451,13 +502,13 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
               onPress={() => workspace.cancel(j.id).catch(report)}
             />
           )}
-          {(j.status === "Complete" || (sent && localSource)) && f && !f.trashed && !f.deletionPending && (
+          {f && (
             <Action
               small
               plain
               icon={f.kind === "folder" ? FolderOpen : FileText}
               title={f.kind === "folder" ? "Open folder" : "Open file"}
-              onPress={() => open(sent && localSource ? { ...f, uri: j.file.uri } : f, !!sent)}
+              onPress={() => visit(j)}
             />
           )}
           {j.status === "Failed" && (
@@ -476,7 +527,8 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
     );
   }
   return (
-    <FlatList
+    <>
+      <FlatList
       key={tab}
       data={data}
       initialNumToRender={5}
@@ -502,7 +554,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
                 accessibilityLabel={value}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: tab === value }}
-                onPress={() => setTab(value)}
+                onPress={() => { showDetail(undefined); setTab(value); }}
                 style={{
                   flexGrow: 1,
                   minHeight: 44,
@@ -522,7 +574,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
           {showProgress && (
             <View style={card}>
               <Label strong>{overall.active ? "Overall progress" : "Last upload batch"}</Label>
-              <Text accessibilityLiveRegion="polite" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 18 }}>
+              <Text accessibilityLiveRegion="polite" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: typeSize(18) }}>
                 {overall.completed} of {overall.total} {overall.total === 1 ? "file" : "files"} completed
               </Text>
               {!!overall.details && <Label muted size={13}>{overall.details}</Label>}
@@ -560,7 +612,52 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
         </View>
       }
       renderItem={({ item: row }) => {
-        if ("job" in row) return <View style={card}>{item(row.job)}</View>;
+        if ("day" in row) return (
+          <View style={[layout.row, { justifyContent: "space-between", paddingTop: 6 }]}>
+            <Label strong size={15}>{row.day}</Label>
+            <Label muted size={12}>{row.count} {row.count === 1 ? "file" : "files"}</Label>
+          </View>
+        );
+        if ("media" in row) {
+          const entries = row.media.map(job => ({ ...job.file }));
+          const jobFor = (file: Entry) => row.media[entries.indexOf(file)];
+          return <MediaRow items={entries} columns={columns} captionIncludesName
+            open={file => visit(jobFor(file))}
+            longPress={file => showDetail(jobFor(file).id)}
+            caption={file => {
+              const job = jobFor(file);
+              return (
+                <ButtonSurface onPress={() => showDetail(job.id)} accessibilityLabel={"Details for " + file.name}>
+                  <Label center strong lines={1} size={11}>{file.name}</Label>
+                  {tab === "Failed" && <Label center muted size={11}>{job.status}</Label>}
+                  {job.verifying && <Label center muted size={11}>Verifying</Label>}
+                </ButtonSurface>
+              );
+            }} />;
+        }
+        if ("job" in row) {
+          const job = row.job;
+          if (tab === "Active") return <View style={card}>{item(job)}</View>;
+          const file = job.file;
+          const meta = [file.kind === "folder" ? "Folder" : formatSize(file.size),
+            tab === "Failed" ? job.direction + " · " + job.status : job.verifying ? "Verifying" : undefined];
+          return (
+            <View style={[card, layout.row, { padding: 10, paddingRight: 4, gap: 4 }]}>
+              <ButtonSurface onPress={() => visit(job)} onLongPress={() => showDetail(job.id)}
+                style={[layout.row, { flex: 1, minHeight: 44 }]}>
+                <FileIcon file={file} size={36} />
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Label strong lines={1} size={13}>{file.name}</Label>
+                  <Label muted size={11}>{meta.filter(Boolean).join(" · ")}</Label>
+                </View>
+              </ButtonSurface>
+              <ButtonSurface accessibilityLabel={"Details for " + file.name} onPress={() => showDetail(job.id)}
+                style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+                <Ellipsis size={17} color={c.muted} />
+              </ButtonSurface>
+            </View>
+          );
+        }
         const { id, rows } = row;
         const folder = rows[0].group!;
         const children = rows.filter((j) => j.file.kind !== "folder"),
@@ -578,9 +675,10 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
               }
               style={[layout.row, { minHeight: 44, gap: 8 }]}
             >
-              <Folder size={18} color={c.ink} />
+              <FileIcon file={{ kind: "folder", name: folder.name }} size={36} />
               <View style={{ flex: 1 }}>
-                <Label strong>{folder.name}</Label>
+                <Label strong size={14} lines={1}>{folder.name}</Label>
+                <Label muted size={11}>{children.length} {children.length === 1 ? "file" : "files"}</Label>
               </View>
               <Chevron size={16} color={c.muted} />
             </ButtonSurface>
@@ -616,6 +714,8 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
           )}
         </>
       ) : undefined}
-    />
+      />
+      {detail && <Sheet title="Transfer details" close={() => showDetail(undefined)} dense>{item(detail)}</Sheet>}
+    </>
   );
 }

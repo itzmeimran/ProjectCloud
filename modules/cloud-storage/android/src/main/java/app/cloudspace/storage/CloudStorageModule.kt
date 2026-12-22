@@ -19,6 +19,7 @@ class CloudStorageModule : Module() {
 
     override fun definition() = ModuleDefinition {
         Name("CloudStorage")
+        Constants("publicDownloads" to (android.os.Build.VERSION.SDK_INT >= 29))
         // Scanning imports can read entire files. Keep Expo's SecureStore queue free.
         val imports = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
         val transfers = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
@@ -118,6 +119,10 @@ class CloudStorageModule : Module() {
                 }
             }
             rows
+        }.runOnQueue(imports)
+        AsyncFunction("createDownloadFolder") { account: String, path: String ->
+            requireAccount(account)
+            PublicDownloads.emptyFolder(context, path)
         }.runOnQueue(imports)
         AsyncFunction("enqueue") { request: String -> requireAccount(org.json.JSONObject(request).getString("account")); Transfers.enqueue(context, request) }
             .runOnQueue(imports)

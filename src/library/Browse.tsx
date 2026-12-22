@@ -9,7 +9,7 @@ import {
   CalendarDays,
   type LucideIcon,
 } from "lucide-react-native";
-import { ButtonSurface, Label, Sheet, Field, Action, layout, useColors, fonts } from "../ui";
+import { ButtonSurface, Label, Sheet, Field, Action, layout, useColors, fonts, typeSize } from "../ui";
 import type { Entry, Kind } from "./model";
 
 export type { Mode } from "./browseLayouts";
@@ -64,7 +64,7 @@ export function Options({
         >
           <Text
             style={{
-              fontSize: 14,
+              fontSize: typeSize(14),
               fontFamily: m === selected ? fonts.bold : fonts.medium,
               color: m === selected ? c.accent : c.ink,
               flex: 1,
@@ -169,7 +169,7 @@ function Calendar({
   choose: (v?: number) => void;
 }) {
   const c = useColors(),
-    [date, set] = useState(new Date(value ?? Date.now())),
+    [date, set] = useState(() => new Date(value ?? Date.now())),
     y = date.getFullYear(),
     m = date.getMonth(),
     today = new Date().setHours(0, 0, 0, 0),
@@ -272,11 +272,13 @@ function Calendar({
   );
 }
 export function FilterSheet({
+  media,
   value,
   apply,
   close,
   files,
 }: {
+  media?: "all" | "video";
   value: Criteria;
   apply: (v: Criteria) => void;
   close: () => void;
@@ -289,11 +291,11 @@ export function FilterSheet({
   const badSize = !Number.isFinite(Number(draft.min)) || Number(draft.min) < 0;
   const c = useColors();
   return (
-    <Sheet title="Filter files" close={close} dense>
+    <Sheet title={media ? "Filter photos and videos" : "Filter files"} close={close} dense>
       <View style={{ gap: 11, paddingTop: 8 }}>
-        <Choice
-          title="File type"
-          options={[
+        {media !== "video" && <Choice
+          title={media ? "Media type" : "File type"}
+          options={(media ? ["All", "image", "video"] : [
             "All",
             "folder",
             "image",
@@ -301,7 +303,7 @@ export function FilterSheet({
             "audio",
             "document",
             "other",
-          ].map((id) => ({
+          ]).map((id) => ({
             id,
             label:
               id === "All"
@@ -312,7 +314,7 @@ export function FilterSheet({
           }))}
           value={draft.kind}
           change={(kind) => set({ ...draft, kind: kind as Criteria["kind"] })}
-        />
+        />}
         <Choice
           title="Modified"
           options={[0, 7, 30].map((n) => ({
@@ -320,7 +322,7 @@ export function FilterSheet({
             label: n ? "Last " + n + " days" : "Any time",
           }))}
           value={String(draft.range)}
-          change={(range) => set({ ...draft, range: Number(range) })}
+          change={(range) => set({ ...draft, range: Number(range), from: undefined, to: undefined })}
         />
         {(["from", "to"] as const).map((key) => {
           const title = key === "from" ? "From date" : "Through date";
@@ -358,7 +360,7 @@ export function FilterSheet({
                 <Calendar
                   value={draft[key]}
                   choose={(v) => {
-                    set({ ...draft, [key]: v });
+                    set({ ...draft, range: 0, [key]: v });
                     pick(null);
                   }}
                 />
@@ -373,7 +375,7 @@ export function FilterSheet({
           onChangeText={(min) => set({ ...draft, min })}
         />
         {badSize && <Label>Enter a non-negative number.</Label>}
-        <Choice
+        {!media && <Choice
           title="Location"
           options={[
             { id: "", label: "Any location" },
@@ -383,7 +385,7 @@ export function FilterSheet({
           ]}
           value={draft.location}
           change={(location) => set({ ...draft, location })}
-        />
+        />}
         <Tool title="Clear filters" icon={FilterX} onPress={() => apply(empty)} />
         <Action
           primary

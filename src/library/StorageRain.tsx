@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import {
-  AccessibilityInfo,
   Animated,
   Easing,
   Platform,
@@ -9,7 +8,10 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused } from "@react-navigation/native";
+import { useReducedMotion } from "../useMotionPreference";
 import { useWorkspace } from "../services/workspace";
+
+export { useMotionPreference, useReducedMotion } from "../useMotionPreference";
 
 // Lane, period and elapsed time at mount, matching storage-packet-fall.
 const streams = [
@@ -95,36 +97,4 @@ export function StorageRain() {
         ))}
     </View>
   );
-}
-
-export function useReducedMotion() {
-  return useMotionPreference() ?? true;
-}
-
-export function useMotionPreference() {
-  const [reduce, set] = useState<boolean>();
-  useEffect(() => {
-    if (Platform.OS === "web") {
-      const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-      const update = () => set(media.matches);
-      update();
-      media.addEventListener("change", update);
-      return () => media.removeEventListener("change", update);
-    }
-    let alive = true;
-    const subscription = AccessibilityInfo.addEventListener(
-      "reduceMotionChanged",
-      set,
-    );
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((v) => {
-        if (alive) set(v);
-      })
-      .catch(() => { if (alive) set(true); });
-    return () => {
-      alive = false;
-      subscription.remove();
-    };
-  }, []);
-  return reduce;
 }

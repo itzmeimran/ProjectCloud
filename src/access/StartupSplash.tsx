@@ -1,29 +1,31 @@
 import React, { useEffect, useState } from "react";
 import { Animated, Easing, Platform, StatusBar, StyleSheet, Text, View } from "react-native";
+import { LinearGradient as ShineGradient } from "expo-linear-gradient";
 import Svg, { Defs, LinearGradient, Path, Stop } from "react-native-svg";
 
 const trackWidth = 106;
-const indicatorWidth = 56;
+const shineWidth = 40;
 
 export function StartupSplash({
   fontsLoaded,
   reduceMotion,
-  complete,
+  progress,
   onComplete,
 }: {
   fontsLoaded: boolean;
   reduceMotion: boolean;
-  complete: boolean;
+  progress: number;
   onComplete: () => void;
 }) {
-  const [position] = useState(() => new Animated.Value(-indicatorWidth));
-  const [fill] = useState(() => new Animated.Value(indicatorWidth / trackWidth));
+  const complete = progress === 1;
+  const [fill] = useState(() => new Animated.Value(progress));
+  const [shineX] = useState(() => new Animated.Value(-shineWidth));
 
   useEffect(() => {
-    if (complete || reduceMotion) return;
-    position.setValue(-indicatorWidth);
-    const sweep = Animated.loop(
-      Animated.timing(position, {
+    if (reduceMotion) return;
+    shineX.setValue(-shineWidth);
+    const shine = Animated.loop(
+      Animated.timing(shineX, {
         toValue: trackWidth,
         duration: 1100,
         easing: Easing.linear,
@@ -31,29 +33,29 @@ export function StartupSplash({
         useNativeDriver: Platform.OS !== "web",
       }),
     );
-    sweep.start();
-    return () => sweep.stop();
-  }, [complete, position, reduceMotion]);
+    shine.start();
+    return () => shine.stop();
+  }, [reduceMotion, shineX]);
 
   useEffect(() => {
-    if (!complete) return;
     if (reduceMotion) {
+      fill.setValue(progress);
+      if (!complete) return;
       let frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(onComplete);
       });
       return () => cancelAnimationFrame(frame);
     }
-    fill.setValue(indicatorWidth / trackWidth);
-    const finish = Animated.timing(fill, {
-      toValue: 1,
+    const advance = Animated.timing(fill, {
+      toValue: progress,
       duration: 160,
       easing: Easing.out(Easing.cubic),
       isInteraction: false,
-      useNativeDriver: Platform.OS !== "web",
+      useNativeDriver: false,
     });
-    finish.start(({ finished }) => { if (finished) onComplete(); });
-    return () => finish.stop();
-  }, [complete, fill, onComplete, reduceMotion]);
+    advance.start(({ finished }) => { if (finished && complete) onComplete(); });
+    return () => advance.stop();
+  }, [complete, fill, onComplete, progress, reduceMotion]);
 
   return (
     <View style={styles.screen}>
@@ -91,20 +93,23 @@ export function StartupSplash({
           accessibilityRole="progressbar"
           accessibilityLabel={complete ? "CloudSpace ready" : "Loading CloudSpace"}
           accessibilityState={{ busy: !complete }}
-          accessibilityValue={complete ? { min: 0, max: 100, now: 100 } : undefined}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progress * 100)}
           style={styles.track}
         >
-          {complete ? (
-            <Animated.View
-              style={[styles.indicator, styles.fullIndicator, { transform: [{ scaleX: reduceMotion ? 1 : fill }] }]}
-            />
-          ) : reduceMotion ? (
-            <View style={[styles.indicator, styles.staticIndicator]} />
-          ) : (
-            <Animated.View
-              style={[styles.indicator, { transform: [{ translateX: position }] }]}
-            />
-          )}
+          <Animated.View style={[styles.indicator, { width: Animated.multiply(fill, trackWidth) }]}>
+            {!reduceMotion && (
+              <Animated.View style={[styles.shine, { transform: [{ translateX: shineX }] }]}>
+                <ShineGradient
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  colors={["#FFFFFF00", "#FFFFFFCC", "#FFFFFF00"]}
+                  style={StyleSheet.absoluteFill}
+                />
+              </Animated.View>
+            )}
+          </Animated.View>
         </View>
       </View>
     </View>
@@ -143,11 +148,16 @@ const styles = StyleSheet.create({
     backgroundColor: "#DFDDFF",
   },
   indicator: {
-    width: indicatorWidth,
+    overflow: "hidden",
     height: "100%",
     borderRadius: 2,
     backgroundColor: "#5040F9",
   },
-  fullIndicator: { width: trackWidth },
-  staticIndicator: { alignSelf: "center" },
+  shine: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: shineWidth,
+  },
 });

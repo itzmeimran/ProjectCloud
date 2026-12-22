@@ -46,6 +46,36 @@ export function folderRows(entries: Entry[], layout: FileLayout): BrowseRow[] {
   return rows;
 }
 
+// Use the device's calendar day. Keep each day's folders together even if
+// another sort order or a page boundary separates them in the response.
+export function datedFolderRows(entries: Entry[], layout: FileLayout, mediaBlockSize?: number): BrowseRow[] {
+  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  const days = new Map<string, Entry[]>();
+  const files: Entry[] = [];
+  for (const file of entries) {
+    if (file.kind !== "folder") {
+      files.push(file);
+      continue;
+    }
+    const day = file.created != null && Number.isFinite(file.created)
+      ? date.format(file.created) : "Date unavailable";
+    const group = days.get(day);
+    if (group) group.push(file);
+    else days.set(day, [file]);
+  }
+  const rows: BrowseRow[] = [];
+  for (const [label, folders] of days) {
+    const section = folderRows(folders, layout);
+    section[0].label = label;
+    rows.push(...section);
+  }
+  const remaining = mediaBlockSize
+    ? browseRows(files, mediaBlockSize, fileBlockSize(layout))
+    : folderRows(files, layout);
+  if (days.size && remaining.length) remaining[0].label = "Files";
+  return rows.concat(remaining);
+}
+
 export function folderSummary(entries: Entry[], more: boolean) {
   if (more) return entries.length + " loaded";
   const folders = entries.reduce((n, file) => n + Number(file.kind === "folder"), 0);

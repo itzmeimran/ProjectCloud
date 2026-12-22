@@ -3,8 +3,7 @@ import { Animated, Easing, StyleSheet, Text, useWindowDimensions, View } from "r
 import { useMotionPreference } from "./StorageRain";
 import {
   ArrowRight, Video, Music, File,
-  Upload,
-  Folder,
+  ArrowUpDown,
   FileText,
   FolderPlus,
   Trash2,
@@ -16,9 +15,11 @@ import {
   Search,
 } from "lucide-react-native";
 import Svg, { Circle, Path } from "react-native-svg";
-import { ButtonSurface, Action, fonts, Label, layout, useColors } from "../ui";
-import { storageTotals, Entry, formatSize, Kind } from "./model";
+import { ButtonSurface, fonts, typeSize, Label, layout, useColors } from "../ui";
+import { storageTotals, Entry, formatSize } from "./model";
 import { useWorkspace } from "../services/workspace";
+import { FileIcon } from "./FileIcon";
+import { LatestUpload } from "./UploadQueue";
 import { MediaRow } from "./MediaRow";
 import { browseRows } from "./browseLayouts";
 import { useHomeStorage } from "../services/library";
@@ -59,29 +60,31 @@ function StorageReveal({ ready, fraction }: { ready: boolean; fraction: number }
 export type AddMode = "add" | "folder" | "gallery" | "scan";
 interface Props {
   focused: boolean;
-  files: Entry[];
+  recentFiles: Entry[];
+  favoriteFiles: Entry[];
+  recentUploads: Entry[];
   open: (f: Entry) => void;
   add: (m: AddMode) => void;
   search: () => void;
   storage: () => void;
   recent: () => void;
   favorites: () => void;
-  category: (k: Kind) => void;
-  plans: () => void;
   uploads: () => void;
+  transfers: () => void;
 }
 export function Home({
   focused,
-  files,
+  recentFiles,
+  favoriteFiles,
+  recentUploads,
   open,
   add,
   search,
   storage,
   recent,
   favorites,
-  category,
-  plans,
   uploads,
+  transfers,
 }: Props) {
   const c = useColors(),
     name = useWorkspace((s) => s.name);
@@ -99,7 +102,7 @@ export function Home({
         </View>
         {action && (
           <ButtonSurface accessibilityLabel={"View all " + title.toLowerCase()} onPress={action} style={styles.manage}>
-            <Text style={{ color: c.accent, fontFamily: fonts.bold, fontSize: 12 }}>View all</Text>
+            <Text style={{ color: c.accent, fontFamily: fonts.bold, fontSize: typeSize(12) }}>View all</Text>
           </ButtonSurface>
         )}
       </View>
@@ -122,11 +125,7 @@ export function Home({
           },
         ]}
       >
-        {f.kind === "folder" ? (
-          <Folder size={21} color={c.accent} />
-        ) : (
-          <FileText size={21} color={c.accent} />
-        )}
+        <FileIcon file={f} size={38} />
         <View style={{ flex: 1 }}>
           <Label strong size={14} lines={1}>
             {f.name}
@@ -145,11 +144,8 @@ export function Home({
         : row(group.items[0]),
     );
   }
-  const recently = files
-    .filter((f) => f.accessed)
-    .sort((a, b) => (b.accessed ?? 0) - (a.accessed ?? 0));
   const quick = [
-    { title: "Upload", mode: "add", icon: Upload },
+    { title: "Transfer", mode: "transfer", icon: ArrowUpDown },
     { title: "New folder", mode: "folder", icon: FolderPlus },
     { title: "Scan", mode: "scan", icon: ScanLine },
     { title: "Add photos", mode: "gallery", icon: PhotoIcon },
@@ -164,57 +160,42 @@ export function Home({
         <Search size={17} color={c.muted} />
         <Label size={13} muted>Search files and folders</Label>
       </ButtonSurface>
-      <StorageCard storage={storage} totals={summary.totals} loading={summary.loading} />
+      <StorageCard dashboard storage={storage} totals={summary.totals} loading={summary.loading} />
       {section("Quick actions")}
       <View style={styles.quickRow}>
         {quick.map(({ title, mode, icon: Icon }) => (
-          <ButtonSurface key={mode} onPress={() => add(mode)} style={styles.quickAction}>
-            <View style={[styles.tile, { backgroundColor: mode === "add" ? c.tint : c.card, borderColor: mode === "add" ? c.tint : c.line }]}>
-              <Icon size={20} strokeWidth={1.7} color={mode === "add" ? c.accent : c.muted} />
+          <ButtonSurface key={mode} onPress={mode === "transfer" ? transfers : () => add(mode)} style={styles.quickAction}>
+            <View style={[styles.tile, { backgroundColor: mode === "transfer" ? c.tint : c.card, borderColor: mode === "transfer" ? c.tint : c.line }]}>
+              <Icon size={20} strokeWidth={1.7} color={mode === "transfer" ? c.accent : c.muted} />
             </View>
             <Label center size={11} strong>{title}</Label>
           </ButtonSurface>
         ))}
       </View>
+      {focused && <LatestUpload open={transfers} />}
       {section("Recently opened", recent)}
-      {preview(recently)}
-      {section("Favorites", favorites)}
-      {preview(files.filter(f => f.favorite))}
-      {section("Browse by category")}
-      <View style={[layout.row, { flexWrap: "wrap" }]}>
-        {(
-          [
-            ["Photos", "image"],
-            ["Videos", "video"],
-            ["Documents", "document"],
-            ["Audio", "audio"],
-            ["Others", "other"],
-          ] as const
-        ).map(([t, k]) => (
-          <Action key={k} small outline title={t}
-            icon={{ image: PhotoIcon, video: Video, document: FileText, audio: Music, other: File }[k]}
-            onPress={() => category(k)} />
-        ))}
-      </View>
+      {preview(recentFiles)}
+      {favoriteFiles.length > 0 && (
+        <>
+          {section("Favorites", favorites)}
+          {preview(favoriteFiles)}
+        </>
+      )}
       {section("Recent uploads", uploads)}
-      {preview(files
-        .filter(f => f.kind !== "folder")
-        .sort((a, b) => (b.created ?? b.modified) - (a.created ?? a.modified)))}
-      <View style={[layout.card, { backgroundColor: c.card }]}>
-        <Label strong>More room for your files</Label>
-        <Action title="Compare storage plans" icon={ArrowRight} iconPosition="end" onPress={plans} />
-      </View>
+      {preview(recentUploads)}
     </View>
   );
 }
 
 export function StorageCard({
+  dashboard = false,
   storage,
   label = "Manage",
   inventory,
   totals,
   loading = false,
 }: {
+  dashboard?: boolean;
   storage?: () => void;
   inventory?: Entry[];
   totals?: ReturnType<typeof storageTotals>;
@@ -227,12 +208,13 @@ export function StorageCard({
   const plan = useWorkspace(s => s.plan);
   const { width } = useWindowDimensions();
   const diameter = Math.min(108, Math.round(width * 0.26));
+  const numberSize = typeSize(Math.min(14, diameter * 0.16));
   const usage = React.useMemo(() => totals ?? (inventory && storageTotals(inventory)), [totals, inventory]);
   const breakdown = React.useMemo(() => {
     const groups = {
       image: { label: "Images", color: "#8054c4", bytes: 0, icon: PhotoIcon },
       video: { label: "Videos", color: "#d63863", bytes: 0, icon: Video },
-      document: { label: "Documents", color: "#208661", bytes: 0, icon: FileText },
+      document: { label: "Docs", color: "#208661", bytes: 0, icon: FileText },
       audio: { label: "Audio", color: "#cf8b26", bytes: 0, icon: Music },
       other: { label: "Other files", color: "#347bcc", bytes: 0, icon: File },
       trash: { label: "Trash", color: "#727e90", bytes: 0, icon: Trash2 },
@@ -260,7 +242,7 @@ export function StorageCard({
       <View style={layout.row}>
         <View style={{ flex: 1 }}><Label strong size={16}>Cloud storage</Label></View>
         {storage && <ButtonSurface accessibilityLabel={label + " cloud storage"} onPress={storage} style={[styles.manage, styles.storageManage]}>
-          <Text style={{ color: c.accent, fontFamily: fonts.bold, fontSize: 12 }}>{label}</Text>
+          <Text style={{ color: c.accent, fontFamily: fonts.bold, fontSize: typeSize(12) }}>{label}</Text>
           <ArrowRight size={15} color={c.accent} />
         </ButtonSurface>}
       </View>
@@ -282,7 +264,7 @@ export function StorageCard({
                 minimumFontScale={0.65}
                 maxFontSizeMultiplier={1}
                 numberOfLines={1}
-                style={[styles.chartLabel, { color: c.ink, fontFamily: fonts.heading, fontSize: Math.min(14, diameter * 0.16) }]}
+                style={[styles.chartLabel, { color: c.ink, fontFamily: fonts.heading, fontSize: numberSize }]}
               >
                 {formatSize(committed)}
               </Text>
@@ -298,7 +280,7 @@ export function StorageCard({
             </View>
           </View>
         </View>
-        <View style={styles.legend}>
+        <View style={[styles.legend, dashboard && styles.dashboardLegend]}>
           {breakdown.map(({ label: title, color, bytes, icon: Icon }) => {
             const amount = usage || title === "Free" || title === "Reserved"
               ? formatSize(bytes)
@@ -312,7 +294,12 @@ export function StorageCard({
                   </View>
                 </View>
                 <View style={styles.legendAmount}>
-                  <Label strong size={12}>{amount}</Label>
+                  {dashboard ? (
+                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} maxFontSizeMultiplier={1}
+                      style={{ color: c.ink, fontFamily: fonts.bold, fontSize: numberSize, includeFontPadding: false }}>
+                      {amount}
+                    </Text>
+                  ) : <Label strong size={12}>{amount}</Label>}
                 </View>
               </View>
             );
@@ -340,6 +327,7 @@ const styles = StyleSheet.create({
   chartLabels: { width: "70%" },
   chartLabel: { textAlign: "center", includeFontPadding: false },
   legend: { flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", rowGap: 12 },
+  dashboardLegend: { marginLeft: 6, marginRight: -6 },
   legendItem: { width: "50%", paddingRight: 6 },
   legendHeading: { flexDirection: "row", alignItems: "center", gap: legendIconGap },
   legendIcon: { flexShrink: 0 },

@@ -186,6 +186,21 @@ export async function manage(command: Change, selected: Entry[] = []) {
   }
   invalidateLibrary();
 }
+export async function downloadChildren(folder: Entry): Promise<Entry[]> {
+  const shared = folder.shared === "with";
+  const result: Entry[] = [];
+  for (;;) {
+    const { data, error } = await api.rpc(shared ? "cloud_shared_browse" : "cloud_browse", {
+      scope: shared ? "received_folder" : "folder", parent: folder.id, ordering: "Name",
+      page_start: result.length, page_size: 100,
+    });
+    if (error) throw Error(error.message);
+    const rows = data as Row[];
+    result.push(...rows.map(entry));
+    if (rows.length < 100) return result;
+  }
+}
+
 export async function recordAccess(id: string) {
   const { error } = await api.rpc("cloud_manage", { op: "access", ids: [id] });
   if (error) throw Error(error.message);

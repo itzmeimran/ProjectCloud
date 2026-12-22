@@ -18,6 +18,7 @@ export interface UploadProgress {
   speed: number;
 }
 export interface QueueStatus {
+  finishedAt?: number;
   localInput?: string;
   sourceDigest?: string;
   selection?: string;
@@ -44,6 +45,8 @@ export interface QueueStatus {
   speed?: number;
 }
 interface NativeQueue {
+  publicDownloads?: boolean;
+  createDownloadFolder?(account: string, path: string): Promise<void>;
   beginSelection?(account: string, rows: string): Promise<string>;
   finishSelection?(account: string, batch: string): Promise<void>;
   reconnectUpload?(account: string, target: string): Promise<boolean>;
@@ -140,6 +143,39 @@ export async function enqueueCopies(
   );
   await enqueue(account, wifi, "Upload", files, remember, true, uploadBatch);
 }
+export async function enqueueDownloads(
+  account: string, wifi: boolean,
+  { files, directories }: Awaited<ReturnType<typeof import("../library/downloadPlan").downloadPlan>>,
+  zip: boolean, remember: (job: Transfer) => Promise<void>,
+) {
+  const native = queue();
+  if (!native.publicDownloads) throw Error("Saving to Downloads requires the updated Android app on Android 10 or later.");
+  if (!zip) {
+    const parents = new Set([...directories.map(path => path.slice(0, -1)), ...files.map(item => item.path)]
+      .map(path => path.slice(0, path.lastIndexOf("/") + 1)));
+    for (const path of directories) {
+      if (!parents.has(path)) await native.createDownloadFolder!(account, path);
+    }
+  }
+  const members = files.map(({ file, path }) => ({ version: file.id, path }));
+  const top = new Set([...directories, ...files.map(item => item.path)].map(path => path.split("/")[0]));
+  const archive = (top.size === 1 && directories.length ? directories[0].slice(0, -1) : "Downloads") + ".zip";
+  const size = files.reduce((sum, item) => sum + item.file.size, 0);
+  const jobs = zip ? [{
+    file: { ...files[0]?.file, id: newId(), name: archive, kind: "other" as const, size, parent: null,
+      modified: Date.now(), favorite: false, trashed: false, uri: undefined },
+    path: archive,
+  }] : files;
+  for (const { file, path } of jobs) {
+    const id = await native.enqueue(JSON.stringify({
+      account, wifi, direction: "download", version: zip ? members[0]?.version ?? file.id : file.id,
+      name: file.name, kind: file.kind, path, size: file.size,
+      archive: zip ? { members, directories } : undefined,
+    }));
+    await remember({ id, file, direction: "Download", progress: 0, status: "Running" });
+  }
+}
+
 export async function enqueue(
   account: string,
   wifi: boolean,
@@ -150,7 +186,7 @@ export async function enqueue(
   uploadBatch?: string,
 ) {
   const native = queue();
-  const parents = new Map<string, string>();
+  const parents = new Map<string, { id: string; name: string }>();
   // The progress session can span separate imports. Give each manual
   // selection its own controls, even when a previous import is still running.
   const selection = direction === "Upload" && !files[0]?.backupVersion ? newId() : undefined;
@@ -166,7 +202,8 @@ export async function enqueue(
   }
   try {
     for (const file of files) {
-      const parent = parents.get(file.parent ?? "") ?? file.parent;
+      const group = parents.get(file.parent ?? "");
+      const parent = group?.id ?? file.parent;
       if (file.kind === "folder") {
         if (direction === "Download")
           throw Error("Select the files inside the folder for download.");
@@ -175,7 +212,7 @@ export async function enqueue(
           label: file.name,
         });
         if (error) throw Error(error.message);
-        parents.set(file.id, data);
+        parents.set(file.id, { id: data, name: file.name });
         continue;
       }
       if (direction === "Upload" && !copy && !file.uri)
@@ -199,7 +236,7 @@ export async function enqueue(
         JSON.stringify({ ...details, account, wifi, intakeId: intake?.ids[accepted] }),
       );
       accepted++;
-      await remember({ id, file, direction, selection, progress: 0, status: "Running",
+      await remember({ id, file, group, direction, selection, progress: 0, status: "Running",
         waitingFor: direction === "Upload" ? "queue" : undefined });
     }
   } catch (e) {
@@ -240,9 +277,9 @@ export async function readQueue(job: Transfer): Promise<Transfer> {
 }
 function reconcileServerStatus(next: Transfer, status: string | undefined, measuredAt: number): Transfer {
   if (status === "complete")
-    return { ...next, status: "Complete", verifying: false, waitingFor: undefined, transferredBytes: next.file.size, progress: 100 };
+    return { ...next, status: "Complete", finishedAt: measuredAt, verifying: false, waitingFor: undefined, transferredBytes: next.file.size, progress: 100 };
   if (status === "failed" || status === "cancelled")
-    return { ...next, status: status === "failed" ? "Failed" : "Cancelled", waitingFor: undefined, verifying: false };
+    return { ...next, finishedAt: measuredAt, status: status === "failed" ? "Failed" : "Cancelled", waitingFor: undefined, verifying: false };
   return { ...next, measuredAt };
 }
 export async function readQueueBatch(account: string, jobs: Transfer[]): Promise<Transfer[]> {
@@ -282,7 +319,7 @@ export async function readQueueBatch(account: string, jobs: Transfer[]): Promise
   }
   return snapshots.map(job => checked.get(job.id) ?? job);
 }
-function fromNative(job: Transfer, s: QueueStatus): Transfer {
+function fromNative(job: Transfer, s: QueueStatus, restoring = false): Transfer {
   const states = {
     running: "Running",
     paused: "Paused",
@@ -291,8 +328,12 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
     cancelled: "Cancelled",
     cancelling: "Cancelling",
   } as const;
+  const terminal = s.state === "complete" || s.state === "failed" || s.state === "cancelled";
+  const previousTime = job.file.id === s.version && job.status === states[s.state] ? job.finishedAt : undefined;
   const next: Transfer = {
     ...job,
+    // Older Android clients can only date transitions observed while running.
+    finishedAt: terminal ? s.finishedAt ?? previousTime ?? (restoring ? undefined : Date.now()) : undefined,
     session: s.uploadBatch ?? job.session,
     selection: s.selection ?? job.selection,
     batchPaused: s.batchPaused,
@@ -331,7 +372,7 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
   // Preserve identity for unchanged snapshots so an idle queue costs no render or disk write.
   if (next.status === job.status && next.progress === job.progress && next.speed === job.speed &&
       next.transferredBytes === job.transferredBytes && next.generation === job.generation &&
-      next.uploadedAt === job.uploadedAt &&
+      next.uploadedAt === job.uploadedAt && next.finishedAt === job.finishedAt &&
       next.session === job.session && next.selection === job.selection && next.batchPaused === job.batchPaused &&
       next.hasSnapshot === job.hasSnapshot && next.hasDigest === job.hasDigest && next.file.parent === job.file.parent &&
       next.waitingFor === job.waitingFor && next.verifying === job.verifying &&
@@ -380,6 +421,7 @@ export async function restoreQueue(account: string, cached: Transfer[]) {
           progress: 0,
         },
         state,
+        true,
       ),
     );
   }

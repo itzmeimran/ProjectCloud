@@ -3,7 +3,6 @@ import { ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Bell, ChevronLeft } from "lucide-react-native";
 import { Backdrop } from "../Artwork";
-import { LibraryTabs } from "../library/LibraryTabs";
 import { StorageRain } from "../library/StorageRain";
 import { Props } from "../routes";
 import { Action, brand, Label, layout, useColors } from "../ui";
@@ -15,7 +14,7 @@ export function ProfilePageFrame({ navigation, children, compact = false }: {
 }) {
   const c = useColors();
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+    <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
       <Backdrop />
       <StorageRain />
       <View style={[layout.row, { paddingHorizontal: 18, minHeight: 54 }, compact && { paddingHorizontal: 12, minHeight: 44, gap: 4 }]}>
@@ -25,7 +24,6 @@ export function ProfilePageFrame({ navigation, children, compact = false }: {
           onPress={() => navigation.push("Utility", { page: "Notifications" })} />
       </View>
       {children}
-      <LibraryTabs tab="Profile" compact={compact} onSelect={tab => navigation.reset({ index: 0, routes: [{ name: "Workspace", params: { tab } }] })} />
     </SafeAreaView>
   );
 }

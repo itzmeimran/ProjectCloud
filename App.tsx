@@ -18,6 +18,7 @@ import { Access } from "./src/access/Access";
 import { StartupSplash } from "./src/access/StartupSplash";
 import { getProfilePhoto, photoUrlLifetime } from "./src/profile/profilePhoto";
 import { Workspace } from "./src/library/Workspace";
+import { LibraryTabs } from "./src/library/LibraryTabs";
 import { IncomingUploads } from "./src/library/RecoverUploads";
 import { useReducedMotion } from "./src/library/StorageRain";
 import { Preview } from "./src/library/Preview";
@@ -32,7 +33,7 @@ import {
   useWorkspace,
   workspace,
 } from "./src/services/workspace";
-import { Action, brand, Label, layout, report, useColors } from "./src/ui";
+import { Action, brand, Label, layout, report, typeSize, useColors } from "./src/ui";
 const Stack = createNativeStackNavigator<Routes>();
 function Shell() {
   useGalleryBackup();
@@ -73,11 +74,13 @@ function Shell() {
     return () => clearInterval(timer);
   }, [ready, running, signed, mediaAccount]);
   const locked = useWorkspace((s) => s.locked);
-  const canOpen = ready && (fonts || !!fontError);
+  const fontsReady = fonts || !!fontError;
+  const canOpen = ready && fontsReady;
   const [navReady, setNavReady] = useState(false);
   const [splashFinished, setSplashFinished] = useState(false);
   const finishSplash = useCallback(() => setSplashFinished(true), []);
   const showingSplash = !canOpen || !splashFinished;
+  const launchSteps = [fontsReady, ready, canOpen && navReady];
   // Clear stale navigation readiness before a locked or offline launch can render.
   if ((!canOpen || locked) && (navReady || splashFinished)) {
     setNavReady(false);
@@ -217,9 +220,33 @@ function Shell() {
     >
       <StatusBar barStyle={c.bg === "#101724" ? "light-content" : "dark-content"} />
       <Stack.Navigator
+        layout={({ state, navigation, children }) => {
+          const active = state.routes[state.index];
+          const workspaceRoute = state.routes.slice(0, state.index + 1).reverse()
+            .find(route => route.name === "Workspace");
+          const showTabs = active.name === "Workspace" || active.name === "Utility";
+          const modal = active.params && "page" in active.params && active.params.page === "Edit profile";
+          const params = workspaceRoute?.params;
+          return (
+            <View style={[styles.app, { backgroundColor: c.bg }]}>
+              <View style={styles.app}>{children}</View>
+              {showTabs && (
+                <SafeAreaView edges={["left", "right", "bottom"]} pointerEvents={modal ? "none" : "auto"}>
+                  <LibraryTabs
+                    tab={params && "tab" in params ? params.tab : "Profile"}
+                    onSelect={tab => navigation.reset({
+                      index: 0,
+                      routes: [{ key: workspaceRoute?.key, name: "Workspace", params: { tab } }],
+                    })}
+                  />
+                </SafeAreaView>
+              )}
+            </View>
+          );
+        }}
         screenOptions={{
           headerTintColor: c.ink,
-          headerTitleStyle: { fontFamily: "Jakarta800", fontSize: 18 },
+          headerTitleStyle: { fontFamily: "Jakarta800", fontSize: typeSize(18) },
           contentStyle: { backgroundColor: c.bg },
           animation: reduceMotion ? "none" : "ios_from_right",
         }}
@@ -267,7 +294,7 @@ function Shell() {
               component={Preview}
               options={({ route }) => ({
                 title: "File preview",
-                headerShown: route.params.kind !== "image",
+                headerShown: route.params.kind !== "image" && route.params.kind !== "video",
               })}
             />
           </>
@@ -302,7 +329,7 @@ function Shell() {
           <StartupSplash
             fontsLoaded={fonts}
             reduceMotion={reduceMotion}
-            complete={canOpen && navReady}
+            progress={launchSteps.filter(Boolean).length / launchSteps.length}
             onComplete={finishSplash}
           />
         </View>

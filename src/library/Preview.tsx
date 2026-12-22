@@ -3,9 +3,10 @@ import { useRemoteOriginal } from "../media/useRemoteOriginal";
 import { useLocalOriginal } from "../media/useLocalOriginal";
 import { manage } from "../services/library";
 import { Lightbox } from "./Lightbox";
-import React, { useLayoutEffect, useRef, useState } from "react";
-import type { VideoView } from "expo-video";
+import React, { useLayoutEffect, useState } from "react";
+import { VideoHeader, VideoMessage } from "../media/VideoControls";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { FileIcon } from "./FileIcon";
 import { LibraryTabs } from "./LibraryTabs";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { LocalPlayer } from "../media/LocalPlayer";
@@ -15,9 +16,7 @@ import {
   ExternalLink,
   Download,
   Ellipsis,
-  FileText,
   Heart,
-  Maximize,
   RotateCcw,
   Share2,
   Trash2,
@@ -51,7 +50,6 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     setReload({ id: route.params.id, attempt: attempt + 1 });
   };
   const [menu, setMenu] = useState<"actions" | "share" | null>(null);
-  const video = useRef<VideoView>(null);
   const document = !!f && (f.kind === "document" || isPdf(f));
   const pdf = !!f && isPdf(f);
   const inAppPdf = pdf && !!nativeMedia?.pdfPage;
@@ -72,6 +70,15 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     });
   }, [document, filename, navigation]);
 
+  if (!f && route.params.kind === "video")
+    return (
+      <VideoMessage
+        header={<VideoHeader name={selected?.name ?? "Video"} close={navigation.goBack} />}
+        loading={shared.pending}
+        message="Video unavailable."
+        retry={!shared.pending && selected?.shared === "with" ? retrySource : undefined}
+      />
+    );
   if (!f)
     return (
       <Page>
@@ -113,6 +120,20 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     />
   );
 
+  if (f.kind === "video") {
+    const header = <VideoHeader name={f.name} close={navigation.goBack} more={() => setMenu("actions")} />;
+    return (
+      <View style={{ flex: 1, backgroundColor: "#090B10" }}>
+        {sourceFailed ? (
+          <VideoMessage header={header} message="Could not open the video stream." retry={retrySource} />
+        ) : (
+          <LocalPlayer key={f.id} file={f} header={header} />
+        )}
+        {actions}
+      </View>
+    );
+  }
+
   if (document) {
     return (
       <SafeAreaView edges={["bottom", "left", "right"]} style={[styles.reader, { backgroundColor: c.card }]}>
@@ -126,9 +147,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
               </View>
             ) : (
               <>
-                <View style={[styles.documentIcon, { backgroundColor: c.tint }]}>
-                  <FileText size={26} color={c.accent} strokeWidth={1.7} />
-                </View>
+                <FileIcon file={f} size={68} />
                 <Label strong center>Preview unavailable</Label>
                 <Label size={13} muted center>{formatSize(f.size)}</Label>
               </>
@@ -146,53 +165,31 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     );
   }
 
-  const type = f.kind === "video" ? "Video" : undefined;
   return (
     <SafeAreaView
       edges={["bottom"]}
       style={{ flex: 1, backgroundColor: c.card }}
     >
       <Page>
-        {type && (
-          <View style={[layout.row, { justifyContent: "space-between" }]}>
-            <Label strong muted size={12}>
-              {type.toUpperCase()} PREVIEW
-            </Label>
-            <Action
-              plain
-              iconOnly
-              icon={Maximize}
-              title="Full-screen video"
-              onPress={() => video.current?.enterFullscreen().catch(report)}
-            />
-          </View>
-        )}
         <Label strong size={24}>
           {f.name}
         </Label>
         <Label muted>
-          {type && type + " · "}
           {formatSize(f.size)} · {new Date(f.modified).toLocaleDateString()}
         </Label>
-        {f.kind === "video" && sourceFailed ? (
-          <>
-            <Label>Could not open the video stream.</Label>
-            <Action icon={RotateCcw} title="Retry" onPress={retrySource} />
-          </>
-        ) : f.kind === "audio" || f.kind === "video" ? (
-          <LocalPlayer key={f.id} file={f} videoRef={video} />
+        {f.kind === "audio" ? (
+          <LocalPlayer key={f.id} file={f} />
         ) : (
           <View
             style={[layout.card, { backgroundColor: c.card, minHeight: 140 }]}
           >
-            <FileText size={30} color={c.accent} />
+            <FileIcon file={f} />
             <Label>
               {f.excerpt ?? "Content preview unavailable for this file."}
             </Label>
           </View>
         )}
-        {f.kind !== "video" &&
-          f.kind !== "audio" &&
+        {f.kind !== "audio" &&
           canOpenOriginal && (
             <Action
               icon={ExternalLink}
@@ -278,6 +275,5 @@ export function Preview({ route, navigation }: Props<"Preview">) {
 const styles = StyleSheet.create({
   reader: { flex: 1 },
   documentContent: { flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 8, padding: 24 },
-  documentIcon: { width: 54, height: 54, borderRadius: 14, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   excerpt: { width: "100%", maxWidth: 680, borderWidth: 1, borderRadius: 12, padding: 18 },
 });

@@ -10,7 +10,6 @@ import {
   Ellipsis,
   ChevronLeft,
   ChevronRight,
-  RotateCw,
   RotateCcw,
   Download,
   Share2,
@@ -20,7 +19,7 @@ import {
 import { type Entry } from "./model";
 import { picture } from "./media";
 import { workspace, useWorkspace } from "../services/workspace";
-import { ButtonSurface, Action, fonts, confirm, report, layout } from "../ui";
+import { ButtonSurface, Action, fonts, typeSize, confirm, report, layout } from "../ui";
 import { useReducedMotion } from "./StorageRain";
 import { Controls } from "./Controls";
 import type { Props } from "../routes";
@@ -131,8 +130,6 @@ export function Lightbox({
               },
             ]}
           >
-            <Action overlay iconOnly title="Rotate photo" icon={RotateCw}
-              onPress={() => setRotation({ id: file.id, turns: (turns + 1) % 4 })} />
             <Action
               overlay
               iconOnly
@@ -309,7 +306,7 @@ export function Lightbox({
             style={{
               textAlign: "center",
               fontFamily: fonts.bold,
-              fontSize: 13,
+              fontSize: typeSize(13),
               color: "white",
             }}
           >
@@ -319,6 +316,7 @@ export function Lightbox({
       )}
       {menu && (
         <Controls
+          rotatePhoto={() => setRotation({ id: file.id, turns: (turns + 1) % 4 })}
           items={[file]}
           initial={menu}
           ids={ids}
@@ -334,10 +332,6 @@ export function Lightbox({
           }}
           transfers={queue}
           notify={notify}
-          select={(id) => {
-            open(null);
-            navigation.replace("Workspace", { tab: "Photos", selectedId: id });
-          }}
         />
       )}
     </View>

@@ -8,7 +8,7 @@ import { waterfall, type MediaLayout } from "./browseLayouts";
 import type { Entry } from "./model";
 
 export function MediaRow({
-  items, columns, mode = "Tiles", open, longPress, selected, caption,
+  items, columns, mode = "Tiles", open, longPress, selected, caption, captionIncludesName,
 }: {
   items: Entry[];
   columns: number;
@@ -17,6 +17,7 @@ export function MediaRow({
   longPress?: (file: Entry) => void;
   selected?: (file: Entry) => boolean;
   caption?: (file: Entry) => React.ReactNode;
+  captionIncludesName?: boolean;
 }) {
   const c = useColors();
   const owner = useWorkspace(s => s.mediaAccount);
@@ -31,9 +32,11 @@ export function MediaRow({
     const icon = file.trashed || file.deletionPending ? <Icon size={24} color={c.muted} /> : (
       <>
         {!video && <Photo size={compact ? 20 : 24} color={c.muted} />}
-        <View style={styles.filename}>
-          <Label size={10} muted center lines={1}>{file.name}</Label>
-        </View>
+        {!captionIncludesName && (
+          <View style={styles.filename}>
+            <Label size={10} muted center lines={1}>{file.name}</Label>
+          </View>
+        )}
       </>
     );
     const detail = caption?.(file);

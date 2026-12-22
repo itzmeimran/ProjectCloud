@@ -13,9 +13,11 @@ import {
   Images, Save, FolderUp, FolderInput,
   Image as ImageIcon,
   ScanLine,
+  RotateCw,
   FolderPlus,
   Upload,
   Download,
+  FileArchive,
   Heart,
   Camera,
   Info,
@@ -74,6 +76,7 @@ export async function chooseGalleryMedia(parent: string | null): Promise<Entry[]
   });
 }
 export function Controls({
+  rotatePhoto,
   items,
   select,
   notify,
@@ -85,6 +88,7 @@ export function Controls({
   transfers,
 }: {
   items?: Entry[];
+  rotatePhoto?: () => void;
   select?: (id: string) => void;
   notify?: (message: string) => void;
   initial: "share" | "move" | "add" | "actions" | "folder" | "gallery" | "scan";
@@ -110,15 +114,15 @@ export function Controls({
   );
   const crumbs = usePath(dest ?? undefined);
   const infoPath = usePath(mode === "info" ? first?.id : undefined);
-  const [bytes, setBytes] = useState<number | null>(null);
+  const [folderSize, setFolderSize] = useState<{ id: string; bytes: number }>();
+  const bytes = folderSize?.id === first?.id ? folderSize?.bytes : undefined;
   React.useEffect(() => {
     let active = true;
-    setBytes(null);
     if (mode === "info" && first?.kind === "folder")
       void api
         .rpc("cloud_folder_size", { item_id: first.id })
         .then(({ data }) => {
-          if (active) setBytes(data);
+          if (active) setFolderSize({ id: first.id, bytes: data });
         });
     return () => {
       active = false;
@@ -138,6 +142,11 @@ export function Controls({
     }
   }
   const change = (command: Change) => run(() => manage(command, selected));
+  const multiple = selected.length > 1 || first?.kind === "folder";
+  const download = (zip: boolean) => run(async () => {
+    await workspace.transfer("Download", selected, undefined, zip);
+    transfers();
+  });
   async function upload() {
     try {
       const incoming = await chooseDocuments();
@@ -236,7 +245,6 @@ export function Controls({
             icon={Folder}
             onPress={folderUpload}
           />
-          <Label muted size={12}>For 1,000+ files, choose a folder to avoid picker limits and extra storage. Keep it accessible until uploads finish.</Label>
           <MenuItem
             title="Take a photo"
             icon={Camera}
@@ -324,6 +332,18 @@ export function Controls({
           </Label>
         </>
       )}
+      {mode === "actions" && rotatePhoto && (
+        <MenuItem title="Rotate photo" icon={RotateCw} onPress={() => {
+          rotatePhoto();
+          close();
+        }} />
+      )}
+      {mode === "actions" && first && (
+        <>
+          <MenuItem title={multiple ? "Download files" : "Download"} icon={Download} onPress={() => download(false)} />
+          {multiple && <MenuItem title="Download ZIP" icon={FileArchive} onPress={() => download(true)} />}
+        </>
+      )}
       {mode === "actions" && first?.shared === "with" && (
         <>
           <MenuItem title="Remove from my shared view" icon={Trash2} onPress={() => confirm("Hide shared item?", "This hides the item from your Shared tab. The owner keeps the original.", () => void run(async () => {
@@ -334,7 +354,6 @@ export function Controls({
           <MenuItem title="View sharing details" icon={Info} onPress={() => setMode("share")} />
           {first.kind !== "folder" && selected.length === 1 && <>
             <MenuItem title="Save an independent copy" icon={Copy} onPress={() => setMode("copy")} />
-            <MenuItem title="Download" icon={Download} onPress={() => run(async () => { await workspace.transfer("Download", [first]); transfers(); })} />
           </>}
         </>
       )}
@@ -425,16 +444,6 @@ export function Controls({
               />
             </>
           )}
-          <MenuItem
-            title="Download"
-            icon={Download}
-            onPress={() =>
-              run(async () => {
-                await workspace.transfer("Download", selected);
-                transfers();
-              })
-            }
-          />
           {selected.length === 1 && select && (
             <MenuItem
               title="Select item"

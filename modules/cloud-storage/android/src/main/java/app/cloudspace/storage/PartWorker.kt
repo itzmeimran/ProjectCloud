@@ -374,20 +374,46 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
     }
 
     private fun download() {
+        val member = job.optInt("member", -1)
+        val offset = job.optLong("offset")
+        if (member >= 0 && member == job.getInt("members")) {
+            val manifest = JSONObject(File(dir, "archive.json").readText())
+            val uri = PublicDownloads.publish(c, job.getString("destination"), ::current) {
+                PublicDownloads.zip(dir, manifest, it, ::current)
+            }
+            job.put("state","complete").put("path",uri)
+            return
+        }
         val n = job.getInt("next")
         val lease = api("read")
         val spec = PartSpec(lease,n)
-        val stage = File(dir,"content.partial")
+        val stage = File(dir, if (member >= 0) "member-$member" else "content.partial")
         val ready = File(dir,"content")
         if (n>lease.getInt("count")) {
             val candidate = if (ready.exists()) ready else stage
             val (size,sha) = digest(candidate.inputStream())
             if (size!=spec.total || sha!=lease.getString("sha256")) {
                 check(candidate.delete())
-                job.put("next",1).put("done",0).put("state","failed")
+                job.put("next",1).put("done",offset).put("state","failed")
                 return
             }
             check(current())
+            if (member >= 0) {
+                val next = member + 1
+                if (next < job.getInt("members")) {
+                    val files = JSONObject(File(dir,"archive.json").readText()).getJSONArray("members")
+                    job.put("version", files.getJSONObject(next).getString("version"))
+                }
+                job.put("member", next).put("next", 1).put("offset", offset + size)
+                return
+            }
+            if (job.has("destination")) {
+                val uri = PublicDownloads.publish(c, job.getString("destination"), ::current) {
+                    PublicDownloads.copy(candidate, it, ::current)
+                }
+                job.put("state","complete").put("path",uri)
+                return
+            }
             if (candidate==stage) check(stage.renameTo(ready))
             job.put("state","complete").put("path",ready.absolutePath)
             return
@@ -395,12 +421,12 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         val start = SystemClock.elapsedRealtime()
         check(current())
         transport.download(spec,lease.getString("dek"),lease.getString("url"),stage)
-        job.put("total",spec.total)
+        if (member < 0) job.put("total",spec.total)
         progress(spec,start)
     }
 
     private fun progress(spec: PartSpec, start: Long) {
-        val done = minOf(spec.total,spec.number.toLong()*spec.partSize)
+        val done = job.optLong("offset") + minOf(spec.total,spec.number.toLong()*spec.partSize)
         val bytes = done-job.getLong("done")
         val speed = bytes*1000/maxOf(1L,SystemClock.elapsedRealtime()-start)
         job.put("done",done).put("speed",speed)

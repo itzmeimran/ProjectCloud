@@ -134,22 +134,19 @@ export function Account({ go }: { go: (p: Destination) => void }) {
               />
             ))}
             {g.title === "Support" && (
-              <>
-                {" "}
-                <Row
-                  grouped
-                  title="Log out"
-                  icon={LogOut}
-                  onPress={() =>
-                    confirm(
-                      "Log out?",
-                      "End the session on this device?",
-                      () => auth.logout().catch(report),
-                    )
-                  }
-                />
-              </>
-            )}{" "}
+              <Row
+                grouped
+                title="Log out"
+                icon={LogOut}
+                onPress={() =>
+                  confirm(
+                    "Log out?",
+                    "End the session on this device?",
+                    () => auth.logout().catch(report),
+                  )
+                }
+              />
+            )}
           </View>
         </View>
       ))}

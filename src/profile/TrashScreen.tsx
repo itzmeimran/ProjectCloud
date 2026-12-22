@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { ActivityIndicator, FlatList, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { ArchiveRestore, ChevronRight, ListChecks, Square, SquareCheck, Trash2, X } from "lucide-react-native";
 import { browseRows, mediaColumns } from "../library/browseLayouts";
+import { FileIcon } from "../library/FileIcon";
 import { MediaRow } from "../library/MediaRow";
 import { usePageScroll } from "../library/usePageScroll";
 import { PageNavigation } from "../library/PageNavigation";
@@ -129,9 +130,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
                 { backgroundColor: checked ? c.tint : c.card, borderColor: c.line },
               ]}
             >
-              <View style={[styles.tile, { backgroundColor: c.tint }]}>
-                <Trash2 size={16} color={c.accent} strokeWidth={1.8} />
-              </View>
+              <FileIcon file={item} size={40} />
               <View style={styles.rowText}>
                 <Label size={13} strong lines={1}>{item.name}</Label>
                 {detail && <Label size={11} muted>{detail}</Label>}
@@ -170,6 +169,5 @@ const styles = StyleSheet.create({
   row: { ...layout.row, gap: 8, paddingHorizontal: 9, paddingVertical: 7, borderWidth: 1, borderBottomWidth: 0 },
   firstRow: { borderTopLeftRadius: 12, borderTopRightRadius: 12 },
   lastRow: { borderBottomLeftRadius: 12, borderBottomRightRadius: 12, borderBottomWidth: 1 },
-  tile: { width: 49, height: 49, borderRadius: 9, alignItems: "center", justifyContent: "center" },
   rowText: { flex: 1, minWidth: 0, gap: 2 },
 });

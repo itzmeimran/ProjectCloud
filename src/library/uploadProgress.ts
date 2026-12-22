@@ -20,6 +20,24 @@ function isUpload(job: Transfer) {
   return job.direction === "Upload" && job.file.kind !== "folder";
 }
 
+function uploadPriority(job: Transfer) {
+  if (job.verifying) return 3;
+  if (job.waitingFor === "queue") return 2;
+  return job.waitingFor ? 1 : 0;
+}
+
+// Jobs are newest first. Prefer a file sending bytes over a newly queued one.
+export function currentUploads(jobs: Transfer[]) {
+  let latest: Transfer | undefined;
+  let count = 0;
+  for (const job of jobs) {
+    if (!isUpload(job) || job.status !== "Running") continue;
+    count++;
+    if (!latest || uploadPriority(job) < uploadPriority(latest)) latest = job;
+  }
+  return { latest, count };
+}
+
 function unfinished(job: Transfer) {
   return job.status === "Running" || job.status === "Paused" || job.status === "Cancelling";
 }

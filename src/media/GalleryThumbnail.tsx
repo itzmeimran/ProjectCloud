@@ -14,6 +14,7 @@ export function GalleryThumbnail({
   owner,
   edge,
   icon,
+  overlay,
   square = false,
   contain = false,
   allowVideoGeneration = true,
@@ -22,6 +23,7 @@ export function GalleryThumbnail({
   owner: string;
   edge: 128 | 256 | 512;
   icon: React.ReactNode;
+  overlay?: React.ReactNode;
   square?: boolean;
   contain?: boolean;
   allowVideoGeneration?: boolean;
@@ -130,20 +132,23 @@ export function GalleryThumbnail({
         ? picture(file)
         : undefined;
   return image ? (
-    <Image
-      source={image}
-      fadeDuration={retain ? 0 : undefined}
-      onError={() => {
-        // Android can reclaim a temporary file before its normal expiry.
-        if (!retain || retry === key || (!cached && loaded?.key !== key)) return;
-        pool.invalidate(owner, [file.id]);
-        setLoaded(undefined);
-        setRetry(key);
-      }}
-      resizeMode={contain ? "contain" : "cover"}
-      resizeMethod="resize"
-      style={{ width: "100%", height: "100%", borderRadius: square ? 0 : 10 }}
-    />
+    <>
+      <Image
+        source={image}
+        fadeDuration={retain ? 0 : undefined}
+        onError={() => {
+          // Android can reclaim a temporary file before its normal expiry.
+          if (!retain || retry === key || (!cached && loaded?.key !== key)) return;
+          pool.invalidate(owner, [file.id]);
+          setLoaded(undefined);
+          setRetry(key);
+        }}
+        resizeMode={contain ? "contain" : "cover"}
+        resizeMethod="resize"
+        style={{ width: "100%", height: "100%", borderRadius: square ? 0 : 10 }}
+      />
+      {overlay}
+    </>
   ) : (
     <View pointerEvents="none" style={styles.placeholder}>{icon}</View>
   );

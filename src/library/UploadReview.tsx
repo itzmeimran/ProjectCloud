@@ -2,8 +2,9 @@ import React, { useEffect, useState } from "react";
 import { Modal, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  Check, ChevronLeft, ChevronRight, Copy, File, Folder, Maximize2, Minimize2, SkipForward, X,
+  Check, ChevronLeft, ChevronRight, Copy, File, Maximize2, Minimize2, SkipForward, X,
 } from "lucide-react-native";
+import { FileIcon } from "./FileIcon";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { uploadConflictFile } from "../services/library";
 import { Action, ButtonSurface, Label, layout, useColors } from "../ui";
@@ -22,10 +23,9 @@ function Preview({ file, name, title, owner, loading = false }: {
 }) {
   const c = useColors();
   const [large, setLarge] = useState(false);
-  const Icon = file?.kind === "folder" ? Folder : File;
   const expand = file && (file.kind === "image" || file.kind === "video");
   const Zoom = large ? Minimize2 : Maximize2;
-  const fallback = <Icon size={34} color={c.muted} />;
+  const fallback = file ? <FileIcon file={file} /> : <File size={34} color={c.muted} />;
   return (
     <ButtonSurface
       disabled={!expand}
@@ -34,7 +34,7 @@ function Preview({ file, name, title, owner, loading = false }: {
       style={[styles.card, { backgroundColor: c.card, borderColor: c.line }, large && { flexDirection: "column" }]}
     >
       <View style={[styles.thumbnail, { backgroundColor: c.tint }, large && { width: "100%", height: 266 }]}>
-        {file ? <GalleryThumbnail owner={owner} file={file} edge={large ? 512 : 256}
+        {expand ? <GalleryThumbnail owner={owner} file={file} edge={large ? 512 : 256}
           contain icon={fallback} allowVideoGeneration={false} /> : fallback}
         {expand && <View style={[styles.zoom, { backgroundColor: c.card }]}>
           <Zoom size={14} color={c.ink} />

@@ -1,22 +1,30 @@
 import { Play, RotateCcw, Gauge, Volume2 } from "lucide-react-native";
 import { GalleryThumbnail } from "./GalleryThumbnail";
+import { VideoControls, VideoMessage } from "./VideoControls";
+import { supportsCloudPreview } from "./useRemoteOriginal";
 import { useWorkspace, workspace } from "../services/workspace";
 import { nativeMedia } from "./native";
 import React, { useState, useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { useEvent } from "expo";
-import { VideoView, useVideoPlayer } from "expo-video";
+import { VideoView, useVideoPlayer, type VideoPlayer } from "expo-video";
 import type { Entry } from "../library/model";
 import { playback } from "../library/media";
 import { Action, Label, layout, report } from "../ui";
 
-export function LocalPlayer({ file, videoRef }: { file: Entry; videoRef?: React.RefObject<VideoView | null> }) {
+export function LocalPlayer({ file, header }: { file: Entry; header?: React.ReactNode }) {
   const account = useWorkspace((s) => s.mediaAccount);
   const wifiOnly = useWorkspace((s) => s.prefs["Wi-Fi only"]);
   const source = playback(file);
   const [attempt, retry] = useState(0);
   const [stalled, setStalled] = useState("");
   const session = JSON.stringify([file.uri, attempt]);
+  if (file.kind === "video" && stalled === session)
+    return <VideoMessage header={header} message="Video stopped loading." retry={() => retry(attempt + 1)} />;
+  if (file.kind === "video" && !source) {
+    const loading = supportsCloudPreview && account && file.owner && !file.uri;
+    return <VideoMessage header={header} loading={!!loading} message="Download the original to play this video." />;
+  }
   if (stalled === session)
     return (
       <>
@@ -40,24 +48,29 @@ export function LocalPlayer({ file, videoRef }: { file: Entry; videoRef?: React.
       key={session}
       onStall={() => setStalled(session)}
       file={file}
-      videoRef={videoRef}
+      header={header}
       source={source}
       retry={() => retry(attempt + 1)}
     />
   );
 }
+// Expo exposes playback settings as writable properties on the native player.
+function setPlayerValue(player: VideoPlayer, key: "currentTime" | "playbackRate" | "volume", value: number) {
+  player[key] = value;
+}
+
 function Playback({
   file,
   source,
   retry,
   onStall,
-  videoRef,
+  header,
 }: {
   file: Entry;
   source: NonNullable<ReturnType<typeof playback>>;
   retry: () => void;
   onStall: () => void;
-  videoRef?: React.RefObject<VideoView | null>;
+  header?: React.ReactNode;
 }) {
   const account = useWorkspace((s) => s.mediaAccount);
   const identity = JSON.stringify([account, file.id, file.modified]);
@@ -73,12 +86,12 @@ function Playback({
     };
     p.staysActiveInBackground = file.kind === "audio";
     p.showNowPlayingNotification = file.kind === "audio";
-    if (remoteVideo) p.play();
+    if (file.kind === "video") p.play();
   });
   const { status } = useEvent(player, "statusChange", {
     status: player.status,
   });
-  const buffering = status === "loading" || (remoteVideo && status === "idle");
+  const buffering = status === "loading" || (file.kind === "video" && status === "idle");
   const stalled = React.useRef(onStall);
   useEffect(() => { stalled.current = onStall; }, [onStall]);
   useEffect(() => {
@@ -91,7 +104,7 @@ function Playback({
       player.pause(),
     );
     const restored = useWorkspace.getState().positions[identity];
-    if (restored) player.currentTime = restored;
+    if (restored) setPlayerValue(player, "currentTime", restored);
     let position = restored ?? 0;
     let savedAt = Date.now();
     function save() {
@@ -114,6 +127,10 @@ function Playback({
   }, [account, identity, player]);
   const [speed, setSpeed] = useState(1),
     [volume, setVolume] = useState(1);
+  if (file.kind === "video")
+    return status === "error"
+      ? <VideoMessage header={header} message="Could not play this video." retry={retry} />
+      : <VideoControls header={header} player={player} buffering={buffering} />;
   if (status === "error")
     return (
       <>
@@ -143,7 +160,6 @@ function Playback({
         </View>
       )}
       <VideoView
-        ref={videoRef}
         player={player}
         nativeControls
         fullscreenOptions={{ enable: true }}
@@ -153,16 +169,13 @@ function Playback({
           borderRadius: 14,
         }}
       />
-      {remoteVideo && !buffering && (
-        <Label muted size={12} center>Original quality</Label>
-      )}
       <View style={layout.row}>
         <Action
           icon={Gauge}
           title={`Speed ${speed}×`}
           onPress={() => {
             const n = speed >= 2 ? 0.5 : speed + 0.5;
-            player.playbackRate = n;
+            setPlayerValue(player, "playbackRate", n);
             setSpeed(n);
           }}
         />
@@ -171,7 +184,7 @@ function Playback({
           title={`Volume ${Math.round(volume * 100)}%`}
           onPress={() => {
             const n = volume >= 1 ? 0 : volume + 0.25;
-            player.volume = n;
+            setPlayerValue(player, "volume", n);
             setVolume(n);
           }}
         />

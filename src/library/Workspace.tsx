@@ -1,7 +1,7 @@
-import { LibraryTabs } from "./LibraryTabs";
 import { useLibraryPage, usePath } from "../services/library";
+import { FileSkeleton } from "./FileSkeleton";
 import { PageNavigation } from "./PageNavigation";
-import { nearEnd } from "../services/scrollPage";
+import { PhotoToolbar, type Album, type Collection } from "./PhotoToolbar";
 import { Avatar } from "../profile/Avatar";
 import { AccountSettings } from "../profile/AccountDialog";
 import { UploadQueue } from "./UploadQueue";
@@ -17,12 +17,12 @@ import {
   tomorrow,
   type Criteria,
 } from "./Browse";
-import { browseRows, fileBlockSize, fileLayouts, folderRows, folderSummary, mediaColumns, mediaLayouts, selectedLayout, storedMode } from "./browseLayouts";
+import { browseRows, datedFolderRows, fileBlockSize, fileLayouts, folderRows, folderSummary, mediaColumns, mediaLayouts, selectedLayout, storedMode } from "./browseLayouts";
 import { MediaRow } from "./MediaRow";
 import { usePageScroll } from "./usePageScroll";
 
 import { FolderRow } from "./FolderRow";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useIsFocused } from "@react-navigation/native";
 import {
   BackHandler,
@@ -30,7 +30,6 @@ import {
   useWindowDimensions,
   FlatList,
   Switch,
-  ScrollView,
   Text,
   TextInput,
   View,
@@ -40,7 +39,7 @@ import {
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
 import {
-  Inbox, Send, ArrowDownWideNarrow, ListChecks, Star, Camera, Images, ChevronLeft,
+  Inbox, Send, ArrowDownWideNarrow, ListChecks, ChevronLeft,
   Bell,
   Check,
   Ellipsis,
@@ -50,17 +49,16 @@ import {
   Share2,
   Folder,
   LayoutGrid,
-  Clock,
   Plus,
   Search,
   ListFilter,
-  Video,
   X,
 } from "lucide-react-native";
 import { ButtonSurface,
   Action,
   brand,
   fonts,
+  typeSize,
   Label,
   layout,
   report,
@@ -76,7 +74,18 @@ import { Props } from "../routes";
 import { useWorkspace, workspace } from "../services/workspace";
 const layoutIcons = { "Basic grid": LayoutGrid, Waterfall: Columns2, List };
 
-export function Workspace({ route, navigation }: Props<"Workspace">) {
+export function Workspace(props: Props<"Workspace">) {
+  const c = useColors();
+  const { route } = props;
+  return (
+    <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
+      <Backdrop />
+      <WorkspaceContent key={route.params.tab} {...props} />
+    </SafeAreaView>
+  );
+}
+
+function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const { tab, folder, queue, account } = route.params;
   const focused = useIsFocused();
   const browsing = focused && !queue && !account && tab !== "Profile";
@@ -85,7 +94,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     insets = useSafeAreaInsets();
   const [group, setGroup] = useState<(typeof groups)[number]>("Month");
   const [photoSort, setPhotoSort] = useState<(typeof photoSorts)[number]>();
-  const [panel, show] = useState<"view" | "sort" | "filters" | "group" | "selection" | null>(
+  const [panel, show] = useState<"view" | "sort" | "filters" | "selection" | null>(
     null,
   );
   const [criteria, update] = useState<Criteria>({
@@ -108,17 +117,16 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
 
   const [query, setQuery] = useState(""),
     [search, setSearch] = useState(!!route.params.search),
-    [sort, setSort] = useState<(typeof sorts)[number]>("Modified"),
-    [ids, setIds] = useState<string[]>(
-      route.params.selectedId ? [route.params.selectedId] : [],
-    ),
+    [sort, setSort] = useState<(typeof sorts)[number]>(tab === "Files" && folderView ? "Created" : "Modified"),
+    [ids, setIds] = useState<string[]>([]),
     [sheet, setSheet] = useState<AddMode | "actions" | "move" | "share" | null>(
       null,
     );
-  const [collection, setCollection] = useState("All photos"),
+  const [collection, setCollection] = useState<Collection>("All photos"),
     [shareTab, setShareTab] = useState("With me"),
-    [album, setAlbum] = useState<string | null>(null),
+    [selectedAlbum, setAlbum] = useState<Album>(),
     [selecting, setSelecting] = useState(false);
+  const album = selectedAlbum?.id ?? null;
   const [bulk, setBulk] = useState<Entry[]>([]);
   const [toast, notify] = useState("");
   useEffect(() => {
@@ -155,10 +163,6 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     browsing && tab === "Home", false, 3,
   );
   const favorites = useLibraryPage({ scope: "favorites" }, browsing && tab === "Home", false, 3);
-  const albums = useLibraryPage(
-    { scope: "all", category: "folder", ordering: "Name" },
-    browsing && photo && collection === "Albums", true,
-  );
   const photoOrdering = photoSort ?? (collection === "Recent" ? "Accessed" : photoSorts[0]);
   const groupByDate = photo && (photoOrdering.startsWith("Date taken") || photoOrdering === "Accessed");
   const page = useLibraryPage(
@@ -213,7 +217,6 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     browsing, tab !== "Home", tab === "Home" ? 3 : groupMedia && mediaMode === "Compact thumbnails" ? 100 : 50,
   );
   const scrollProps = usePageScroll(page.more);
-  const albumX = useRef(0);
   const path = usePath(browsing ? folder : undefined);
   const homeLoadError = recent.error || favorites.error;
   const mediaAccount=useWorkspace(s=>s.mediaAccount);
@@ -241,7 +244,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       current.includes(id) ? current.filter((x) => x !== id) : [...current, id],
     );
   }
-  function open(f: Entry) {
+  function open(f: Entry, localOnly = false) {
     if (ids.length || selecting) toggle(f.id);
     else if (f.kind === "folder")
       navigation.push("Workspace", {
@@ -252,7 +255,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       const index=listing.findIndex(item=>item.id===f.id);
         const neighbors=listing.slice(Math.max(0,index-48),index+49).filter(item=>item.kind==="image" && !item.trashed && !item.deletionPending);
         useWorkspace.setState({ preview:f,mediaNeighbors:neighbors });
-      if (f.shared !== "with")
+      if (!localOnly && f.shared !== "with")
         workspace.tag(f.id, { accessed: Date.now() }).catch(report);
       navigation.navigate("Preview", { id: f.id, kind: f.kind });
     }
@@ -262,17 +265,21 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
   const { width } = useWindowDimensions();
   const columns = mediaColumns(width, mediaMode);
   const rows = useMemo(() => {
+    const mediaBlock = mediaMode === "Waterfall" ? 8 : columns;
+    if (tab === "Files" && folderView) {
+      return datedFolderRows(listing, fileMode, groupMedia ? mediaBlock : undefined);
+    }
     if (!groupMedia) return folderRows(listing, fileMode);
     const formatter = groupByDate ? new Intl.DateTimeFormat("en-US", group === "Year"
       ? { year: "numeric" } : group === "Month" ? { month: "long", year: "numeric" }
         : { month: "long", day: "numeric", year: "numeric" }) : undefined;
-    return browseRows(listing, mediaMode === "Waterfall" ? 8 : columns, fileBlockSize(fileMode),
+    return browseRows(listing, mediaBlock, fileBlockSize(fileMode),
       formatter ? file => {
         const date = photoOrdering === "Accessed" ? file.accessed : file.capturedAt;
         return date ? formatter.format(date) : "Date unavailable";
       } : undefined);
-  }, [listing, groupByDate, photoOrdering, group, mediaMode, columns, fileMode, groupMedia]);
-  const choosing = selecting || (ids.length > 0 && !sheet);
+  }, [listing, groupByDate, photoOrdering, group, mediaMode, columns, fileMode, groupMedia, tab, folderView]);
+  const choosing = photo ? ids.length > 0 : selecting || (ids.length > 0 && !sheet);
   const title =
     tab === "Home"
       ? "Your workspace"
@@ -284,23 +291,16 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     tab === "Home" ? (
       <Home
         focused={browsing}
-        files={[
-          ...new Map(
-            [...recent.entries, ...favorites.entries, ...page.entries].map(
-              (f) => [f.id, f],
-            ),
-          ).values(),
-        ]}
+        recentFiles={recent.entries}
+        favoriteFiles={favorites.entries}
+        recentUploads={page.entries}
         open={open}
         add={setSheet}
         storage={() => utility("Storage")}
         recent={() => utility("Recent")}
         favorites={() => navigation.push("Workspace", { tab: "Favorites" })}
         uploads={() => utility("Recent uploads")}
-        plans={() => utility("Storage plans")}
-        category={(category) =>
-          navigation.push("Workspace", { tab: "Files", category })
-        }
+        transfers={() => utility("Transfers")}
         search={() =>
           navigation.push("Workspace", { tab: "Files", search: true })
         }
@@ -389,7 +389,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                     flex: 1,
                     minWidth: 0,
                     fontFamily: fonts.body,
-                    fontSize: 12,
+                    fontSize: typeSize(12),
                     minHeight: 42,
                     color: c.ink,
                   }}
@@ -414,55 +414,21 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               ))}
             </View>
           )}
-          {tab === "Photos" && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={{ marginTop: 8 }}
-              contentContainerStyle={{ gap: 4 }}
-            >
-              {[
-                "All photos",
-                "Albums",
-                "Recent",
-                "Screenshots",
-                "Videos",
-                "Favorites",
-              ].map((t) => (
-                <Tool
-                  key={t}
-                  tab
-                  icon={{ Albums: Folder, Recent: Clock, Screenshots: Camera, Videos: Video, Favorites: Star }[t] ?? Images}
-                  active={collection === t}
-                  title={t}
-                  onPress={() => setCollection(t)}
-                />
-              ))}
-            </ScrollView>
+          {photo && !choosing && (
+            <PhotoToolbar collection={collection} album={selectedAlbum} mode={mediaMode}
+              count={count} sort={photoSort} group={group}
+              choose={(value, selected) => {
+                setCollection(value);
+                setAlbum(selected);
+                if (value === "Videos" && filter !== "All") update({ ...criteria, kind: "All" });
+              }}
+              view={() => show("view")} filter={() => show("filters")}
+              organize={(order, period) => {
+                setPhotoSort(order);
+                setGroup(period);
+              }} />
           )}
-          {tab === "Photos" && collection === "Albums" && (
-            <ScrollView horizontal contentContainerStyle={{ gap: 4 }} scrollEventThrottle={64}
-              onScroll={({ nativeEvent: e }) => {
-                if (nearEnd(e.contentOffset.x, albumX.current, e.layoutMeasurement.width, e.contentSize.width))
-                  albums.more?.();
-                albumX.current = e.contentOffset.x;
-              }}>
-              {[null, ...albums.entries.map((f) => f.id)].map((id) => (
-                <Action
-                  key={id ?? "root"}
-                  primary={id === album}
-                  icon={Folder}
-                  title={
-                    albums.entries.find((f) => f.id === id)?.name ?? "All files"
-                  }
-                  onPress={() => setAlbum(id)}
-                />
-              ))}
-              {albums.loadingMore && <ActivityIndicator color={c.accent} />}
-              {!!albums.error && <PageNavigation page={albums} />}
-            </ScrollView>
-          )}
-          {tab === "Shared" && mediaAccount && <Text selectable style={{color:c.ink}}>My recipient code · {mediaAccount}</Text>}
+          {tab === "Shared" && mediaAccount && <Text selectable style={{color:c.ink, fontSize: typeSize(14)}}>My recipient code · {mediaAccount}</Text>}
           {tab === "Shared" && (
             <View
               style={[
@@ -508,7 +474,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               </ButtonSurface>
               <Action small plain title="Select" style={{ paddingHorizontal: 2 }} onPress={() => setSelecting(true)} />
             </View>
-          ) : !choosing ? (
+          ) : !choosing && !photo ? (
             <View
               style={[
                 layout.row,
@@ -526,12 +492,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 icon={LayoutGrid}
                 onPress={() => show("view")}
               />
-              {photo ? (
-                <>
-                  <Tool title="Sort" icon={ArrowDownWideNarrow} onPress={() => show("sort")} />
-                  {groupByDate && <Tool title={group} icon={Clock} onPress={() => show("group")} />}
-                </>
-              ) : tab !== "Files" && (
+              {tab !== "Files" && (
                 <Tool icon={ArrowDownWideNarrow} title={sort} onPress={() => show("sort")} />
               )}
               <View style={{ flex: 1 }} />
@@ -543,8 +504,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
     );
   const homeScreen = tab === "Home" && !queue && !account;
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-      <Backdrop />
+    <>
       {choosing ? (
         <View
           style={[
@@ -617,7 +577,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               adjustsFontSizeToFit
               style={{
                 fontFamily: fonts.heading,
-                fontSize: queue || account ? 16 : homeScreen ? 20 : 21,
+                fontSize: typeSize(queue || account ? 16 : homeScreen ? 20 : 21),
                 letterSpacing: -1.2,
                 color: c.ink,
               }}
@@ -640,7 +600,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
                 alignItems: "center",
               }}
               onPress={() =>
-                navigation.navigate("Workspace", { tab: "Profile" })
+                navigation.replaceParams({ tab: "Profile" })
               }
             >
               <Avatar name={name} uri={avatar} size={34} />
@@ -688,7 +648,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
             tab === "Home" ? undefined : page.busy ? (
-              <Label muted>{photo ? "Loading photos…" : "Loading files…"}</Label>
+              photo ? <Label muted>Loading photos…</Label> : <FileSkeleton mode={fileMode} />
             ) : page.error ? undefined : page.offline ? (
               <Label muted>Connect to the internet to load this view.</Label>
             ) : (
@@ -704,34 +664,41 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
             )
           }
           renderItem={({ item: row, index }) => {
-            const first = index === 0 || rows[index - 1].media !== row.media;
-            const last = index === rows.length - 1 || rows[index + 1].media !== row.media;
+            const first = index === 0 || !!row.label || rows[index - 1].media !== row.media;
+            const last = index === rows.length - 1 || !!rows[index + 1].label || rows[index + 1].media !== row.media;
+            const heading = row.label ? (
+              <View accessibilityRole="header" style={{
+                marginTop: photo ? (mini ? 16 : 14) : index ? 14 : 2,
+                marginBottom: photo ? (mini ? 4 : 12) : 8,
+              }}>
+                <Label strong size={photo ? (mini ? 14 : 18) : 16}>{row.label}</Label>
+              </View>
+            ) : null;
             if (row.media) return (
-              <View style={{ marginBottom: last || !mini ? 6 : 1, marginTop: first && index > 0 ? 6 : 0 }}>
-                {!!row.label && (
-                  <View style={{ marginTop: mini ? 16 : 14, marginBottom: mini ? 4 : 12 }}>
-                    <Label strong size={mini ? 14 : 18}>{row.label}</Label>
-                  </View>
-                )}
+              <View style={{ marginBottom: last || !mini ? 6 : 1, marginTop: first && index > 0 && !heading ? 6 : 0 }}>
+                {heading}
                 <MediaRow items={row.items} columns={columns} mode={mediaMode}
                   open={open} selected={file => ids.includes(file.id)}
                   longPress={file => {
-                    setSelecting(true);
+                    if (!photo) setSelecting(true);
                     toggle(file.id);
                   }} />
               </View>
             );
             return (
-              <FolderRow items={row.items} mode={fileMode} first={first} last={last}
-                choosing={choosing} ids={ids} open={open}
-                longPress={file => {
-                  setSelecting(true);
-                  toggle(file.id);
-                }}
-                actions={file => {
-                  setIds([file.id]);
-                  setSheet("actions");
-                }} />
+              <>
+                {heading}
+                <FolderRow items={row.items} mode={fileMode} first={first} last={last}
+                  choosing={choosing} ids={ids} open={open}
+                  longPress={file => {
+                    setSelecting(true);
+                    toggle(file.id);
+                  }}
+                  actions={file => {
+                    setIds([file.id]);
+                    setSheet("actions");
+                  }} />
+              </>
             );
           }}
         />
@@ -740,7 +707,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
         <View
           style={{
             position: "absolute",
-            bottom: 66 + insets.bottom,
+            bottom: 12,
             right: 17,
             shadowColor: "#272378",
             shadowOpacity: 0.22,
@@ -761,27 +728,13 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
           />
         </View>
       )}
-      <LibraryTabs
-        inset={homeScreen}
-        tab={tab}
-        onSelect={(tab) => {
-          clear();
-          setQuery("");
-          setSearch(false);
-          update(empty);
-          navigation.reset({
-            index: 0,
-            routes: [{ name: "Workspace", params: { tab } }],
-          });
-        }}
-      />
       {!!toast && (
         <View pointerEvents="none" style={{
           position: "absolute", left: 18, right: 18, bottom: 72 + insets.bottom,
           backgroundColor: c.card, borderColor: c.line, borderWidth: 1, padding: 13, borderRadius: 12,
         }}>
           <Text accessibilityLiveRegion="polite" style={{
-            color: c.ink, textAlign: "center", fontFamily: fonts.bold, fontSize: 13,
+            color: c.ink, textAlign: "center", fontFamily: fonts.bold, fontSize: typeSize(13),
           }}>
             {toast}
           </Text>
@@ -789,7 +742,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       )}
       {sheet && (
         <Controls
-          select={(id) => {
+          select={photo ? undefined : (id) => {
             setIds([id]);
             setSelecting(true);
             setSheet(null);
@@ -810,6 +763,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
       )}
       {panel === "filters" && (
         <FilterSheet
+          media={photo ? collection === "Videos" ? "video" : "all" : undefined}
           value={criteria}
           files={page.entries}
           apply={(v) => {
@@ -842,9 +796,7 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               ? media
                 ? "Photo and video layout"
                 : folderView ? "Folder view" : "View options"
-              : panel === "sort"
-                ? photo ? "Sort photos and videos" : "Sort files"
-                : "Group photos"
+              : "Sort files"
           }
           close={() => show(null)}
         >
@@ -874,23 +826,13 @@ export function Workspace({ route, navigation }: Props<"Workspace">) {
               }} />}
             </>
           ) : (
-            <Options
-              items={panel === "sort" ? photo
-                ? collection === "Recent" ? ["Recently opened", ...photoSorts] : photoSorts
-                : sorts : groups}
-              selected={panel === "sort" ? photo
-                ? photoOrdering === "Accessed" ? "Recently opened" : photoOrdering
-                : sort : group}
-              choose={(v) => {
-                if (panel === "group") setGroup(v as typeof group);
-                else if (photo) setPhotoSort(v === "Recently opened" ? undefined : v as (typeof photoSorts)[number]);
-                else setSort(v as typeof sort);
-                show(null);
-              }}
-            />
+            <Options items={sorts} selected={sort} choose={value => {
+              setSort(value as typeof sort);
+              show(null);
+            }} />
           )}
         </Sheet>
       )}
-    </SafeAreaView>
+    </>
   );
 }
