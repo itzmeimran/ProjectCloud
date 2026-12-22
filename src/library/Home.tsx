@@ -19,7 +19,8 @@ import Svg, { Circle, Path } from "react-native-svg";
 import { ButtonSurface, Action, fonts, Label, layout, useColors } from "../ui";
 import { storageTotals, Entry, formatSize, Kind } from "./model";
 import { useWorkspace } from "../services/workspace";
-import { GalleryThumbnail } from "../media/GalleryThumbnail";
+import { MediaRow } from "./MediaRow";
+import { browseRows } from "./browseLayouts";
 import { useHomeStorage } from "../services/library";
 
 const legendIconSize = 14;
@@ -84,7 +85,6 @@ export function Home({
 }: Props) {
   const c = useColors(),
     name = useWorkspace((s) => s.name);
-  const account = useWorkspace(s => s.mediaAccount);
   const summary = useHomeStorage(focused);
   const h = new Date().getHours();
   function section(title: string, action?: () => void) {
@@ -122,12 +122,7 @@ export function Home({
           },
         ]}
       >
-        {account && (f.kind === "image" || f.kind === "video") ? (
-          <View style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: c.tint }}>
-            <GalleryThumbnail file={f} owner={account} edge={128} allowVideoGeneration={false}
-              icon={<PhotoIcon size={20} color={c.accent} />} />
-          </View>
-        ) : f.kind === "folder" ? (
+        {f.kind === "folder" ? (
           <Folder size={21} color={c.accent} />
         ) : (
           <FileText size={21} color={c.accent} />
@@ -141,6 +136,13 @@ export function Home({
           </Label>
         </View>
       </ButtonSurface>
+    );
+  }
+  function preview(entries: Entry[]) {
+    return browseRows(entries.slice(0, 3), 3).map(group =>
+      group.media
+        ? <MediaRow key={group.items[0].id} items={group.items} columns={3} open={open} />
+        : row(group.items[0]),
     );
   }
   const recently = files
@@ -175,48 +177,9 @@ export function Home({
         ))}
       </View>
       {section("Recently opened", recent)}
-      <View style={{ flexDirection: "row", gap: 10 }}>
-        {recently.slice(0, 2).map((f) => (
-          <ButtonSurface
-            key={f.id}
-            accessibilityRole="button"
-            onPress={() => open(f)}
-            style={{
-              flex: 1,
-              borderRadius: 14,
-              borderWidth: 1,
-              borderColor: c.line,
-              overflow: "hidden",
-              backgroundColor: c.card,
-            }}
-          >
-            <View
-              style={{
-                width: "100%",
-                aspectRatio: 1.5,
-                backgroundColor: c.tint,
-              }}
-            >
-              {account && <GalleryThumbnail file={f} owner={account} edge={256} square allowVideoGeneration={false}
-                icon={f.kind === "folder" ? <Folder color={c.accent} /> : <FileText color={c.accent} />} />}
-            </View>
-            <View style={{ padding: 10 }}>
-              <Label strong size={14} lines={1}>
-                {f.name}
-              </Label>
-              <Label muted size={12}>
-                {f.kind === "image" ? "Photo · " : ""}
-                {formatSize(f.size)}
-              </Label>
-            </View>
-          </ButtonSurface>
-        ))}
-      </View>
+      {preview(recently)}
       {section("Favorites", favorites)}
-      {files
-        .filter((f) => f.favorite)
-        .slice(0, 3)
-        .map(row)}
+      {preview(files.filter(f => f.favorite))}
       {section("Browse by category")}
       <View style={[layout.row, { flexWrap: "wrap" }]}>
         {(
@@ -234,11 +197,9 @@ export function Home({
         ))}
       </View>
       {section("Recent uploads", uploads)}
-      {files
-        .filter((f) => f.kind !== "folder")
-        .sort((a,b)=>(b.created??b.modified)-(a.created??a.modified))
-        .slice(0, 2)
-        .map(row)}
+      {preview(files
+        .filter(f => f.kind !== "folder")
+        .sort((a, b) => (b.created ?? b.modified) - (a.created ?? a.modified)))}
       <View style={[layout.card, { backgroundColor: c.card }]}>
         <Label strong>More room for your files</Label>
         <Action title="Compare storage plans" icon={ArrowRight} iconPosition="end" onPress={plans} />

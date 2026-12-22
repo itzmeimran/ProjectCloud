@@ -32,6 +32,27 @@ test("returning to stale Photos shows cached tiles immediately and checks only t
   feed.stop();
 });
 
+test("shared polling rechecks all loaded pages without flashing or retaining revoked files", async () => {
+  const starts: number[] = [];
+  let revoked = false;
+  let rows: string[] = [];
+  const feed = watchScroll(async start => {
+    starts.push(start);
+    const files = revoked ? ["a", "c", "d"] : ["a", "b", "c", "d", "e"];
+    return { entries: entries(...files.slice(start, start + 2)), more: start + 2 < files.length };
+  }, state => { rows = state.page?.entries.map(row => row.id) ?? []; }, { keepPrevious: false });
+  await wait(15);
+  feed.more();
+  await wait(15);
+  revoked = true;
+  feed.revalidate();
+  assert.deepEqual(rows, ["a", "b", "c", "d"]);
+  await wait(15);
+  assert.deepEqual(starts, [0, 2, 0, 2]);
+  assert.deepEqual(rows, ["a", "c", "d"]);
+  feed.stop();
+});
+
 test("fresh cached photos skip the first read and can append on scroll", async () => {
   const starts: number[] = [];
   const feed = watchScroll(async start => {

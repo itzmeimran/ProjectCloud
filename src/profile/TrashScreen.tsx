@@ -1,6 +1,9 @@
 import React, { useState } from "react";
-import { FlatList, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { ArchiveRestore, ChevronRight, ListChecks, Square, SquareCheck, Trash2, X } from "lucide-react-native";
+import { browseRows, mediaColumns } from "../library/browseLayouts";
+import { MediaRow } from "../library/MediaRow";
+import { usePageScroll } from "../library/usePageScroll";
 import { PageNavigation } from "../library/PageNavigation";
 import type { Entry } from "../library/model";
 import type { Props } from "../routes";
@@ -16,7 +19,10 @@ function trashDetail(item: Entry) {
 
 export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">) {
   const c = useColors();
-  const library = useLibraryPage({ scope: "trash", ordering: "Created" });
+  const library = useLibraryPage({ scope: "trash", ordering: "Created" }, true, true);
+  const scrollProps = usePageScroll(library.more);
+  const columns = mediaColumns(useWindowDimensions().width);
+  const rows = browseRows(library.entries, columns);
   const [actionItem, setActionItem] = useState<Entry | null>(null);
   const [selected, setSelected] = useState<Entry[]>([]);
   const selecting = selected.length > 0;
@@ -45,9 +51,10 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
       <FlatList
         style={styles.list}
         contentContainerStyle={styles.content}
-        data={library.entries}
-        keyExtractor={(item) => item.id}
-        refreshing={library.busy}
+        data={rows}
+        keyExtractor={row => row.items[0].id}
+        {...scrollProps}
+        refreshing={library.refreshing || library.busy}
         onRefresh={library.refresh}
         ListHeaderComponent={
           <View>
@@ -62,8 +69,8 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
                   <Action small plain icon={ListChecks} title="Select all" onPress={() =>
                     library.selectAll().then((items) => setSelected(items.filter((item) => !item.deletionPending))).catch(report)
                   } />
-                  <Action small plain icon={ListChecks} title="Select page" disabled={!library.entries.some((item) => !item.deletionPending)}
-                    onPress={() => setSelected(library.entries.filter((item) => !item.deletionPending))} />
+                  <Action small plain icon={ListChecks} title={library.entries.length > 500 ? "Select first 500" : "Select loaded"} disabled={!library.entries.some((item) => !item.deletionPending)}
+                    onPress={() => setSelected(library.entries.filter((item) => !item.deletionPending).slice(0, 500))} />
                   <Action small plain icon={ArchiveRestore} title="Restore selected" onPress={() => change("restore", selected)} />
                   <Action small plain danger icon={Trash2} title="Delete selected" onPress={() => purge(selected)} />
                   <Action small plain icon={X} title="Clear selection" onPress={() => setSelected([])} />
@@ -87,10 +94,24 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
             <Label size={13} muted center>Deleted items will appear here.</Label>
           </View>
         ) : undefined}
-        ListFooterComponent={<PageNavigation page={library} />}
-        renderItem={({ item, index }) => {
-          const first = index === 0;
-          const last = index === library.entries.length - 1;
+        ListFooterComponent={library.loadingMore ? <ActivityIndicator color={c.accent} /> : <PageNavigation page={library} />}
+        renderItem={({ item: row, index }) => {
+          if (row.media) return (
+            <View style={{ paddingVertical: 5 }}>
+              <MediaRow items={row.items} columns={columns} longPress={toggle}
+                selected={file => selected.some(item => item.id === file.id)}
+                open={file => selecting ? toggle(file) : setActionItem(file)}
+                caption={file => (
+                  <View>
+                    <Label size={12} strong lines={1}>{file.name}</Label>
+                    <Label size={11} muted>{trashDetail(file)}</Label>
+                  </View>
+                )} />
+            </View>
+          );
+          const item = row.items[0];
+          const first = index === 0 || rows[index - 1].media;
+          const last = index === rows.length - 1 || rows[index + 1].media;
           const checked = selected.some(({ id }) => id === item.id);
           const TrailingIcon = selecting ? (checked ? SquareCheck : Square) : ChevronRight;
           const detail = trashDetail(item);

@@ -14,7 +14,10 @@ import React, { useMemo, useState } from "react";
 import { useIsFocused } from "@react-navigation/native";
 import { useShallow } from "zustand/react/shallow";
 
-import { FlatList, View } from "react-native";
+import { ActivityIndicator, FlatList, useWindowDimensions, View } from "react-native";
+import { browseRows, mediaColumns } from "../library/browseLayouts";
+import { MediaRow } from "../library/MediaRow";
+import { usePageScroll } from "../library/usePageScroll";
 
 import {
   MailCheck, CreditCard,
@@ -56,8 +59,10 @@ export function Utility({ route, navigation }: Props<"Utility">) {
       scope: page === "Recent" ? "recent" : "uploads",
       ordering: page === "Recent" ? "Accessed" : "Created",
     },
-    remote && focused,
+    remote && focused, true,
   );
+  const scrollProps = usePageScroll(library.more);
+  const columns = mediaColumns(useWindowDimensions().width);
   const prefs = (values: Parameters<typeof workspace.preferences>[0]) =>
     workspace.preferences(values).catch(report);
 
@@ -91,58 +96,29 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
   if (page === "Transfers") return <UploadQueue open={open} />;
 
-  if (
-    [
-      "Recent",
-
-      "Recent uploads",
-
-      "Offline files",
-
-      "Duplicates",
-
-    ].includes(page)
-  ) {
+  if (remote || page === "Offline files" || page === "Duplicates") {
     const names = new Set<string>();
-
-    const data =
-      page === "Recent"
-          ? live
-
-              .filter((f) => f.accessed)
-
-              .sort((a, b) => (b.accessed ?? 0) - (a.accessed ?? 0))
-          : page === "Offline files"
-            ? live.filter((f) => f.offline)
-            : page === "Duplicates"
-              ? live.filter((f) => {
-                  const key = f.name + "|" + f.size;
-
-                  const dup = names.has(key);
-
-                  names.add(key);
-
-                  return dup && f.kind !== "folder";
-                })
-              : live
-
-                  .filter((f) => f.kind !== "folder")
-
-                  .sort((a, b) => b.modified - a.modified);
+    const data = remote ? library.entries : page === "Offline files"
+      ? live.filter(file => file.offline)
+      : live.filter(file => {
+          const key = file.name + "|" + file.size;
+          const duplicate = names.has(key);
+          names.add(key);
+          return duplicate && file.kind !== "folder";
+        });
 
     return (
       <FlatList
         style={{ backgroundColor: c.bg }}
-
-        contentContainerStyle={layout.body}
-
-        data={remote ? library.entries : data}
-        refreshing={remote ? library.busy : page === "Duplicates" && !inventory}
-        onRefresh={library.refresh}
-        ListFooterComponent={remote ? <PageNavigation page={library} /> : undefined}
-
-        keyExtractor={(f) => f.id}
-
+        contentContainerStyle={[layout.body, { gap: 6, width: "100%", maxWidth: 800, alignSelf: "center" }]}
+        data={browseRows(data, columns)}
+        refreshing={remote && (library.busy || library.refreshing)}
+        onRefresh={remote ? library.refresh : undefined}
+        {...scrollProps}
+        windowSize={5}
+        ListFooterComponent={library.loadingMore ? <ActivityIndicator color={c.accent} />
+          : remote && library.error ? <PageNavigation page={library} /> : undefined}
+        keyExtractor={row => row.items[0].id}
         ListEmptyComponent={
           <Label muted>
             {library.error || library.busy
@@ -151,14 +127,19 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           </Label>
         }
 
-        renderItem={({ item: f }) => (
-          <Row
-            title={f.name}
-            detail={formatSize(f.size)}
-            icon={File}
-            onPress={() => open(f)}
-          />
-        )}
+        renderItem={({ item: row }) => {
+          if (row.media) return (
+            <MediaRow items={row.items} columns={columns} open={open}
+              caption={page === "Duplicates" ? file => (
+                <View>
+                  <Label size={12} lines={1}>{file.name}</Label>
+                  <Label size={11} muted>{formatSize(file.size)}</Label>
+                </View>
+              ) : undefined} />
+          );
+          const file = row.items[0];
+          return <Row title={file.name} detail={formatSize(file.size)} icon={File} onPress={() => open(file)} />;
+        }}
       />
     );
   }

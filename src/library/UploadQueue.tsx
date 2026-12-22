@@ -11,7 +11,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused } from "@react-navigation/native";
 import {
-  ArrowUpDown, Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
+  ArrowUpDown, Image as Photo, Video, Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
   Upload,
   Clock,
   WifiOff,
@@ -22,6 +22,7 @@ import {
   Pause,
   AlertCircle,
 } from "lucide-react-native";
+import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { observeUploadProgress } from "../services/libraryQueue";
 import { sent, TransferMeter } from "./transferMeter";
 import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../services/workspace";
@@ -404,7 +405,15 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
     const f = libraryFile ?? (localSource || j.direction === "Download" ? j.file : undefined);
     return (
       <View style={{ gap: 10, paddingBottom: 10 }}>
-        <Label strong>{j.file.name}</Label>
+        <View style={layout.row}>
+          {account && (j.file.kind === "image" || j.file.kind === "video") && !f?.trashed && !f?.deletionPending && (
+            <View style={{ width: 64, height: 64, borderRadius: 8, overflow: "hidden", backgroundColor: c.tint }}>
+              <GalleryThumbnail file={f ?? j.file} owner={account} edge={128} square allowVideoGeneration={false}
+                icon={j.file.kind === "video" ? <Video size={22} color={c.muted} /> : <Photo size={22} color={c.muted} />} />
+            </View>
+          )}
+          <View style={{ flex: 1 }}><Label strong>{j.file.name}</Label></View>
+        </View>
         {tab === "Active" ? <Progress
           jobs={[j]}
           single

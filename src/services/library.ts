@@ -273,7 +273,7 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
         else loader.refresh();
       }
     });
-    const poll = sharedPage ? setInterval(loader.refresh, 30000) : undefined;
+    const poll = sharedPage ? setInterval(feed?.revalidate ?? loader.refresh, 30000) : undefined;
     return () => {
       unsubscribe();
       clearInterval(poll);
@@ -312,6 +312,7 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
     busy: enabled && !offline && !current && (state?.loading ?? true),
     refreshing: !offline && !!current && !!state?.loading && !state.appending && state.manual,
     loadingMore: !offline && !!state?.appending,
+    hasMore: !!current?.more,
     more: infinite && current?.more && !offline && !state?.error ? () => scroll.current?.more() : undefined,
     next:
       !infinite && current?.more

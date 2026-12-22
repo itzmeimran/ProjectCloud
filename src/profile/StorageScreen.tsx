@@ -3,6 +3,8 @@ import { useIsFocused } from "@react-navigation/native";
 import React, { useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { Archive, ChevronRight, Copy, Ellipsis, FileText, Image, Music, Trash2, Video } from "lucide-react-native";
+import { MediaRow } from "../library/MediaRow";
+import { browseRows } from "../library/browseLayouts";
 import { StorageCard } from "../library/Home";
 import { Controls } from "../library/Controls";
 import { activeFiles, Entry, formatSize, isPdf } from "../library/model";
@@ -89,7 +91,22 @@ export function StorageScreen({ navigation, inventory, open }: {
         <View style={styles.section}>
           <Label size={18} strong>Largest files</Label>
           <View style={panel}>
-            {largest.entries.slice(0, 5).map((file, index) => {
+            {browseRows(largest.entries.slice(0, 5), 3).map((row, index) => {
+              const file = row.items[0];
+              if (row.media) return (
+                <View key={file.id} style={{ padding: 8 }}>
+                  <MediaRow items={row.items} columns={3} open={open} longPress={setSelected}
+                    caption={item => (
+                      <View>
+                        <Label strong size={12} lines={1}>{item.name}</Label>
+                        <View style={[layout.row, { gap: 0, justifyContent: "space-between" }]}>
+                          <Label size={11} muted>{formatSize(item.size)}</Label>
+                          <Action small plain iconOnly title={"Actions for " + item.name} icon={Ellipsis} onPress={() => setSelected(item)} />
+                        </View>
+                      </View>
+                    )} />
+                </View>
+              );
               const type = fileType(file);
               const [Icon, color] = types[type];
               return <View key={file.id} style={[styles.row, { borderColor: c.line, borderTopWidth: index ? 1 : 0 }]}>

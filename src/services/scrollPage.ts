@@ -22,7 +22,7 @@ export function watchScroll<T extends { id: string }>(
   let appending = false;
   let pendingMore = false;
   let pendingChange = false;
-  function load(append: boolean) {
+  function load(append: boolean, revalidate = false) {
     if (stopped || (append && !current?.more)) return;
     if (operation) {
       if (append && !appending) pendingMore = true;
@@ -32,11 +32,19 @@ export function watchScroll<T extends { id: string }>(
     const start = append ? current?.offset ?? 0 : 0;
     const previous = current;
     operation = watchPage(async signal => {
-      const page = await read(start, signal);
-      const offset = start + page.entries.length;
       const items = new Map((append ? previous?.entries ?? [] : []).map(item => [item.id, item]));
-      for (const item of page.entries) items.set(item.id, item);
-      return { entries: [...items.values()], more: page.more && offset > start, offset, extended: append };
+      // Shared grants can expire anywhere in the loaded range. Replace it
+      // atomically on a poll, including removals, without resetting to page one.
+      const target = revalidate ? previous?.offset ?? 0 : 0;
+      let offset = start;
+      let more: boolean;
+      do {
+        const page = await read(offset, signal);
+        for (const item of page.entries) items.set(item.id, item);
+        offset += page.entries.length;
+        more = page.more && page.entries.length > 0;
+      } while (more && offset < target && !signal.aborted);
+      return { entries: [...items.values()], more, offset, extended: append || (revalidate && !!previous?.extended) };
     }, state => {
       if (stopped) return;
       if (!state.loading) {
@@ -44,7 +52,7 @@ export function watchScroll<T extends { id: string }>(
         retryAppend = !!state.error && append && !!state.page;
         current = state.page;
       }
-      publish({ ...state, appending: append && state.loading,
+      publish({ ...state, page: revalidate && state.loading ? previous : state.page, appending: append && state.loading,
         error: retryAppend && state.error ? "Couldn’t load more files." : state.error });
       if (!state.loading) {
         const more = pendingMore && !!current?.more;
@@ -62,6 +70,7 @@ export function watchScroll<T extends { id: string }>(
   return {
     more() { if (!retryAppend) load(true); },
     refresh() { load(retryAppend); },
+    revalidate() { load(false, true); },
     // Quiet updates never replace an extended list while someone is browsing it.
     changed() {
       if (current?.extended || retryAppend) return;
