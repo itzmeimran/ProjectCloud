@@ -25,7 +25,8 @@ try {
 
     Push-Location (Join-Path $root 'android')
     try {
-        & .\gradlew.bat :app:assembleRelease '-PreactNativeArchitectures=arm64-v8a' '-Pandroid.injected.build.abi=arm64-v8a' '-Pandroid.injected.testOnly=false' "-PprojectCloudCmakeStagingRoot=$cmakeStagingRoot" --max-workers=2 --project-cache-dir (Join-Path $buildRoot 'project-cache')
+        # Extract ARM64 libraries so translated Android devices can load React Native.
+        & .\gradlew.bat :app:assembleRelease '-PreactNativeArchitectures=arm64-v8a' '-Pandroid.injected.build.abi=arm64-v8a' '-Pandroid.injected.testOnly=false' '-Pexpo.useLegacyPackaging=true' "-PprojectCloudCmakeStagingRoot=$cmakeStagingRoot" --max-workers=2 --project-cache-dir (Join-Path $buildRoot 'project-cache')
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
         $redirect = Get-Item 'app/build/intermediates/apk_ide_redirect_file/release/createReleaseApkListingFileRedirect/redirect.txt'
