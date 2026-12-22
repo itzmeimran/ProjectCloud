@@ -164,10 +164,17 @@ object Transfers {
         // KEEP also retains exponential backoff accumulated while signed out.
         // A single sleeping retry can be woken without interrupting a live chain.
         val retry = work.singleOrNull() ?: return
-        if (retry.state != WorkInfo.State.ENQUEUED || retry.runAttemptCount == 0 ||
-            retry.nextScheduleTimeMillis <= System.currentTimeMillis() ||
-            session?.accessTokenFor(UUID.fromString(job.getString("account"))) == null ||
-            !shouldWakeUpload(job)) return
+        if (retry.state != WorkInfo.State.ENQUEUED ||
+            session?.accessTokenFor(UUID.fromString(job.getString("account"))) == null) return
+        val overdueMs = System.currentTimeMillis() - retry.nextScheduleTimeMillis
+        val sleeping = retry.runAttemptCount > 0 && overdueMs < 0 && shouldWakeUpload(job)
+        if (!sleeping) {
+            if (!overdueUpload(job, retry.runAttemptCount, overdueMs)) return
+            val status = JSONObject(job.toString())
+            describeStatus(c, status, id)
+            if (status.has("waitingFor")) return
+            save(c, id, job.put("rearmed", true))
+        }
         schedule(c, id, job, ExistingWorkPolicy.REPLACE)
         // Mark a legacy retry as handled once. A subsequent source I/O error
         // must be allowed to exhaust its normal retry budget.
@@ -193,6 +200,7 @@ object Transfers {
             val job = read(c, id)
             check(job.getString("account") == account && job.optBoolean("queued"))
             job.put("queued", false).put("waitingSession", false)
+            job.remove("rearmed")
             save(c, id, job)
             try {
                 schedule(c, id, job, ExistingWorkPolicy.REPLACE)

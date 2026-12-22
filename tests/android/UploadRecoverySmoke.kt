@@ -9,11 +9,17 @@ fun main() {
     fun local() = JSONObject().put("direction", "upload").put("state", "running")
         .put("source", "content://synthetic/fixture")
     check(shouldWakeUpload(local())) // older builds, before first reservation
+    check(overdueUpload(local(), 0, 60_000))
+    check(!overdueUpload(local(), 0, 59_999))
+    check(!overdueUpload(local(), 1, 90_000))
+    for (key in listOf("queued", "reserved", "requested", "verifying", "storageRetry", "storageLimit", "rearmed"))
+        check(!overdueUpload(local().put(key, true), 0, 90_000))
     check(!shouldWakeUpload(local().put("waitingSession", false)))
     check(!shouldWakeUpload(local().put("requested", true)))
     check(shouldWakeUpload(local().put("requested", true).put("waitingSession", true)))
     for (state in listOf("paused", "cancelling", "cancelled", "complete", "failed")) {
         val job = local().put("state", state).put("waitingSession", true)
+        check(!overdueUpload(job, 0, 90_000))
         check(!shouldWakeUpload(job) && !sourceUnavailable(job, SecurityException()))
     }
     for (key in listOf("queued", "storageRetry", "storageLimit")) {
