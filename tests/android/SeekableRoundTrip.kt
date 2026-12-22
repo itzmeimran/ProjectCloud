@@ -10,9 +10,13 @@ import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
 fun checkPlayerReads() {
-  check(BufferedRangeChannel.nextWindow(65536,65536,1000000L)==262144)
-  check(BufferedRangeChannel.nextWindow(65536,262144,5000000000L)==65536)
-  check(BufferedRangeChannel.nextWindow(1048576,1048576,1000000L)==2097152)
+  check(BufferedRangeChannel.nextWindow(65536,65536,1000000L,65536)==262144)
+  check(BufferedRangeChannel.nextWindow(65536,262144,5000000000L,327680)==65536)
+  check(BufferedRangeChannel.nextWindow(1048576,1048576,1000000L,2097152)==2097152)
+  // A 375 ms first response grows to 128 KiB, then 512 KiB on a fast link.
+  check(BufferedRangeChannel.nextWindow(65536,65536,375000000L,65536)==131072)
+  check(BufferedRangeChannel.nextWindow(65536,524288,1000000L,720896)==1048576)
+  check(BufferedRangeChannel.nextWindow(65536,1048576,1000000L,1769472)==2097152)
   val owner = UUID.randomUUID()
   val version = UUID.randomUUID()
   val key = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }

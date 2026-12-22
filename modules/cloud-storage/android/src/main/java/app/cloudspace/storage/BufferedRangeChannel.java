@@ -40,7 +40,7 @@ public final class BufferedRangeChannel implements SeekableByteChannel {
             byte[] next = new byte[(int)Math.min(length - aligned, wanted)];
             long before = System.nanoTime();
             fetch.read(base + aligned, next);
-            ahead = nextWindow(segment, next.length, System.nanoTime() - before);
+            ahead = nextWindow(segment, next.length, System.nanoTime() - before, base + aligned + next.length);
             window = next;
             start = aligned;
         }
@@ -52,9 +52,12 @@ public final class BufferedRangeChannel implements SeekableByteChannel {
     }
 
     // Aim for about one second per request, with bounded growth on fast links.
-    public static int nextWindow(int segment, int bytes, long nanos) {
+    public static int nextWindow(int segment, int bytes, long nanos, long nextOffset) {
         long rate = bytes * 1_000_000_000L / Math.max(nanos, 1L);
-        long limit = Math.min(4L * bytes, 2L * 1024 * 1024);
+        // A slow first request followed by a fast one can otherwise cause a 2 MiB
+        // fetch before the player has consumed even the first MiB of the file.
+        long mib = 1024L * 1024;
+        long limit = Math.min(4L * bytes, nextOffset <= mib ? mib : 2 * mib);
         return (int)Math.max(segment, Math.min(rate, limit) / segment * segment);
     }
 
