@@ -134,7 +134,45 @@ object Transfers {
         index
     }
 
-    @Synchronized fun waitingUploads(c: Context, account: String) = uploads(c, account).waitingIds()
+    private val lastRepair = mutableMapOf<String, Long>()
+
+    @Synchronized fun waitingUploads(c: Context, account: String): List<String> {
+        val slots = uploads(c, account)
+        val now = SystemClock.elapsedRealtime()
+        if (slots.active + slots.queued > 0 && now - (lastRepair[account] ?: -30000L) >= 30000L) {
+            lastRepair[account] = now
+            fillUploadSlots(c, account)
+            // Inspect only admitted slots, never the entire backlog on each poll.
+            for (id in slots.activeIds()) {
+                if (id in running) continue
+                val job = runCatching { read(c, id) }.getOrNull() ?: continue
+                if (job.optString("account") == account) restoreUpload(c, id, job)
+            }
+        }
+        return slots.waitingIds()
+    }
+
+    private fun restoreUpload(c: Context, id: String, job: JSONObject) {
+        if (id in running || job.optString("state") != "running" || job.optBoolean("queued")) return
+        val work = WorkManager.getInstance(c).getWorkInfosForUniqueWork("cloud-storage-" + id)
+            .get().filterNot { it.state.isFinished }
+        if (work.isEmpty()) {
+            schedule(c, id, job, ExistingWorkPolicy.KEEP)
+            return
+        }
+        // KEEP also retains exponential backoff accumulated while signed out.
+        // A single sleeping retry can be woken without interrupting a live chain.
+        val retry = work.singleOrNull() ?: return
+        if (retry.state != WorkInfo.State.ENQUEUED || retry.runAttemptCount == 0 ||
+            retry.nextScheduleTimeMillis <= System.currentTimeMillis() ||
+            session?.accessTokenFor(UUID.fromString(job.getString("account"))) == null ||
+            !shouldWakeUpload(job)) return
+        schedule(c, id, job, ExistingWorkPolicy.REPLACE)
+        // Mark a legacy retry as handled once. A subsequent source I/O error
+        // must be allowed to exhaust its normal retry budget.
+        if (!job.has("waitingSession")) save(c, id, job.put("waitingSession", false))
+    }
+
     @Synchronized internal fun queuedDownload(account: String, id: String, version: String) =
         indexes[account]?.hasDownload(id, version) == true
 
@@ -153,7 +191,7 @@ object Transfers {
             val id = index.next(photoUploadSlots, limit) ?: break
             val job = read(c, id)
             check(job.getString("account") == account && job.optBoolean("queued"))
-            job.put("queued", false)
+            job.put("queued", false).put("waitingSession", false)
             save(c, id, job)
             try {
                 schedule(c, id, job, ExistingWorkPolicy.REPLACE)
@@ -253,8 +291,9 @@ object Transfers {
             val job = runCatching { read(c,dir.name) }.getOrNull() ?: return@mapNotNull null
             if (job.optString("account") != account) return@mapNotNull null
             // A crash can persist job.json before WorkManager commits the request.
-            // KEEP preserves any existing chain, including its backoff and constraints.
-            if (!job.optBoolean("queued") && job.optString("state") in listOf("running", "cancelling"))
+            if (job.optString("direction") == "upload" && job.optString("state") == "running")
+                restoreUpload(c, dir.name, job)
+            else if (!job.optBoolean("queued") && job.optString("state") in listOf("running", "cancelling"))
                 schedule(c, dir.name, job, ExistingWorkPolicy.KEEP)
             dir.name
         }
@@ -281,6 +320,8 @@ object Transfers {
             job.remove("uploadedAt")
         }
         job.put("state",state).put("generation",job.getInt("generation")+1)
+        job.remove("sourceUnavailable")
+        job.remove("waitingSession")
         job.remove("storageRetry")
         job.remove("storageLimit")
         job.put("speed",0).remove("etaSeconds")

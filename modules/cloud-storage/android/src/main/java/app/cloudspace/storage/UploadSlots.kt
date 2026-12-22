@@ -32,6 +32,7 @@ internal class UploadSlots {
     }
 
     fun waitingIds() = photos.waiting.toList() + others.waiting
+    fun activeIds() = photos.active.toList() + others.active
 
     fun next(photoLimit: Int, otherLimit: Int): String? {
         if (photos.active.size < photoLimit) photos.waiting.firstOrNull()?.let { return it }

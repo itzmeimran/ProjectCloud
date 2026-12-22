@@ -11,6 +11,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
   const requests: Record<string, unknown>[] = [];
   let waitingFor: "network" | "wifi" | "storage" | undefined;
   let verifying = false;
+  let sourceUnavailable = false;
   const uploadedAt = 1700000000000;
   let unreadable = false;
   let serverStatus = "running";
@@ -40,7 +41,8 @@ test("secure queue preserves accepted jobs and reports a later network failure",
               version: "version-id",
               uploadBatch: "photos:123",
               direction: "upload",
-              state: "running",
+              state: sourceUnavailable ? "failed" : "running",
+              sourceUnavailable,
               done: 15,
               total: 100,
               speed: 4,
@@ -210,6 +212,14 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     assert.equal(retrying[0].waitingFor, "storage");
     assert.equal(retrying[0].speed, 0);
     assert.equal(retrying[799], idle[799]);
+    sourceUnavailable = true;
+    waitingFor = undefined;
+    const inaccessible = await readQueue(jobs[0]);
+    assert.equal(inaccessible.status, "Failed");
+    assert.match(inaccessible.error ?? "", /Restore access.*Retry/);
+    assert.equal(inaccessible.file.uri, one.uri);
+    sourceUnavailable = false;
+    assert.equal((await readQueue(inaccessible)).error, undefined);
   } finally {
     mock.restoreAll();
   }

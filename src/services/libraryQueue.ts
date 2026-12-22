@@ -16,6 +16,7 @@ export interface UploadProgress {
   speed: number;
 }
 export interface QueueStatus {
+  sourceUnavailable?: boolean;
   uploadedAt?: number;
   uploadBatch?: string;
   generation?: number;
@@ -279,7 +280,9 @@ function fromNative(job: Transfer, s: QueueStatus): Transfer {
       ? s.uploadedAt ?? (job.file.id === s.version ? job.uploadedAt : undefined)
       : undefined,
     generation: s.generation,
-    error: undefined,
+    error: s.state === "failed" && s.sourceUnavailable
+      ? "Android couldn’t open the original file. Restore access to it, then tap Retry."
+      : undefined,
     speed: s.verifying || s.waitingFor ? 0 : s.speed,
     waitingFor: s.state === "running" ? s.waitingFor : undefined,
     transferredBytes: s.done,

@@ -131,8 +131,13 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 if (cm?.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)!=true)
                     return Result.retry()
             }
-            if (credentials(if (uploading) "status" else "read") == null)
+            if (credentials(if (uploading) "status" else "read") == null) {
+                if (uploading && !job.optBoolean("waitingSession"))
+                    Transfers.checkpoint(c, id, job.put("waitingSession", true))
                 return Result.retry()
+            }
+            if (uploading && job.optBoolean("waitingSession") &&
+                !Transfers.checkpoint(c, id, job.put("waitingSession", false))) return Result.success()
             job.remove("storageLimit")
             if (job.remove("storageRetry") != null && !Transfers.checkpoint(c,id,job)) return Result.success()
             Transfers.notifyProgress(c, id, generation, job.getLong("done"))
@@ -240,7 +245,15 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 source.getLong("total") to source.getString("sha256")
             } else {
                 val source = Uri.parse(job.getString("source"))
-                digest(requireNotNull(c.contentResolver.openInputStream(source)))
+                try {
+                    digest(c.contentResolver.openInputStream(source) ?: throw java.io.FileNotFoundException())
+                } catch (failure: Exception) {
+                    // A missing picker cache file or revoked URI grant must not
+                    // hold a slot through eight retries ahead of readable files.
+                    if (!sourceUnavailable(job, failure)) throw failure
+                    job.put("state", "failed").put("sourceUnavailable", true)
+                    return
+                }
             }
             val fields = JSONObject().put("total",total).put("sha256",sha).put("protocol","staged-v1")
             for (k in listOf("parent","name","kind","partSize","segment")) fields.put(k,job.get(k))
