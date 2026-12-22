@@ -189,6 +189,33 @@ export function signStaged(Key:string, ContentLength:number, expiresIn:number) {
   if (!stagedPath.test(Key)) throw Error("Invalid staging key");
   return getSignedUrl(client,new PutObjectCommand({Bucket,Key,ContentLength}),{expiresIn});
 }
+export function signStagedRead(Key:string) {
+  if (!stagedPath.test(Key)) throw Error("Invalid staging key");
+  return getSignedUrl(client,new GetObjectCommand({Bucket,Key}),{expiresIn:180});
+}
+
+// Only the service can write the final key. A retry after a lost commit
+// must recover the same verified source, even if the PUT URL was reused.
+export async function publishSingle(Key:string,owner:string,id:string,size:number,sourceVersion:string) {
+  if (!sourceVersion || Key!==owner+"/.projectcloud/uploads/"+id || !internalKey.test(Key))
+    throw Error("Invalid single-part destination");
+  const source=stagedKey(owner,id,1);
+  const receipt=async()=>{
+    const head=await client.send(new HeadObjectCommand({Bucket,Key}));
+    if (!head.VersionId || head.ContentLength!==size || head.Metadata?.["cloud-version"]!==id ||
+        head.Metadata?.["staged-version"]!==sourceVersion) throw Error("Single-part receipt mismatch");
+    return head.VersionId;
+  };
+  try { return await receipt(); }
+  catch (e) { if ((e as {$metadata?:{httpStatusCode:number}}).$metadata?.httpStatusCode!==404) throw e; }
+  const copy=await client.send(new CopyObjectCommand({Bucket,Key,ServerSideEncryption:"AES256",
+    CopySource:Bucket+"/"+source+"?versionId="+encodeURIComponent(sourceVersion),
+    MetadataDirective:"REPLACE",ContentType:"application/octet-stream",
+    Metadata:{"cloud-version":id,"staged-version":sourceVersion}}));
+  const version=await receipt();
+  if (copy.VersionId && copy.VersionId!==version) throw Error("Unexpected copy version");
+  return version;
+}
 export async function stagedVersion(Key:string,size:number) {
   if (!stagedPath.test(Key)) throw Error("Invalid staging key");
   const head=await client.send(new HeadObjectCommand({Bucket,Key}));

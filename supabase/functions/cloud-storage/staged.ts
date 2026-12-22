@@ -11,13 +11,21 @@ type FileLayout = ReturnType<typeof layout>;
 export async function stagedRequest(tx:Tx,r:postgres.Row,upload:postgres.Row,f:FileLayout,
   action:string,number:number,ttl:number,key:()=>Promise<string>) {
   const id=f.version;
+  // Preserve the original assembly path for existing multipart sessions.
+  const single=f.count===1 && !r.multipart_id && r.object_key===f.owner+"/.projectcloud/uploads/"+id;
   if (action==="list") {
     const parts=Array.from({length:upload.checked_parts},(_,i)=>i+1);
     return {parts,done:Math.min(f.total,parts.length*f.partSize)};
   }
   if (action==="stage") {
-    if (upload.checked_parts!==f.count || upload.digest!==r.source_sha256 || !r.multipart_id) throw Error("Verification incomplete");
-    let version=await b2.existing(r.object_key,id,f.storedBytes);
+    if (upload.checked_parts!==f.count || !upload.digest || upload.digest!==r.source_sha256 ||
+        (!single && !r.multipart_id)) throw Error("Verification incomplete");
+    let version:string|null;
+    if (single) {
+      const [part]=await tx`select temp_key,source_version from cloud_private.staged_parts where transfer_id=${id} and part_no=1`;
+      if (part?.temp_key!==b2.stagedKey(f.owner,id,1) || !part.source_version) throw Error("Missing verified source");
+      version=await b2.publishSingle(r.object_key,f.owner,id,f.storedBytes,part.source_version);
+    } else version=await b2.existing(r.object_key,id,f.storedBytes);
     if (!version) {
       const rows=await tx`select part_no,copied_etag from cloud_private.staged_parts where transfer_id=${id} order by part_no`;
       const receipts=await b2.parts(r.object_key,r.multipart_id);
@@ -47,14 +55,20 @@ export async function stagedRequest(tx:Tx,r:postgres.Row,upload:postgres.Row,f:F
   }
   const [leased]=await tx`select temp_key from cloud_private.staged_parts where transfer_id=${id} and part_no=${number}`;
   if (leased?.temp_key!==temp) throw Error("Missing staging lease");
-  const pinned=await b2.stagedVersion(temp,size);
-  const body=await fetch(await b2.signRead(temp,pinned,180),{redirect:"error",signal:AbortSignal.timeout(90000)});
+  // For a single part the GET itself identifies the immutable bytes we check.
+  const prior=single?null:await b2.stagedVersion(temp,size);
+  const url=prior?await b2.signRead(temp,prior,180):await b2.signStagedRead(temp);
+  const body=await fetch(url,{redirect:"error",signal:AbortSignal.timeout(90000)});
   if (!body.ok) {
     const detail = body.status === 403 ? await body.text().catch(() => "") : "";
     if (!body.bodyUsed) await body.body?.cancel();
     throw new ProviderFailure(body.status, detail);
   }
-  if (!body.body || Number(body.headers.get("content-length"))!==size) throw Error("Unreadable staging version");
+  const pinned=prior??body.headers.get("x-amz-version-id");
+  if (!pinned || pinned==="null" || !body.body || Number(body.headers.get("content-length"))!==size) {
+    await body.body?.cancel();
+    throw Error("Unreadable staging version");
+  }
   const sha=new SHA256();
   if (upload.hash_state) sha.restoreState({state:Int32Array.from(upload.hash_state),bytesHashed:(number-1)*f.partSize,bufferLength:0,buffer:undefined});
   let mime=upload.mime;
@@ -69,9 +83,12 @@ export async function stagedRequest(tx:Tx,r:postgres.Row,upload:postgres.Row,f:F
     if (last && digest!==r.source_sha256) throw Error("Source digest mismatch");
     const checkpoint=last?null:sha.saveState();
     if (checkpoint?.bufferLength) throw Error("Unaligned part boundary");
-    const multipart=r.multipart_id??await b2.initiate(r.object_key,id);
-    const etag=await b2.copyStaged(r.object_key,multipart,number,temp,pinned);
-    if (!r.multipart_id) await tx`update cloud_private.uploads set multipart_id=${multipart} where transfer_id=${id}`;
+    let etag:string|null=null;
+    if (!single) {
+      const multipart=r.multipart_id??await b2.initiate(r.object_key,id);
+      etag=await b2.copyStaged(r.object_key,multipart,number,temp,pinned);
+      if (!r.multipart_id) await tx`update cloud_private.uploads set multipart_id=${multipart} where transfer_id=${id}`;
+    }
     await tx`update cloud_private.staged_parts set copied_etag=${etag},source_version=${pinned} where transfer_id=${id} and part_no=${number}`;
     await tx`update cloud_private.staged_uploads set hash_state=${checkpoint?Array.from(checkpoint.state):null},
       digest=${digest},mime=${mime},checked_parts=${number} where transfer_id=${id}`;
