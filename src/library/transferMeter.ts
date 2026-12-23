@@ -31,7 +31,10 @@ export class TransferMeter {
     const current = sent(job);
     const size = job.file.size || previous.file.size;
     const done = Math.min(size, Math.max(before, current));
-    if (previous.status === "Running") this.advanced += Math.max(0, done - before);
+    // A completion or deduplication event may fill the entire remainder without a network write.
+    if (previous.status === "Running" && job.status === "Running" && !job.alreadyBackedUp && !job.verifying) {
+      this.advanced += Math.max(0, done - before);
+    }
     const verifying = job.status === "Running" && !!(job.verifying || previous.verifying);
     if (done === current && size === job.file.size && verifying === !!job.verifying) return job;
     return {
@@ -85,7 +88,19 @@ export class TransferMeter {
       while (this.history.length > 1 && now - this.history[1].time >= windowMs) this.history.shift();
       const first = this.history[0];
       const elapsed = now - first.time;
-      this.rate = elapsed >= warmupMs ? (this.advanced - first.bytes) * 1000 / elapsed : 0;
+      let peak = 0, second = 0, peakMs = 0;
+      for (let i = 1; i < this.history.length; i++) {
+        const prev = this.history[i - 1], next = this.history[i];
+        const duration = next.time - prev.time;
+        const rate = (next.bytes - prev.bytes) * 1000 / duration;
+        if (rate > peak) {
+          second = peak;
+          peak = rate;
+          peakMs = duration;
+        } else second = Math.max(second, rate);
+      }
+      const excess = second > 0 && peak > 2 * second ? (peak - second) * peakMs / 1000 : 0;
+      this.rate = elapsed >= warmupMs ? Math.max(0, (this.advanced - first.bytes - excess) * 1000 / elapsed) : 0;
       this.dirty = true;
     }
     if (!this.dirty) return;

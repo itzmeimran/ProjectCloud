@@ -20,8 +20,7 @@ internal object TransferNotifications {
     private const val ID = 1
     const val SERVICE_ID = 7401
     private fun speed(context:Context,account:String):String {
-        val sample=UploadNetworks.traffic.snapshot(account,SystemClock.elapsedRealtime())
-        val bytes=((sample.getValue("wifi")+sample.getValue("mobile")+sample.getValue("other"))/5).toLong()
+        val bytes = UploadNetworks.traffic.speed(account, SystemClock.elapsedRealtime()).toLong()
         return if(bytes>0) " · "+android.text.format.Formatter.formatShortFileSize(context,bytes)+"/s" else ""
     }
     private const val SUMMARY = "queue"

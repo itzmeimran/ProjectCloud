@@ -61,7 +61,7 @@ test("new jobs, stale events, completion and a fresh retry have independent base
   meter.sample({ ...sample("a", 10, 10), generation: 2 });
   assert.equal(meter.read(3000, true)!.speed, 0);
   meter.sync([{ ...original, status: "Complete" }, upload("b", 1000, 900)]);
-  assert.equal(meter.read(4000, true)!.speed, MB);
+  assert.equal(meter.read(4000, true)!.speed, 0);
   meter.sync([{ ...upload("b", 1000), generation: 2 }]);
   meter.sample(sample("b", 1000, 950));
   const retry = meter.read(5000, true)!;
@@ -80,4 +80,18 @@ test("batch percent weights bytes and reserves completion for verification", () 
   assert.equal(aggregate([...photos, {...upload("a", 5), verifying:true}]).percent, 99);
   assert.equal(aggregate(photos).percent, 100);
   assert.equal(aggregate([upload("a", 10, 5), {...upload("b", 30), status:"Cancelled"}]).percent, 50);
+});
+
+test("an isolated buffer flush is smoothed but sustained faster uploads register", () => {
+  const meter = new TransferMeter("test");
+  meter.sync([upload("video", 1000)]);
+  meter.read(0, true);
+  let sentMB = 0;
+  for (let i = 1; i <= 20; i++) {
+    sentMB += i === 6 || i > 10 ? 30 : 3;
+    meter.sample(sample("video", 1000, sentMB));
+    const result = meter.read(i * 1000, true)!;
+    if (i >= 3 && i <= 10) assert.equal(result.speed, 3 * MB);
+    if (i === 20) assert.equal(result.speed, 30 * MB);
+  }
 });

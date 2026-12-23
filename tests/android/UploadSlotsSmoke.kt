@@ -94,6 +94,15 @@ fun main() {
         } else check(id == null)
     }
     check(mixed.remaining == 5000 && mixed.active == 2)
+    val rates = UploadTraffic()
+    for (second in 0L..9L) {
+        rates.record("meter", UploadTraffic.Route.WIFI, if (second == 6L) 30_000_000 else 3_000_000, second * 1000)
+        if (second < 3) check(rates.speed("meter", second * 1000) == 0.0)
+    }
+    check(rates.speed("meter", 10_000) == 3_000_000.0)
+    for (second in 10L..19L) rates.record("meter", UploadTraffic.Route.MOBILE, 30_000_000, second * 1000)
+    check(rates.speed("meter", 20_000) == 30_000_000.0)
+    check(rates.speed("meter", 25_000) == 0.0)
     val traffic = UploadTraffic()
     traffic.record("a", UploadTraffic.Route.WIFI, 500, 1000)
     traffic.record("a", UploadTraffic.Route.MOBILE, 200, 1150)

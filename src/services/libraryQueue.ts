@@ -53,6 +53,7 @@ export interface QueueStatus {
   speed?: number;
 }
 export interface UploadActivity {
+  bytesPerSecond?: number;
   sharedSeconds: number;
   wifi: number;
   mobile: number;

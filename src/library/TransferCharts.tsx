@@ -1,38 +1,22 @@
-import React, { useEffect, useRef, useState } from "react";
-import { View } from "react-native";
-import { useIsFocused } from "@react-navigation/native";
-import Svg, { Polyline } from "react-native-svg";
-import { Label, layout, useColors } from "../ui";
+import React, { useEffect, useState } from "react";
+import { Text, View } from "react-native";
+import { Gauge } from "lucide-react-native";
+import { fonts, Label, layout, typeSize, useColors } from "../ui";
 import { formatSize } from "./model";
 import { clock } from "../media/videoTime";
 
-export function SpeedGraph({ rate, title }: { rate: number; title: string }) {
+export function SpeedMeter({ rate }: { rate: number }) {
   const c = useColors();
-  const focused = useIsFocused();
-  const next = useRef(rate);
-  const [history, setHistory] = useState<number[]>([]);
-  useEffect(() => { next.current = rate; }, [rate]);
-  useEffect(() => {
-    if (!focused) return;
-    const timer = setInterval(() => {
-      const value = Math.max(0, next.current || 0);
-      setHistory(previous => [...previous.slice(-29), value]);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [focused]);
-  const peak = Math.max(1, ...history);
-  const points = history.map((value, i) => [(30 - history.length + i) * 10, 34 - value / peak * 29].join(",")).join(" ");
-  return <View style={{ gap: 4 }}>
-    <View style={[layout.row, { justifyContent: "space-between" }]}>
-      <Label muted size={12}>{title} · 30s</Label>
-      <Label strong size={12}>{formatSize(Math.round(rate || 0))}/s</Label>
+  const value = formatSize(Math.round(rate)) + "/s";
+  return (
+    <View accessible accessibilityLabel={"Transfer speed " + value}
+      style={[layout.row, { gap: 5, maxWidth: "48%", borderRadius: 12, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: c.tint }]}>
+      <Gauge size={14} color={c.accent} />
+      <Text style={{ color: c.accent, flexShrink: 1, fontFamily: fonts.bold, fontSize: typeSize(12), fontVariant: ["tabular-nums"] }}>
+        {value}
+      </Text>
     </View>
-    <View style={{ backgroundColor: c.tint, borderRadius: 10, overflow: "hidden" }}>
-      <Svg width="100%" height={40} viewBox="0 0 290 40" preserveAspectRatio="none">
-        {history.length > 1 && <Polyline points={points} stroke={c.accent} strokeWidth={2} strokeLinejoin="round" fill="none" />}
-      </Svg>
-    </View>
-  </View>;
+  );
 }
 
 export function NetworkSplit({ wifi, mobile, other }: { wifi: number; mobile: number; other: number }) {

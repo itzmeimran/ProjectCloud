@@ -173,7 +173,7 @@ class PartTransport(private val context: android.content.Context) {
         }
     }
 
-    fun download(spec: PartSpec, dek: String, signed: String, stage: File) {
+    fun download(spec: PartSpec, dek: String, signed: String, stage: File, received: (Int) -> Unit) {
         val frame = part(spec, dek)
         val request = connection(signed, spec)
         try {
@@ -186,7 +186,12 @@ class PartTransport(private val context: android.content.Context) {
             FileOutputStream(stage, true).use { output ->
                 check(output.channel.size() >= frame.offset)
                 output.channel.truncate(frame.offset)
-                frame.decrypt(request.inputStream, output)
+                val input = object : java.io.FilterInputStream(request.inputStream) {
+                    override fun read(): Int = super.read().also { if (it >= 0) received(1) }
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                        super.read(buffer, offset, length).also { if (it > 0) received(it) }
+                }
+                frame.decrypt(input, output)
                 output.fd.sync()
             }
         } finally {

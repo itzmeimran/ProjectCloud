@@ -1,4 +1,4 @@
-import { NetworkSplit, RetryCountdown, SpeedGraph } from "./TransferCharts";
+import { NetworkSplit, RetryCountdown, SpeedMeter } from "./TransferCharts";
 import { useConfirmation } from "../ConfirmationSheet";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -53,36 +53,31 @@ function bytes(n: number) {
     ["B", "KB", "MB", "GB", "TB"][i]
   );
 }
-function UploadConnections({ account, compact }: { account: string; compact?: boolean }) {
+function useUploadActivity(account?: string) {
   const focused = useIsFocused();
-  const c = useColors();
   const [activity, setActivity] = useState<UploadActivity>();
   useEffect(() => {
-    if (!focused) return;
+    if (!focused || !account) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
+    async function refresh(account: string) {
       const request = readUploadActivity(account);
       if (!request) return;
       const sample = await request.catch(() => undefined);
       if (stopped) return;
       setActivity(sample);
-      timer = setTimeout(refresh, 1000);
+      timer = setTimeout(() => refresh(account), 1000);
     }
-    void refresh();
+    void refresh(account);
     return () => { stopped = true; clearTimeout(timer); };
   }, [focused, account]);
-  if (!activity || !focused) return null;
+  return focused && account ? activity : undefined;
+}
+
+function UploadConnections({ activity }: { activity?: UploadActivity }) {
+  const c = useColors();
+  if (!activity) return null;
   const { wifi, mobile, other, photos, photoLimit, others, otherLimit } = activity;
-  if (compact) return (
-    <View style={[layout.row, { gap: 7, flexWrap: "wrap" }]}>
-      <Upload size={14} color={c.accent} />
-      <Label strong size={12}>{bytes(Math.round((wifi + mobile + other) / 5))}/s</Label>
-      {wifi > 0 && <Wifi size={15} color={c.accent} />}
-      {mobile > 0 && <Signal size={15} color={c.accent} />}
-      <Label muted size={12}>{[wifi && "Wi-Fi", mobile && "Mobile", other && "Default"].filter(Boolean).join(" + ") || "No recent traffic"}</Label>
-    </View>
-  );
   function network(title: string, Icon: typeof Wifi, amount: number) {
     return (
       <View style={{ flex: 1, gap: 4 }}>
@@ -241,14 +236,14 @@ function Progress({
   dashboard,
   reduce,
   single,
-  graph,
+  networkRate,
 }: {
   jobs: Transfer[];
   detail?: string;
   dashboard?: boolean;
   reduce: boolean;
   single?: boolean;
-  graph?: boolean;
+  networkRate?: number;
 }) {
   const account = useWorkspace(state => state.mediaAccount);
   const meter = useMemo(() => new TransferMeter(account), [account]);
@@ -273,7 +268,7 @@ function Progress({
   const c = useColors(),
     { total, done, status, percent, remaining, calculating } = aggregate(jobs);
   const speed = single && jobs[0].direction === "Download"
-    ? jobs[0].speed ?? 0 : reading?.speed ?? 0;
+    ? jobs[0].speed ?? 0 : networkRate ?? reading?.speed ?? 0;
   const active = status === "Running",
     dark = c.card !== "#ffffff",
     label =
@@ -316,9 +311,8 @@ function Progress({
   const amount = <Label muted size={12}>{bytes(done)} of {bytes(total)} {label}</Label>;
   const finalizing = transferring && !calculating && total > 0 && !remaining;
   const title = verifying ? "Verifying upload" : finalizing ? "Finalizing transfer" : waiting ?? (active ? activity : status);
-  const timing = transferring && !finalizing && speed > 0
-    ? [!dashboard && bytes(Math.round(speed)) + "/s", !calculating && remaining > 0 && timeLeft(remaining, speed)].filter(Boolean).join(" · ")
-    : undefined;
+  const showSpeed = transferring && !finalizing && speed > 0;
+  const timing = showSpeed && !calculating && remaining > 0 ? timeLeft(remaining, speed) : undefined;
   return (
     <View style={{ gap: dashboard ? 6 : 8 }}>
       <View style={[layout.row, { gap: 6 }]}>
@@ -328,11 +322,15 @@ function Progress({
         <Label strong size={12}>{calculating ? "Calculating…" : pct + "%"}</Label>
       </View>
       {!calculating && bar}
-      {graph && transferring && <SpeedGraph rate={speed} title="Upload speed" />}
-      <View style={[layout.row, { flexWrap: "wrap", justifyContent: "space-between", gap: 5 }]}>
-        {!calculating && amount}
-        {!!timing && <Label muted size={12}>{timing}</Label>}
-      </View>
+      {(!calculating || showSpeed) && (
+        <View style={[layout.row, { gap: 8 }]}>
+          <View style={{ flex: 1, gap: 3 }}>
+            {!calculating && amount}
+            {!!timing && <Label muted size={12}>{timing}</Label>}
+          </View>
+          {showSpeed && <SpeedMeter rate={speed} />}
+        </View>
+      )}
       {verifying && !dashboard && <Label muted size={12}>Files appear when verification finishes.</Label>}
     </View>
   );
@@ -347,6 +345,7 @@ export function LatestUpload({ open }: { open: () => void }) {
   const [hidden,hide]=useState<string>();
   const current = overall.batch.find(j => j.status === "Running" || j.status === "Paused" || j.status === "Cancelling");
   const batch = current?.session ?? current?.id;
+  const traffic = useUploadActivity(overall.active && hidden !== batch ? account : undefined);
   if (!overall.active || hidden === batch) return null;
   return (
     <ButtonSurface
@@ -360,8 +359,7 @@ export function LatestUpload({ open }: { open: () => void }) {
         <Label muted size={12}>{overall.completed} of {overall.total} done</Label>
         <Action small plain iconOnly title="Hide upload progress" icon={X} onPress={()=>hide(batch)}/>
       </View>
-      <Progress jobs={overall.batch} dashboard reduce={reduce} />
-      {account && overall.batch.some(j => j.status === "Running") && <UploadConnections key={account} compact account={account} />}
+      <Progress networkRate={traffic?.bytesPerSecond} jobs={overall.batch} dashboard reduce={reduce} />
     </ButtonSurface>
   );
 }
@@ -392,6 +390,8 @@ function UploadProgressCard({ overall, reduce, busy, children }: {
   children: React.ReactNode;
 }) {
   const c = useColors();
+  const account = useWorkspace(state => state.mediaAccount);
+  const traffic = useUploadActivity(account);
   const [expandedProgress, setExpandedProgress] = useState(false);
   return (
     <TransferCard>
@@ -401,8 +401,8 @@ function UploadProgressCard({ overall, reduce, busy, children }: {
           {overall.completed} of {overall.total} done
         </Text>
       </View>
-      <Progress graph={expandedProgress} jobs={overall.batch} reduce={reduce} />
-      {expandedProgress && children}
+      <Progress networkRate={traffic?.bytesPerSecond} jobs={overall.batch} reduce={reduce} />
+      {expandedProgress && <><UploadConnections activity={traffic} />{children}</>}
       {!!busy && <Label muted size={12}>Updating uploads…</Label>}
       <ButtonSurface accessibilityRole="button" accessibilityState={{ expanded: expandedProgress }}
         onPress={() => setExpandedProgress(value => !value)}
@@ -464,7 +464,6 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
   const totals=useMemo(()=>({...historyTotals(visible),last:latestSummary(visible)}),[visible]);
   const data = useMemo(() => transferRows(visible, expanded, tab !== "Active", columns),
     [visible, expanded, tab, columns]);
-  const downloads = visible.filter(job => job.direction === "Download" && job.status === "Running");
   async function promote(job: Transfer) {
     if (!account) return;
     const priorityAt = await prioritizeUpload(account, job.id);
@@ -577,13 +576,9 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
               <Label muted size={13}>Last 7 days · {totals.seven.count} files · {formatSize(totals.seven.bytes)}</Label>
             </TransferCard>}
             {tab === "Failed" && account && <RecoverUploads key={account} account={account} />}
-            {tab === "Active" && downloads.length > 0 && <TransferCard>
-              <SpeedGraph title="Download speed" rate={downloads.reduce((sum, job) => sum + (job.speed ?? 0), 0)} />
-            </TransferCard>}
             {showProgress && (
               <UploadProgressCard overall={overall} reduce={reduce} busy={!!busy}>
                 {!!overall.details && <Label muted size={13}>{overall.details}</Label>}
-                {account && <UploadConnections key={account} account={account} />}
                 {batches.map(({ key, rows, running, paused }) => (
                   <View key={key} style={{ gap: 8, borderTopWidth: 1, borderColor: c.line, paddingTop: 12 }}>
                     <Label strong size={13} lines={1}>

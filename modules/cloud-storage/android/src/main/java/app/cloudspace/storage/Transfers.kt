@@ -64,6 +64,7 @@ object Transfers {
 
     @Synchronized internal fun acquire(id: String) = running.add(id)
     private data class Sample(val generation: Int, val done: Long, val speed: Long, val updatedAt: Long)
+    internal val downloadTraffic = UploadTraffic()
     private val progress = mutableMapOf<String, Sample>()
 
     @Volatile internal var onUploadProgress: ((Map<String, Any>) -> Unit)? = null
@@ -299,7 +300,9 @@ object Transfers {
 
     @Synchronized fun uploadActivity(c: Context, account: String): Map<String, Double> {
         val slots = uploads(c, account)
-        return UploadNetworks.traffic.snapshot(account, android.os.SystemClock.elapsedRealtime()) + mapOf(
+        val now = SystemClock.elapsedRealtime()
+        return UploadNetworks.traffic.snapshot(account, now) + mapOf(
+            "bytesPerSecond" to UploadNetworks.traffic.speed(account, now),
             "photos" to slots.photoCount.toDouble(), "photoLimit" to photoUploadSlots.toDouble(),
             "others" to slots.otherCount.toDouble(), "otherLimit" to otherLimit(c, account).toDouble())
     }
@@ -525,6 +528,9 @@ object Transfers {
             }
             if (bytes != null && bytes > job.optLong("done")) job.put("done", bytes)
             if (job.optLong("total") == 0L && job.has("displaySize")) job.put("total", job.optLong("displaySize"))
+        }
+        if (job.optString("direction") == "download" && job.optString("state") == "running") {
+            job.put("speed", downloadTraffic.speed(id + ":" + job.getInt("generation"), SystemClock.elapsedRealtime()))
         }
         // Report current constraints without persisting stale connectivity across restarts.
         if (job.getString("state") == "running") {

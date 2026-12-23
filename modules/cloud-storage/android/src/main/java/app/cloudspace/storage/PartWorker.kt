@@ -468,7 +468,10 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         }
         val start = SystemClock.elapsedRealtime()
         check(current())
-        transport.download(spec,lease.getString("dek"),lease.getString("url"),stage)
+        val meterKey = "$id:$generation"
+        transport.download(spec,lease.getString("dek"),lease.getString("url"),stage) { count ->
+            Transfers.downloadTraffic.record(meterKey, UploadTraffic.Route.OTHER, count, SystemClock.elapsedRealtime())
+        }
         if (member < 0) job.put("total",spec.total)
         progress(spec,start)
     }
