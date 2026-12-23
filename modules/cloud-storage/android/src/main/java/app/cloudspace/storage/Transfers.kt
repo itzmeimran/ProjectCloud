@@ -98,13 +98,28 @@ object Transfers {
 
     private fun policies(c: Context) = c.getSharedPreferences("transfer-network", Context.MODE_PRIVATE)
 
-    @Synchronized fun setWifiOnly(c: Context, account: String, wifi: Boolean) {
-        policies(c).edit().putBoolean(account, wifi).apply()
+    fun multipath(c: Context, account: String) = policies(c).getBoolean("combine:$account", false)
+
+    @Synchronized fun setWifiOnly(c: Context, account: String, wifi: Boolean, combine: Boolean = false,
+                                 charging: Boolean? = null) {
+        val prefs = policies(c)
+        val dual = combine && !wifi
+        val changed = dual != multipath(c, account)
+        val editor = prefs.edit().putBoolean(account, wifi).putBoolean("combine:$account", dual)
+        if (charging != null) editor.putBoolean("charging:$account", charging)
+        editor.apply()
         for (dir in File(c.noBackupFilesDir, "transfers").listFiles().orEmpty()) {
             val job = runCatching { read(c, dir.name) }.getOrNull() ?: continue
-            if (job.optString("account") != account || job.getBoolean("wifi") == wifi) continue
+            if (job.optString("account") != account) continue
             val state = job.getString("state")
             if (state !in listOf("running", "paused", "failed")) continue
+            // Waiting uploads have no WorkRequest. Apply policy when admitted
+            // instead of rewriting thousands of records under the queue lock.
+            if (job.optBoolean("queued")) continue
+            val updateCharging = charging != null && job.has("backupVersion") && job.optBoolean("requiresCharging") != charging
+            val restart = changed && state == "running" && !job.optBoolean("queued") && job.optString("direction") == "upload"
+            if (job.getBoolean("wifi") == wifi && !updateCharging && !restart) continue
+            if (updateCharging) job.put("requiresCharging", charging)
             job.put("wifi", wifi)
             if (state == "running") job.put("generation", job.getInt("generation") + 1)
             save(c, dir.name, job)
@@ -203,6 +218,10 @@ object Transfers {
             val id = index.next(photoUploadSlots, limit) ?: break
             val job = read(c, id)
             check(job.getString("account") == account && job.optBoolean("queued"))
+            val prefs = policies(c)
+            job.put("wifi", prefs.getBoolean(account, job.getBoolean("wifi")))
+            if (job.has("backupVersion")) job.put("requiresCharging",
+                prefs.getBoolean("charging:$account", job.optBoolean("requiresCharging")))
             job.put("queued", false).put("waitingSession", false)
             job.remove("rearmed")
             save(c, id, job)
@@ -308,7 +327,7 @@ object Transfers {
                 val size = input.optLong("size")
                 if (size > 0) job.put("total", size)
                 if (interrupted) job.put("state", "failed").put("sourceUnavailable", true)
-                else if (!tree) {
+                else if (!tree && !(job.has("backupVersion") && DeviceMedia.isLibrarySource(source))) {
                     try {
                         stageSource(c, id, job, source, size)
                     } catch (failure: Exception) {
@@ -337,6 +356,8 @@ object Transfers {
                 error("Unlock the original account to continue.")
             }
             job.put("wifi", policies(c).getBoolean(account, job.getBoolean("wifi")))
+            if (job.has("backupVersion")) job.put("requiresCharging",
+                policies(c).getBoolean("charging:$account", job.optBoolean("requiresCharging")))
             save(c,id,job)
             if (job.getString("state") == "failed") return id
             if (direction == "upload") {
@@ -405,6 +426,7 @@ object Transfers {
                 job.getBoolean("wifi") && (!network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                     !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) ->
                     job.put("waitingFor", "wifi")
+                job.optBoolean("waitingMatch") -> job.put("waitingFor", "match")
                 job.optBoolean("storageLimit") -> job.put("waitingFor", "limit")
                 job.optBoolean("storageRetry") -> job.put("waitingFor", "storage")
             }

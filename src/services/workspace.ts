@@ -1,7 +1,7 @@
 import { startOfWeekWindow, type Notice } from "./activity";
 import { withPlaybackPosition } from "../media/playbackPosition";
 import { applyBatchChanges, uploadSession, type BatchAction } from "../library/uploadProgress";
-import { observeUploadProgress, setTransferConcurrency, setTransferWifiOnly, setUploadNotifications, enqueueCopies, enqueueDownloads, restoreQueue, enqueue, readQueueBatch, readQueue, controlQueue, controlUploads, reconnectUpload } from "./libraryQueue";
+import { observeUploadProgress, setTransferConcurrency, setTransferPolicy, setUploadNotifications, enqueueCopies, enqueueDownloads, restoreQueue, enqueue, readQueueBatch, readQueue, controlQueue, controlUploads, reconnectUpload } from "./libraryQueue";
 import * as library from "./library";
 import { downloadPlan } from "../library/downloadPlan";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
@@ -25,10 +25,12 @@ export const networkWaitLabels = {
   charging: "Waiting for charging",
   wifi: "Waiting for unmetered Wi-Fi",
   network: "Waiting for a connection",
+  match: "Waiting for an identical upload to finish",
   storage: "Storage request failed · Retrying automatically",
   limit: "Cloud service limit reached · Retrying every 15 minutes",
 };
 export interface Transfer {
+  alreadyBackedUp?: boolean;
   hasSnapshot?: boolean;
   hasDigest?: boolean;
   selection?: string;
@@ -336,7 +338,7 @@ function scheduleThumbnails(account: string, jobs: Iterable<Transfer>) {
   const all = useWorkspace.getState().jobs;
   const busy = all.some(job => job.direction === "Upload" && job.status === "Running" && !job.verifying);
   for (const job of jobs) {
-    if (job.direction !== "Upload" || job.status !== "Complete" || job.thumbnailVersion === job.file.id) continue;
+    if (job.direction !== "Upload" || job.status !== "Complete" || job.alreadyBackedUp || job.thumbnailVersion === job.file.id) continue;
     if (busy) deferredThumbnails.add(job.id);
     else publishCompletedThumbnail(account, job);
   }
@@ -390,7 +392,7 @@ export async function recoverTransfers(account: string) {
   if (owner !== account) return;
   const before = useWorkspace.getState().jobs;
   await setUploadNotifications(account, useWorkspace.getState().prefs["Upload notifications"] !== false);
-  await setTransferWifiOnly(account, !!useWorkspace.getState().prefs["Wi-Fi only"]);
+  await setTransferPolicy(account, useWorkspace.getState().prefs);
   const recovered = await restoreQueue(account, before);
   if (ticket !== generation || owner !== account) return;
   const previous = new Map(before.map(job => [job.id, job]));
@@ -500,8 +502,9 @@ export const workspace: WorkspaceService = {
       modesVersion++;
       modesReadAt = Date.now();
     }
-    if (values.prefs && values.prefs["Wi-Fi only"] !== useWorkspace.getState().prefs["Wi-Fi only"]) {
-      await setTransferWifiOnly(owner, !!values.prefs["Wi-Fi only"]);
+    const prefs = values.prefs;
+    if (prefs && ["Wi-Fi only", "Multipath", "Only while charging"].some(key => prefs[key] !== useWorkspace.getState().prefs[key])) {
+      await setTransferPolicy(account, prefs);
     }
     if (values.prefs && values.prefs["Upload notifications"] !== useWorkspace.getState().prefs["Upload notifications"]) {
       await setUploadNotifications(account, values.prefs["Upload notifications"] !== false);
@@ -518,6 +521,7 @@ export const workspace: WorkspaceService = {
     const session = direction === "Upload" ? uploadSession(useWorkspace.getState().jobs, files[0]?.id) : undefined;
     const ticket = generation;
     const accepted: Transfer[] = [];
+    const policy = useWorkspace.getState().prefs;
     let count = 0;
     // Native enqueue durably saves each file. Batch the secondary UI cache writes.
     async function flush() {
@@ -533,7 +537,8 @@ export const workspace: WorkspaceService = {
     async function remember(job: Transfer) {
       if (owner !== account || generation !== ticket) throw Error("Account changed.");
       accepted.push({ ...job, session });
-      if (accepted.length >= 25) await flush();
+      if (job.file.backupVersion && useWorkspace.getState().prefs !== policy) throw Error("Backup settings changed.");
+      if (accepted.length >= (job.file.backupVersion ? 100 : 25)) await flush();
     }
     try {
       const wifi = !!useWorkspace.getState().prefs["Wi-Fi only"];

@@ -1,10 +1,10 @@
 import React from "react";
 import { Linking, Platform, StyleSheet, Switch, Text, View } from "react-native";
-import { Check } from "lucide-react-native";
+import { Check, Images, Settings } from "lucide-react-native";
 import type { Props } from "../routes";
-import { connectGalleryFolder, supportsGalleryFolders } from "../services/galleryBackup";
+import { mediaAccess, useBackupStatus } from "../services/galleryBackup";
 import { useWorkspace, workspace } from "../services/workspace";
-import { brand, ButtonSurface, fonts, Label, report, typeSize, useColors } from "../ui";
+import { Action, brand, ButtonSurface, fonts, Label, report, typeSize, useColors } from "../ui";
 import { ProfilePage } from "./ProfilePage";
 
 export function ProfilePreferences({ page, navigation }: {
@@ -16,22 +16,41 @@ export function ProfilePreferences({ page, navigation }: {
   const theme = useWorkspace(s => s.theme);
   const prefs = useWorkspace(s => s.prefs);
   const outline = [styles.button, { backgroundColor: c.card, borderColor: c.line }];
+  const account = useWorkspace(s => s.mediaAccount);
+  const folders = useWorkspace(s => s.galleryFolders);
+  const status = useBackupStatus(s => s.account === account ? s.message : "");
+  const legacy = !prefs["Device media"] && folders.length > 0;
+  const enabled = !!prefs["Automatic backup"];
+  const videos = prefs["Include videos"] ?? !legacy;
+  const [saving, setSaving] = React.useState(false);
 
   async function updatePreference(key: string, next: boolean) {
-    const state = useWorkspace.getState();
-    if (key === "Automatic backup" && next && supportsGalleryFolders && !state.galleryFolders.length) {
-      await connectGalleryFolder();
-      const current = useWorkspace.getState();
-      if (current.mediaAccount !== state.mediaAccount || current.locked || !current.galleryFolders.length) return;
+    if (saving) return;
+    setSaving(true);
+    try {
+      const updated = { ...prefs, [key]: next };
+      if (key === "Wi-Fi only" && next) updated.Multipath = false;
+      if (key === "Camera only" || key === "Device media" || (key === "Automatic backup" && next && !legacy)) {
+        updated["Device media"] = true;
+        updated["Include videos"] = videos;
+      }
+      if (updated["Automatic backup"] && updated["Device media"] &&
+          (key === "Automatic backup" || key === "Device media" || key === "Include videos" && next || legacy)) {
+        await mediaAccess(updated["Include videos"] !== false, true);
+      }
+      const state = useWorkspace.getState();
+      if (!account || state.mediaAccount !== account || state.locked || state.prefs !== prefs) return;
+      await workspace.preferences({ prefs: updated });
+    } finally {
+      setSaving(false);
     }
-    await workspace.preferences({ prefs: { ...useWorkspace.getState().prefs, [key]: next } });
   }
 
   function toggle(title: string, key: string, fallback = false) {
     const value = prefs[key] ?? fallback;
     return <View style={[styles.toggle, { borderColor: c.line }]}>
       <View style={{ flex: 1 }}><Label size={14}>{title}</Label></View>
-      <Switch accessibilityLabel={title} value={value} trackColor={{ false: c.line, true: c.accent }}
+      <Switch disabled={saving} accessibilityLabel={title} value={value} trackColor={{ false: c.line, true: c.accent }}
         thumbColor="#ffffff" ios_backgroundColor={c.line}
         onValueChange={next => updatePreference(key, next).catch(report)} />
     </View>;
@@ -65,10 +84,26 @@ export function ProfilePreferences({ page, navigation }: {
         </View>
         {toggle("Animated background", "Animated background", true)}
       </> : <>
-        {toggle("Automatic photo backup", "Automatic backup")}
+        <Label muted size={14}>{legacy
+          ? "Backing up selected folders only · " + folders.map(f => f.name).join(", ")
+          : prefs["Camera only"] ? "Only media in DCIM/Camera will be backed up."
+          : "Back up accessible photos and videos from all device folders, including screenshots, downloads and messaging apps."}</Label>
+        {toggle("Automatic backup", "Automatic backup")}
+        {legacy && <Action title="Switch to all device folders" icon={Images} outline disabled={saving}
+          onPress={() => updatePreference("Device media", true).catch(report)} />}
+        {toggle("Camera folder only", "Camera only")}
+        {toggle("Back up videos", "Include videos", videos)}
         {toggle("Only while charging", "Only while charging", true)}
+        {enabled && !!status && <Label muted size={13}>{status}</Label>}
+        {!legacy && Platform.OS === "android" && <Action title="Manage photo and video access" icon={Settings}
+          outline onPress={() => Linking.openSettings().catch(report)} />}
+        <Label muted size={13}>Changes to backup sources affect future scans. Manage existing uploads in the queue.</Label>
+        <View style={{ marginTop: 18 }}><Label strong>Transfer network</Label></View>
         {toggle("Wi-Fi only", "Wi-Fi only", true)}
-        {toggle("Back up videos", "Include videos")}
+        {prefs["Wi-Fi only"] === false && toggle("Use Wi-Fi and mobile data together", "Multipath")}
+        <Label muted size={13}>{prefs["Wi-Fi only"] !== false
+          ? "Turn off Wi-Fi only to allow mobile data and enable multipath uploads."
+          : "Multipath can use mobile data even on Wi-Fi. Data charges may apply. Speed depends on both connections and device support."}</Label>
       </>}
     </ProfilePage>
   );

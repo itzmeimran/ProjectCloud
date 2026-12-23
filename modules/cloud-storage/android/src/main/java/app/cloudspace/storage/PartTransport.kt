@@ -7,10 +7,21 @@ import java.io.FilterOutputStream
 import java.io.OutputStream
 import java.io.FileOutputStream
 import java.net.URL
+import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import android.os.SystemClock
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
 class PartTransport(private val context: android.content.Context) {
+    private companion object {
+        val watchdog = Executors.newScheduledThreadPool(2)
+    }
+    internal var wifiOnly = false
+    internal var combine = false
+    private var route: android.net.Network? = null
     @Volatile private var active: HttpsURLConnection? = null
     @Volatile private var reading: HttpsURLConnection? = null
     fun stop() { active?.disconnect(); reading?.disconnect() }
@@ -33,13 +44,45 @@ class PartTransport(private val context: android.content.Context) {
         } else {
             BucketUrl.requireFile(url, owner, version, writing)
         }
-        return (url.openConnection() as HttpsURLConnection).apply {
+        val request = if (writing) {
+            val (connection, path) = UploadNetworks.open(context, url, wifiOnly, combine)
+            route = path
+            connection
+        } else url.openConnection() as HttpsURLConnection
+        return request.apply {
             active = this
             instanceFollowRedirects = false
             connectTimeout = 30000
             readTimeout = 60000
             useCaches = false
             setRequestProperty("Accept-Encoding", "identity")
+        }
+    }
+
+    // A socket write has no HttpsURLConnection read timeout. Also interrupt
+    // an in-flight PUT when its bound network loses validation.
+    private fun <T> send(request: HttpsURLConnection, progress: (Long) -> Unit,
+                         body: ((Long) -> Unit) -> T): T {
+        val path = route
+        val lastWrite = AtomicLong(SystemClock.elapsedRealtime())
+        val guard = watchdog.scheduleWithFixedDelay({
+            if (SystemClock.elapsedRealtime() - lastWrite.get() > 90_000 ||
+                path != null && !UploadNetworks.stillUsable(context, path, wifiOnly)) request.disconnect()
+        }, 3, 3, TimeUnit.SECONDS)
+        var failed = false
+        try {
+            return body { bytes ->
+                lastWrite.set(SystemClock.elapsedRealtime())
+                progress(bytes)
+            }
+        } catch (e: IOException) {
+            failed = true
+            throw e
+        } finally {
+            guard.cancel(false)
+            UploadNetworks.finish(path, failed)
+            request.disconnect()
+            active = null
         }
     }
 
@@ -73,7 +116,7 @@ class PartTransport(private val context: android.content.Context) {
         val uri = Uri.parse(source)
         require(uri.scheme == "content" || uri.scheme == "file")
         val request = connection(signed, spec, writing = true, staged = staged)
-        try {
+        return send(request, progress) { report ->
             request.requestMethod = "PUT"
             request.doOutput = true
             request.setFixedLengthStreamingMode(frame.storedLength)
@@ -81,13 +124,12 @@ class PartTransport(private val context: android.content.Context) {
                 fd.createInputStream().use { input ->
                     require(fd.length < 0 || fd.length == spec.total)
                     input.channel.position(fd.startOffset + frame.offset)
-                    frame.encrypt(input, progressStream(request.outputStream, frame, progress))
+                    frame.encrypt(input, progressStream(request.outputStream, frame, report))
                 }
             }
             check(request.responseCode == 200) { "Part upload failed (${request.responseCode})" }
-            return requireNotNull(request.getHeaderField("ETag"))
-        } finally { request.disconnect()
-            active = null }
+            requireNotNull(request.getHeaderField("ETag"))
+        }
     }
     fun copyPart(source: org.json.JSONObject, target: org.json.JSONObject, number: Int, staged: Boolean, progress: (Long) -> Unit) {
         val from = PartSpec(source, number)
@@ -105,13 +147,13 @@ class PartTransport(private val context: android.content.Context) {
             check(get.getHeaderField("Content-Range")?.startsWith("bytes ${input.storedOffset}-$last/") == true)
             check(get.getHeaderFieldLongCompat("Content-Length") == input.storedLength)
             val put = connection(target.getString("url"), to, writing = true, staged = staged)
-            try {
+            send(put, progress) { report ->
                 put.requestMethod = "PUT"
                 put.doOutput = true
                 put.setFixedLengthStreamingMode(output.storedLength)
-                input.reencrypt(get.inputStream, output, progressStream(put.outputStream, output, progress))
+                input.reencrypt(get.inputStream, output, progressStream(put.outputStream, output, report))
                 check(put.responseCode == 200 && put.getHeaderField("ETag") != null)
-            } finally { put.disconnect() }
+            }
         } finally {
             get.disconnect()
             reading = null

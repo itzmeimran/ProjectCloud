@@ -474,7 +474,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
             "All files"
           }
         /> : tab === "Uploaded" ? (
-          <UploadTime uploadedAt={time} />
+          j.alreadyBackedUp ? <Label muted>Already in CloudSpace</Label> : <UploadTime uploadedAt={time} />
         ) : (
           <Label muted>{j.status === "Complete" ? "Downloaded" : j.direction + " · " + j.status}</Label>
         )}

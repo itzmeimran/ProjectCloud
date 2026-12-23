@@ -4,7 +4,8 @@ package app.cloudspace.storage
 // Transfers monitor. A file being verified no longer occupies an upload slot.
 internal class UploadSlots {
     companion object {
-        const val PHOTO_LIMIT = 20
+        // Leave WorkManager capacity for verification, retries and other work.
+        const val PHOTO_LIMIT = 4
         const val OTHER_LIMIT = 2
     }
 
@@ -14,6 +15,7 @@ internal class UploadSlots {
     }
     private val photos = Lane()
     private val others = Lane()
+    private var preferPhoto = true
     private val checking = mutableSetOf<String>()
     private val local = mutableSetOf<String>()
     private val downloads = mutableMapOf<String, String>()
@@ -40,7 +42,10 @@ internal class UploadSlots {
     fun activeIds() = photos.active.toList() + others.active
 
     fun next(photoLimit: Int, otherLimit: Int): String? {
-        if (photos.active.size < photoLimit) photos.waiting.firstOrNull()?.let { return it }
-        return if (others.active.size < otherLimit) others.waiting.firstOrNull() else null
+        val photo = if (photos.active.size < photoLimit) photos.waiting.firstOrNull() else null
+        val other = if (others.active.size < otherLimit) others.waiting.firstOrNull() else null
+        val next = if (preferPhoto) photo ?: other else other ?: photo
+        if (next != null) preferPhoto = next != photo
+        return next
     }
 }

@@ -4,6 +4,7 @@ import type { Transfer } from "./workspace";
 import { sharedDetail } from "./sharing";
 import { api } from "./supabase";
 import { sourceGroups } from "../library/uploadMatches";
+import { fairIntake } from "../library/backupPlan";
 import type { BatchAction, BatchResult } from "../library/uploadProgress";
 import type { RecoveryMatch } from "../library/uploadRecovery";
 
@@ -18,6 +19,7 @@ export interface UploadProgress {
   speed: number;
 }
 export interface QueueStatus {
+  alreadyBackedUp?: boolean;
   finishedAt?: number;
   localInput?: string;
   sourceDigest?: string;
@@ -54,6 +56,7 @@ interface NativeQueue {
   addListener?(name: "uploadProgress", listener: (sample: UploadProgress) => void): { remove(): void };
   setConcurrency?(account: string, limit: number): Promise<void>;
   setWifiOnly(account: string, wifi: boolean): Promise<void>;
+  setUploadPolicy?(account: string, wifi: boolean, combine: boolean, charging: boolean): Promise<void>;
   setUploadNotifications?(account: string, enabled: boolean): Promise<void>;
   uploadFingerprint?(account: string, source: string): Promise<string>;
   enqueue(request: string): Promise<string>;
@@ -99,8 +102,12 @@ export async function setTransferConcurrency(account: string, limit: number) {
   await native.setConcurrency(account, limit);
 }
 
-export async function setTransferWifiOnly(account: string, wifi: boolean) {
-  await optionalQueue()?.setWifiOnly(account, wifi);
+export async function setTransferPolicy(account: string, prefs: Record<string, boolean>) {
+  const native = optionalQueue();
+  const wifi = prefs["Wi-Fi only"] !== false;
+  if (native?.setUploadPolicy) {
+    await native.setUploadPolicy(account, wifi, !wifi && !!prefs.Multipath, prefs["Only while charging"] !== false);
+  } else await native?.setWifiOnly(account, wifi);
 }
 
 export async function setUploadNotifications(account: string, enabled: boolean) {
@@ -190,9 +197,10 @@ export async function enqueue(
   // The progress session can span separate imports. Give each manual
   // selection its own controls, even when a previous import is still running.
   const selection = direction === "Upload" && !files[0]?.backupVersion ? newId() : undefined;
+  if (selection && !copy) files = fairIntake(files);
   let accepted = 0;
   let intake: { batch: string; ids: string[] } | undefined;
-  if (direction === "Upload" && !copy && files.length > 1 && native.beginSelection && native.finishSelection &&
+  if (direction === "Upload" && !copy && selection && files.length > 1 && native.beginSelection && native.finishSelection &&
       files.every(file => file.kind !== "folder" && file.uri)) {
     intake = JSON.parse(await native.beginSelection(account, JSON.stringify(files.map(file => ({
       direction: "upload", account, wifi, selection, uploadBatch, parent: file.parent ?? null,
@@ -339,8 +347,11 @@ function fromNative(job: Transfer, s: QueueStatus, restoring = false): Transfer 
     batchPaused: s.batchPaused,
     hasSnapshot: !!s.localInput,
     hasDigest: !!s.sourceDigest,
+    alreadyBackedUp: s.alreadyBackedUp,
     file: {
       ...job.file,
+      name: s.name ?? job.file.name,
+      kind: s.kind ?? job.file.kind,
       id: s.version,
       parent: s.direction === "upload" && s.parent !== undefined ? s.parent : job.file.parent,
       owner: s.direction === "upload" ? s.account : job.file.owner ?? s.account,
@@ -375,6 +386,7 @@ function fromNative(job: Transfer, s: QueueStatus, restoring = false): Transfer 
       next.uploadedAt === job.uploadedAt && next.finishedAt === job.finishedAt &&
       next.session === job.session && next.selection === job.selection && next.batchPaused === job.batchPaused &&
       next.hasSnapshot === job.hasSnapshot && next.hasDigest === job.hasDigest && next.file.parent === job.file.parent &&
+      next.file.name === job.file.name && next.file.kind === job.file.kind && next.alreadyBackedUp === job.alreadyBackedUp &&
       next.waitingFor === job.waitingFor && next.verifying === job.verifying &&
       next.error === job.error && next.file.id === job.file.id && next.file.size === job.file.size &&
       next.file.uri === job.file.uri && next.file.backupVersion === job.file.backupVersion &&

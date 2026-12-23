@@ -6,12 +6,14 @@ import { nativeMedia } from "./native";
 import { bindThumbnailStore, clearThumbnailStore } from "./importThumbnail";
 
 export const useMediaAccount = create<string | undefined>(() => undefined);
+export const useRecoveredAccount = create<string | undefined>(() => undefined);
 
 export function bindMediaSession(account?: string) {
   const engine = nativeMedia;
   if (!engine || !account) return;
   const clear = () => {
     useMediaAccount.setState(undefined, true);
+    useRecoveredAccount.setState(undefined, true);
     clearPhotoSources(account);
     clearThumbnailStore();
     engine.clearPlaybackSession();
@@ -29,12 +31,15 @@ export function bindMediaSession(account?: string) {
       session.access_token,
       session.expires_at,
     );
+    const recover = () => recoverTransfers(account).then(() => {
+      if (useMediaAccount.getState() === account) useRecoveredAccount.setState(account, true);
+    }).catch(() => {});
     if (useMediaAccount.getState() === account) {
-      if (_event === "TOKEN_REFRESHED") void recoverTransfers(account).catch(() => {});
+      if (_event === "TOKEN_REFRESHED") void recover();
       return;
     }
     useMediaAccount.setState(account, true);
-    void recoverTransfers(account).catch(() => {});
+    void recover();
     bindThumbnailStore(account, {
       // The native service makes the durable reservation after measuring the rendered PNG.
       async reserve(source) {

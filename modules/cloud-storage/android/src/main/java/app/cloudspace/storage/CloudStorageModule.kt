@@ -101,6 +101,12 @@ class CloudStorageModule : Module() {
             requireAccount(account)
             digest.digest().joinToString("") { "%02x".format(it) }
         }.runOnQueue(imports)
+        AsyncFunction("deviceMedia") { account: String, video: Boolean, camera: Boolean, before: String ->
+            requireAccount(account)
+            val page = DeviceMedia.page(context, video, camera, before)
+            requireAccount(account)
+            page
+        }.runOnQueue(imports)
         AsyncFunction("galleryChildren") { account: String, tree: String, parent: String? ->
             requireAccount(account)
             val root = Uri.parse(tree)
@@ -136,6 +142,10 @@ class CloudStorageModule : Module() {
         }.runOnQueue(transfers)
         AsyncFunction("setWifiOnly") { account: String, wifi: Boolean -> requireAccount(account); Transfers.setWifiOnly(context, account, wifi) }
             .runOnQueue(transfers)
+        AsyncFunction("setUploadPolicy") { account: String, wifi: Boolean, combine: Boolean, charging: Boolean ->
+            requireAccount(account)
+            Transfers.setWifiOnly(context, account, wifi, combine, charging)
+        }.runOnQueue(transfers)
         AsyncFunction("setUploadNotifications") { account: String, enabled: Boolean ->
             requireAccount(account)
             TransferNotifications.setUploadsEnabled(context, account, enabled)

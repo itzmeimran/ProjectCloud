@@ -11,6 +11,16 @@ Every worktree must update the local main branch whenever a session finishes or 
 
 Updating local main does not authorize a remote push or deployment. Never force-push or discard another session’s work.
 
+## Android backup and multipath uploads
+
+- New automatic backups must offer all accessible device photos and videos by default. Ask for Android media access when enabling backup. Respect partial grants, revoked access, video exclusion and an optional DCIM/Camera-only scope. Preserve existing selected-folder scope until the user switches. Never ask for unrestricted storage access or silently expand access.
+- Discover shared media through MediaStore across device folders, including screenshots, downloads and messaging apps. Private, hidden and unindexed files can be unavailable. Skip pending, trashed and empty items. Scan on foreground entry and every minute while the authenticated app is active and unlocked. WorkManager continues eligible queued transfers under the existing session and charging constraints.
+- Page images and videos independently, interleave intake and avoid staging an entire device library. Keep stable per-account source revisions and recheck completed IDs against Drive. Compare the content digest with verified, owned cloud files before reserving backup bytes. Wait for matching transfers and preserve distinct same-name files. Keep manual upload decisions separate.
+- Prevent starvation in mixed queues. Reserve independent capacity for four photos and up to two videos or other files, alternate admissions when both have room and release slots at verification. Check interrupted intake, permission loss, pause, restart, reconnect and cancellation.
+- Wi-Fi only takes precedence and requires unmetered Wi-Fi. Using mobile data alongside Wi-Fi requires explicit opt-in with a data-cost warning. Distribute independent encrypted PUTs across validated paths, respect Android VPN routing and keep each file's parts in order. Never bind the whole process or send redundant copies for speed.
+- On sudden loss of either connection, continue on the permitted survivor. With both unavailable, retain checkpoints and wait for connectivity. Reconcile uncertain PUTs with the existing version and receipts before resending. Keep provider limits, session expiry and missing sources distinct from connectivity failures.
+- Deploy the updated cloud-storage Edge Function before distributing the Android build. Device acceptance covers a 10,000-item mixed queue, both paths carrying data, sudden loss of either or both paths, reconnect in both orders, Wi-Fi-only enforcement and duplicate-free recovery. Record results from a real device before claiming a speed improvement.
+
 ## Android APK releases
 
 - Name every delivered APK `ProjectCloud_vMAJOR.MINOR.PATCH.apk`. The first release under this convention is `ProjectCloud_v1.0.0.apk`.

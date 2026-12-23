@@ -1,4 +1,5 @@
 import { stagedRequest,cleanupStaged } from "./staged.ts";
+import { backupTarget } from "./backup.ts";
 import { providerFailure } from "./providerFailure.ts";
 import { mediaRequest } from "./media.ts";
 import { verifierTopic } from "./workerAuth.ts";
@@ -61,7 +62,15 @@ Deno.serve(async req => {
         }
         const f = layout(owner,id,data.total,data.partSize,data.segment);
         if (!/^[0-9a-f]{64}$/.test(data.sha256) || typeof data.sha256 !== "string") throw Error("Invalid digest");
-        await tx`select cloud_private.reserve(${owner},${id},${data.parent ?? null},${data.name},
+        let filename = data.name;
+        if (data.backup === true) {
+          if (data.parent != null || typeof filename !== "string" || !["image","video"].includes(data.kind))
+            throw Error("Invalid media backup");
+          const target = await backupTarget(tx, subject, id, filename, Number(f.total), data.sha256);
+          if ("existing" in target || "pending" in target) return target;
+          filename = target.name;
+        }
+        await tx`select cloud_private.reserve(${owner},${id},${data.parent ?? null},${filename},
           ${data.kind},${f.total},${f.storedBytes})`;
         if ((data.kind === "image" || data.kind === "video") && typeof data.capturedAt === "number" &&
             Number.isSafeInteger(data.capturedAt) && data.capturedAt > 0 && data.capturedAt <= Date.now() + 86_400_000) {
@@ -84,7 +93,7 @@ Deno.serve(async req => {
           await tx`insert into cloud_private.staged_uploads(transfer_id) values(${id})`;
         }
         const [staged]=await tx`select 1 from cloud_private.staged_uploads where transfer_id=${id}`;
-        return {...spec(f),staged:!!staged};
+        return {...spec(f),staged:!!staged,name:filename};
       }
       const [r] = await tx`select e.*,t.user_id,t.total_bytes,t.status,u.object_key,u.parent_id,u.expires_at,u.multipart_id,
         u.verified_version from cloud_private.file_envelopes e join cloud_private.uploads u on u.transfer_id=e.version_id

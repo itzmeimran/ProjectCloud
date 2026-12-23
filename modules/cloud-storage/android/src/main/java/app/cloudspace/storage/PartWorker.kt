@@ -1,8 +1,6 @@
 package app.cloudspace.storage
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.SystemClock
 import androidx.work.Worker
@@ -53,7 +51,8 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         check(current())
         val (endpoint, token) = requireNotNull(credentials(action))
         require(endpoint.protocol=="https")
-        val conn = endpoint.openConnection() as HttpsURLConnection
+        val conn = if (job.getBoolean("wifi") && job.getString("state") == "running")
+            UploadNetworks.wifiConnection(c, endpoint) else endpoint.openConnection() as HttpsURLConnection
         connection = conn
         try {
             conn.instanceFollowRedirects = false
@@ -125,12 +124,9 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 Transfers.checkpoint(c,id,job)
                 return Result.success()
             }
-            if (state!="running") return Result.success()
-            if (job.getBoolean("wifi")) {
-                val cm = c.getSystemService(ConnectivityManager::class.java)
-                if (cm?.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)!=true)
-                    return Result.retry()
-            }
+            if (state!="running" || job.optBoolean("queued")) return Result.success()
+            transport.wifiOnly = job.getBoolean("wifi")
+            if (!UploadNetworks.available(c, transport.wifiOnly)) return Result.retry()
             if (credentials(if (uploading) "status" else "read") == null) {
                 if (uploading && !job.optBoolean("waitingSession"))
                     Transfers.checkpoint(c, id, job.put("waitingSession", true))
@@ -141,14 +137,33 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             job.remove("storageLimit")
             if (job.remove("storageRetry") != null && !Transfers.checkpoint(c,id,job)) return Result.success()
             Transfers.notifyProgress(c, id, generation, job.getLong("done"))
-            if (uploading) upload() else download()
-            val delay = if (job.optBoolean("verifying") && job.getString("state") == "running") {
+            if (uploading) {
+                transport.combine = !transport.wifiOnly && !job.optBoolean("verifying") &&
+                    Transfers.multipath(c, job.getString("account"))
+                if (transport.combine) UploadNetworks.acquire(c)
+                try { upload() } finally { if (transport.combine) UploadNetworks.release(c) }
+            } else download()
+            val delay = if (job.optBoolean("waitingMatch")) 15L
+            else if (job.optBoolean("verifying") && job.getString("state") == "running") {
                 minOf(30L, maxOf(1L, 2 * job.optLong("verifyDelay"))).also { job.put("verifyDelay", it) }
             } else 0L
             Transfers.next(c,id,job,delay)
             return Result.success()
         } catch (failure: Exception) {
             if (!current()) return Result.success()
+            // A lost route is not a failed file. Start a new constrained attempt
+            // from disk, including pendingPut, without exhausting the file budget.
+            if (job.optString("direction") == "upload" && job.optString("state") == "running" &&
+                (failure is UploadOffline || failure is java.net.SocketException ||
+                    failure is java.net.SocketTimeoutException || failure is java.net.UnknownHostException ||
+                    failure is java.io.EOFException || !UploadNetworks.available(c, job.getBoolean("wifi")))) {
+                val saved = Transfers.read(c, id)
+                if (saved.getInt("generation") == generation) {
+                    val delay = (saved.optLong("networkDelay") * 2).coerceIn(2L, 60L)
+                    Transfers.next(c, id, saved.put("networkDelay", delay), delay)
+                }
+                return Result.success()
+            }
             if (failure is StorageUnavailable && job.optString("state") == "running" &&
                 job.optString("direction") == "upload") {
                 // Persist only the retry reason. Keep the last durable cursor unchanged.
@@ -208,6 +223,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
     }
 
     private fun upload() {
+        job.remove("waitingMatch")
         // The original grant can expire immediately after an external share.
         // Always read the committed snapshot when one exists.
         val input = UploadInput.staged(dir, job)?.let { Uri.fromFile(it) }
@@ -261,6 +277,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 }
             }
             val fields = JSONObject().put("total",total).put("sha256",sha).put("protocol","staged-v1")
+            if (job.has("backupVersion")) fields.put("backup", true)
             for (k in listOf("parent","name","kind","partSize","segment")) fields.put(k,job.get(k))
             if (!job.has("capturedAt") && job.has("source")) {
                 val captured = captureTime(c, requireNotNull(input), job.getString("kind"))
@@ -270,6 +287,21 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             job.put("requested",true).put("total",total).put("sourceDigest",sha)
             check(Transfers.checkpoint(c,id,job))
             val manifest = api("reserve",fields)
+            if (job.has("backupVersion")) {
+                if (manifest.optBoolean("pending")) {
+                    // Another upload is still unverified. Do not mark it complete.
+                    job.put("requested", false).put("waitingMatch", true)
+                    return
+                }
+                if (manifest.has("name")) job.put("name", manifest.getString("name"))
+                if (manifest.has("existing")) {
+                    job.put("version", UUID.fromString(manifest.getString("existing")).toString())
+                        .put("parent", manifest.get("parent")).put("kind", manifest.getString("kind"))
+                        .put("state", "complete").put("requested", false).put("alreadyBackedUp", true)
+                        .put("done", total).put("speed", 0)
+                    return
+                }
+            }
             job.put("reserved",true).put("total",total).put("count",manifest.getInt("count"))
             check(Transfers.checkpoint(c,id,job))
         }
@@ -426,6 +458,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
     }
 
     private fun progress(spec: PartSpec, start: Long) {
+        job.remove("networkDelay")
         val done = job.optLong("offset") + minOf(spec.total,spec.number.toLong()*spec.partSize)
         val bytes = done-job.getLong("done")
         val speed = bytes*1000/maxOf(1L,SystemClock.elapsedRealtime()-start)

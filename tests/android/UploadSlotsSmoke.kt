@@ -22,8 +22,8 @@ fun main() {
     slots.download("d", "photo", false)
     check(!slots.hasDownload("d", "photo") && slots.localRemaining == 0)
     val limit = UploadSlots.PHOTO_LIMIT
-    check(limit == 20 && UploadSlots.OTHER_LIMIT == 2)
-    val total = 774
+    check(limit == 4 && UploadSlots.OTHER_LIMIT == 2)
+    val total = 10_000
     fun queue(id: String, photo: Boolean = true) = slots.update(id, photo, true, true, false)
     fun admit(id: String, photo: Boolean = true) {
         check(slots.next(limit, 2) == id)
@@ -42,16 +42,16 @@ fun main() {
     check(slots.next(limit, 1) == null)
     admit("second-video", false)
     queue("document", false)
-    check(slots.active == 22 && slots.next(limit, UploadSlots.OTHER_LIMIT) == null)
+    check(slots.active == limit + 2 && slots.next(limit, UploadSlots.OTHER_LIMIT) == null)
     slots.update("video", false, false, false, false)
     admit("document", false)
     for (id in listOf("second-video", "document")) slots.update(id, false, false, false, false)
     // Pause and resume moves the waiting job to the back without duplicating it.
-    slots.update("20", true, false, false, false)
-    queue("20")
-    queue("20")
-    check(slots.waitingIds().size == total - limit && slots.waitingIds().last() == "20")
-    val order = (0..19).toList() + (21 until total).toList() + 20
+    slots.update(limit.toString(), true, false, false, false)
+    queue(limit.toString())
+    queue(limit.toString())
+    check(slots.waitingIds().size == total - limit && slots.waitingIds().last() == limit.toString())
+    val order = (0 until limit).toList() + (limit + 1 until total).toList() + limit
     for ((i, id) in order.withIndex()) {
         slots.update(id.toString(), true, true, false, true)
         if (i + limit < order.size) admit(order[i + limit].toString())
@@ -61,5 +61,38 @@ fun main() {
     }
     check(slots.next(limit, 2) == null)
     check(slots.localRemaining == 0)
+    val mixed = UploadSlots()
+    repeat(total) { mixed.update("$it", it >= 5000, true, true, false) }
+    val first = mutableListOf<Int>()
+    repeat(6) {
+        val id = checkNotNull(mixed.next(limit, 2))
+        first.add(id.toInt())
+        mixed.update(id, id.toInt() >= 5000, true, false, false)
+    }
+    check(first == listOf(5000, 0, 5001, 1, 5002, 5003))
+    // Both long videos stay active while all 5,000 photos drain.
+    repeat(5000) {
+        mixed.update("${5000 + it}", true, false, false, false)
+        val id = mixed.next(limit, 2)
+        if (it < 5000 - limit) {
+            check(id == "${5000 + it + limit}")
+            mixed.update(checkNotNull(id), true, true, false, false)
+        } else check(id == null)
+    }
+    check(mixed.remaining == 5000 && mixed.active == 2)
+    val paths = UploadPaths<String>()
+    val both = listOf("wifi", "cell")
+    check(paths.take(both, 0) == "wifi")
+    check(paths.take(both, 0) == "cell")
+    paths.release("wifi", true, 1)
+    check(paths.take(listOf("cell"), 2) == "cell")
+    check(paths.take(both, 3) == "cell")
+    check(paths.take(emptyList(), 4) == null)
+    check(paths.take(listOf("wifi"), 5) == "wifi")
+    check(paths.take(both, 31_000) == "wifi")
+    paths.release("cell", true, 32_000)
+    check(paths.take(both, 32_001) == "wifi")
+    check(paths.take(listOf("cell"), 32_002) == "cell")
+    println("Mixed queue made progress with both videos busy. Route loss and restoration passed.")
     println("$total uploads drained, lanes and verification counts correct")
 }
