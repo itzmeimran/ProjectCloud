@@ -4,6 +4,8 @@ import { BrandMark } from "./BrandMark";
 import { Bell, ArrowLeft } from "lucide-react-native";
 import { Action, ButtonSurface, brand, fonts, layout, typeSize, useColors } from "./ui";
 
+export const headerHeight = 56;
+
 export function BrandTitle() {
   const colors = useColors();
   return (
@@ -25,7 +27,7 @@ export function BrandHeader({ back, notifications, children, trailing }: {
 }) {
   const colors = useColors();
   return (
-    <View style={[layout.row, { minHeight: 56, paddingLeft: 20, paddingRight: 14, gap: 2 }]}>
+    <View style={[layout.row, { minHeight: headerHeight, paddingLeft: 20, paddingRight: 14, gap: 2 }]}>
       <View style={{ flex: 1 }}><BrandTitle /></View>
       {back && (
         <ButtonSurface accessibilityLabel="Back" onPress={back}

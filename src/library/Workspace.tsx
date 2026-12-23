@@ -1,4 +1,4 @@
-import { BrandHeader } from "../BrandTitle";
+import { ScreenHeader } from "../WorkspaceHeader";
 import {extensionQuery} from "./organizationRules";
 import {SearchTerm,SearchTools} from "./SearchTools";
 import {useFileDrop} from "./FileTools";
@@ -595,6 +595,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const homeScreen = tab === "Home" && !queue && !account;
   return (
     <>
+      {choosing && <ScreenHeader hidden />}
       {choosing ? (
         <View
           style={[
@@ -646,7 +647,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           )}
         </View>
       ) : (
-        <BrandHeader back={folder || queue || account || tab === "Shared" ? navigation.goBack : undefined}
+        <ScreenHeader back={folder || queue || account || tab === "Shared" ? navigation.goBack : undefined}
           notifications={() => utility("Notifications")}>
           {photo && !queue && !account && <Action plain iconOnly icon={ListChecks} title="Select photos or videos" onPress={()=>setSelecting(true)}/>}
           {homeScreen && (
@@ -669,7 +670,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               <Avatar name={name} uri={avatar} size={34} />
             </ButtonSurface>
           )}
-        </BrandHeader>
+        </ScreenHeader>
       )}
       {tab === "Files" && !queue && !folder && !route.params.search && !choosing && !query && !count &&
         <PrivateCopies />}

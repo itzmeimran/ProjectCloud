@@ -1,7 +1,7 @@
 import React, { ReactNode } from "react";
 import { ScrollView } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { BrandHeader } from "../BrandTitle";
+import { ScreenHeader } from "../WorkspaceHeader";
 import { Backdrop } from "../Artwork";
 import { StorageRain } from "../library/StorageRain";
 import { Props } from "../routes";
@@ -17,7 +17,7 @@ export function ProfilePageFrame({ navigation, children, headerAction }: {
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
       <Backdrop />
       <StorageRain />
-      <BrandHeader back={navigation.goBack} trailing={headerAction}
+      <ScreenHeader back={navigation.goBack} trailing={headerAction}
         notifications={() => navigation.push("Utility", { page: "Notifications" })} />
       {children}
     </SafeAreaView>

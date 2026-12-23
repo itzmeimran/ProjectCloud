@@ -14,6 +14,7 @@ import { useFonts } from "expo-font";
 import { fontAssets, fonts as typography } from "./src/fonts";
 import * as Network from "expo-network";
 import { ConnectionBanner } from "./src/ConnectionBanner";
+import { WorkspaceHeader } from "./src/WorkspaceHeader";
 import { BrandHeader, BrandTitle } from "./src/BrandTitle";
 import { useOffline } from "./src/services/connection";
 import { backgroundTransfers } from "./src/services/libraryQueue";
@@ -242,6 +243,9 @@ function Shell() {
             <View style={[styles.app, { backgroundColor: c.bg }]}>
               <View style={styles.app}>
                 {children}
+                {signed && !modal && (showTabs || active.name === "Billing") && (
+                  <WorkspaceHeader routeKey={active.key} />
+                )}
                 {signed && <VideoHost key={mediaAccount} hidden={!!modal}
                   expand={id => navigation.navigate("Preview", { id, kind: "video" })} />}
               </View>
