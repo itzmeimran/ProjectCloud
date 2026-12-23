@@ -6,6 +6,7 @@ import * as library from "./library";
 import { downloadPlan } from "../library/downloadPlan";
 import {clearThumbnailStore,thumbnailAfterImport} from "../media/importThumbnail";
 import type { Mode } from "../library/Browse";
+import { readProfileSettings, saveProfileSettings } from "./profileSettings";
 import { readWorkspace, writeWorkspace } from "./workspaceCache";
 import { create } from "zustand";
 import { Entry, Change } from "../library/model";
@@ -237,7 +238,8 @@ function endSession() {
   const cleanup = queue.then(async () => {
     const raw = await readWorkspace(id);
     if (!raw) return;
-    const saved = localData({ ...initial(), ...JSON.parse(raw) }, true);
+    const profile = await readProfileSettings(id).catch(() => undefined);
+    const saved = localData({ ...initial(), ...JSON.parse(raw), ...profile }, true);
     await writeWorkspace(id, JSON.stringify(saved));
   });
   queue = cleanup.catch(() => {
@@ -271,7 +273,11 @@ function transferNotices(current: Snapshot, jobs: Transfer[]) {
     !ids.has(notice.id) && (notice.createdAt === undefined || notice.createdAt >= start))];
 }
 
-function commit(update: (current: Snapshot) => Partial<Snapshot>, persist = true) {
+function commit(
+  update: (current: Snapshot) => Partial<Snapshot>,
+  persist = true,
+  applyProfile?: (next: Snapshot) => Promise<void>,
+) {
   const id = owner,
     version = generation;
   const task = queue.then(async () => {
@@ -287,6 +293,13 @@ function commit(update: (current: Snapshot) => Partial<Snapshot>, persist = true
     if (!signedIn || !id || generation !== version || !ready || failure)
       throw Error("Workspace is unavailable.");
     const changes = update(current);
+    if (applyProfile) {
+      const next = { ...current, ...changes };
+      await applyProfile(next);
+      await saveProfileSettings(id, next);
+      if (generation !== version && suspended?.account === id)
+        Object.assign(suspended.local, changes);
+    }
     if (persist) {
       if (changes.jobs) changes.notices = transferNotices(current, changes.jobs);
       const local = localData({ ...current, ...changes });
@@ -517,10 +530,9 @@ export const workspace: WorkspaceService = {
   clearSearches: term => commit(s => ({ searches: term?s.searches.filter(q=>q!==term):[] })),
   preferences: async (values) => {
     const account = owner;
-    if (values.concurrency !== undefined) {
-      await setTransferConcurrency(account, values.concurrency);
-      if (owner !== account) throw Error("Account changed.");
-    }
+    const version = generation;
+    const previous = useWorkspace.getState().prefs;
+    const changed = Object.entries(values.prefs ?? {}).filter(([key, value]) => previous[key] !== value);
     if (values.fileMode || values.photoMode) {
       const ticket = generation;
       modesVersion++;
@@ -533,17 +545,24 @@ export const workspace: WorkspaceService = {
       modesVersion++;
       modesReadAt = Date.now();
     }
-    const prefs = values.prefs;
-    if (prefs && ["Wi-Fi only", "Multipath",...Object.keys(prefs).filter(k=>/^(rate|window|daily|battery)[0-9]/.test(k))].some(key => prefs[key] !== useWorkspace.getState().prefs[key])) {
-      await setTransferPolicy(account, prefs);
-    }
-    if (values.prefs && values.prefs["Upload notifications"] !== useWorkspace.getState().prefs["Upload notifications"]) {
-      await setUploadNotifications(account, values.prefs["Upload notifications"] !== false);
-      if (owner !== account) throw Error("Account changed.");
-    }
-    if (owner !== account) throw Error("Account changed.");
+    if (owner !== account || version !== generation) throw Error("Account changed.");
     if (values.name !== undefined) nameVersion++;
-    await commit(() => values);
+    const profile = values.prefs !== undefined || values.theme !== undefined || values.language !== undefined ||
+      values.galleryFolders !== undefined || values.grid !== undefined || values.concurrency !== undefined;
+    const workspaceFields = values.avatar !== undefined || values.name !== undefined ||
+      values.fileMode !== undefined || values.photoMode !== undefined;
+    // Queue the user's choice immediately, before awaiting any native policy calls.
+    // Merge changed keys only so two controls saving together cannot undo each other.
+    const apply = async (next: Snapshot) => {
+      if (values.concurrency !== undefined) await setTransferConcurrency(account, values.concurrency);
+      if (changed.some(([key]) => key === "Wi-Fi only" || key === "Multipath" || /^(rate|window|daily|battery)[0-9]/.test(key)))
+        await setTransferPolicy(account, next.prefs);
+      if (changed.some(([key]) => key === "Upload notifications"))
+        await setUploadNotifications(account, next.prefs["Upload notifications"] !== false);
+    };
+    await commit(current => values.prefs
+      ? { ...values, prefs: { ...current.prefs, ...Object.fromEntries(changed) } }
+      : values, workspaceFields, profile ? apply : undefined);
   },
   async transfer(direction, files, onQueued, zip = false) {
     const account = owner;
@@ -758,15 +777,18 @@ async function verifyAccount(ticket: number) {
       } else {
         cloudAvatar = undefined;
         readingCache = true;
-        const restore = queue.then(() => ticket === validation ? readWorkspace(user.id) : null);
+        const restore = queue.then(() => ticket === validation
+          ? Promise.all([readWorkspace(user.id), readProfileSettings(user.id)])
+          : null);
         queue = restore.then(() => {}, () => {});
-        const raw = await restore;
+        const [raw, profile] = (await restore) ?? [];
         readingCache = false;
         try {
           if (raw) saved = localData({ ...initial(), ...JSON.parse(raw) });
         } catch {
           // A device-cache error must not prevent the verified cloud account from loading.
         }
+        if (profile) saved = { ...saved, ...profile };
       }
     }
     if (ticket !== validation) return;
@@ -919,6 +941,8 @@ export const auth = {
   },
   async logout() {
     validation++;
+    // Finish choices submitted just before the user tapped Sign out.
+    await queue;
     const cleanup = endSession();
     useWorkspace.setState({ ready: false });
     try {

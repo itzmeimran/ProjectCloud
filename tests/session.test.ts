@@ -19,6 +19,8 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
   const snapshots = new Map<string, string>();
   let failWrite = false;
   const cache = {
+    setUploadPolicy: async () => {},
+    setUploadNotifications: async () => {},
     readWorkspace: async (id: string) => snapshots.get(id) ?? null,
     readLegacyWorkspace: async (id: string) => plain.get("cloudspace.workspace." + id)!,
     writeWorkspace: async (id: string, json: string) => {
@@ -296,7 +298,13 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
         jobs: [{ status: "Complete", file: { name: "private history" } }],
       }),
     );
-    await auth.logout();
+    const before = state().prefs;
+    const choices = Promise.all([
+      workspace.preferences({ theme: "Dark", galleryFolders: [{ name: "Camera", uri: "content://camera" }],
+        prefs: { ...before, "Automatic backup": true, "Include videos": false, "Wi-Fi only": true, Multipath: false } }),
+      workspace.preferences({ prefs: { ...before, "Upload notifications": false, "Animated background": false } }),
+    ]);
+    await Promise.all([choices, auth.logout()]);
     assert.equal(state().cacheAccount, undefined);
     const saved = JSON.parse(snapshots.get("alice")!);
     assert.equal(saved.email, undefined);
@@ -308,6 +316,11 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     assert.equal(saved.language, "English (India)");
     assert.equal(secure.has("cloudspace.session"), false);
     assert.equal(state().email, "");
+    const profile = JSON.parse(plain.get("cloudspace.profile.v1.alice")!);
+    assert.deepEqual(Object.keys(profile).sort(), ["concurrency", "galleryFolders", "grid", "language", "prefs", "theme"]);
+    assert.equal(profile.prefs["Upload notifications"], false);
+    assert.equal(profile.prefs["Automatic backup"], true);
+    snapshots.delete("alice");
     subject = "bob";
     enrolled = true;
     secure.set("cloudspace.session", JSON.stringify(session()));
@@ -320,7 +333,27 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     assert.equal(state().name, "bob");
     assert.deepEqual(state().searches, []);
     assert.equal(state().language, "English");
+    assert.equal(state().theme, "System");
+    assert.equal(state().prefs["Upload notifications"], true);
+    assert.equal(state().prefs["Automatic backup"], undefined);
+    assert.deepEqual(state().galleryFolders, []);
     await workspace.preferences({ language: "English (UK)" });
+    await auth.logout();
+    subject = "alice";
+    secure.set("cloudspace.session", JSON.stringify(session()));
+    await workspace.load();
+    assert.equal(state().signedIn, true);
+    assert.equal(state().theme, "Dark");
+    assert.equal(state().language, "English (India)");
+    assert.deepEqual(state().galleryFolders, [{ name: "Camera", uri: "content://camera" }]);
+    assert.deepEqual(state().prefs, { ...before, "Upload notifications": false, "Animated background": false,
+      "Automatic backup": true, "Include videos": false, "Wi-Fi only": true, Multipath: false });
+    await auth.logout();
+    subject = "bob";
+    secure.set("cloudspace.session", JSON.stringify(session()));
+    await workspace.load();
+    assert.equal(state().language, "English (UK)");
+    await workspace.saveSearch("Bob private search");
     snapshots.set(
       "bob",
       JSON.stringify({
