@@ -8,7 +8,7 @@ TypeScript and ESLint on changed TypeScript files passed. All 50 focused tests p
 
 ## Test setup
 
-Use an Android build made from these changes for the native upload tests. Expo Go can exercise the development **Photos → Swipe preview** samples, but cannot verify the updated native transfer module. Use a mixed gallery with several photos, a long video and photos from previous years. Repeat the motion checks with reduced motion enabled.
+Use a current ProjectCloud Android build for cloud media and native upload tests. Use a mixed gallery with several photos, a long video and photos from previous years. Repeat the motion checks with reduced motion enabled.
 
 ## Device walkthrough
 

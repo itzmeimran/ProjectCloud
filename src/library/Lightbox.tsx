@@ -86,7 +86,7 @@ export function Lightbox({
               <View style={{ alignItems: "center", gap: 12, paddingHorizontal: 20 }}>
                 <Text style={{ color: "white", textAlign: "center" }}>
                   {cloudPhoto && !supportsCloudPreview
-                    ? "Cloud photos need the ProjectCloud Android app. In Expo Go, try Swipe preview in Photos."
+                    ? "Open this cloud photo in the ProjectCloud Android app."
                     : "Could not load this image."}
                 </Text>
                 {sourceFailed && <Action overlay icon={RotateCcw} title="Retry" onPress={retrySource} />}

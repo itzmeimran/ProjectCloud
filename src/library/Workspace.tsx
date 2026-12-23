@@ -8,8 +8,6 @@ import { Memories, useGallerySelection } from "./GallerySelection";
 import { GalleryList } from "./GalleryList";
 import { useLibraryPage, usePath } from "../services/library";
 import { mediaWindow } from "../media/paging";
-import { SwipePreview } from "../media/SwipePreview";
-import { supportsCloudPreview } from "../media/useRemoteOriginal";
 import { Heart as FavoriteIcon,
   Inbox, Send, ArrowDownWideNarrow, ListChecks, ChevronLeft,
   Bell,
@@ -382,13 +380,6 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               </View>
             )}
           </View>
-          {__DEV__ && photo && !choosing && !supportsCloudPreview && (
-            <SwipePreview open={samples => {
-              const first = samples[0];
-              useWorkspace.setState({ preview: first, mediaNeighbors: samples });
-              navigation.push("Preview", { id: first.id, kind: first.kind });
-            }} />
-          )}
           {tab === "Files" && !folder && !choosing && (
             <Action plain small icon={Share2} title="Shared files"
               onPress={openShared} />
