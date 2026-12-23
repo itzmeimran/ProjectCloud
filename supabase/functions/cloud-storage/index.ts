@@ -8,6 +8,7 @@ import postgres from "npm:postgres@3.4.7";
 import { createClient } from "npm:@supabase/supabase-js@2.99.1";
 import { layout, encode, generate, open, seal } from "./format.mjs";
 import * as b2 from "./b2.ts";
+import { vault } from "./vault.ts";
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
@@ -54,6 +55,7 @@ Deno.serve(async req => {
     const result = await db.begin(async tx => {
       await tx`set local role service_role`;
       await tx`select pg_advisory_xact_lock(hashtextextended(${id},341))`;
+      if (action === "vault") return vault(tx,subject,data);
       if (action === "reserve") {
         let owner = subject;
         if (data.parent) {

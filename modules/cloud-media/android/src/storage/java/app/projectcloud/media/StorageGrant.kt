@@ -8,7 +8,7 @@ import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
 object StorageGrant {
-  fun open(account:String,item:String,allowed:()->Unit):SeekableStorageSource {
+  fun open(context:android.content.Context,account:String,item:String,allowed:()->Unit):SeekableStorageSource {
     val subject=UUID.fromString(account)
     val version=UUID.fromString(item)
     val session=requireNotNull(Transfers.session ?: PlaybackSession.active)
@@ -43,6 +43,14 @@ object StorageGrant {
         signed=URL(next.getString("url"))
       }
       signed
+    }.also { source ->
+      if (owner == subject) {
+        val cache = MediaDisk.get(context)
+        source.cachedFetch = { first, bytes, download ->
+          cache.range(subject, version, segment, first, bytes, ::checkSession, download)
+        }
+        source.discardCache = { cache.invalidate(subject, version) }
+      }
     }} finally {key.fill(0)}
   }
 }

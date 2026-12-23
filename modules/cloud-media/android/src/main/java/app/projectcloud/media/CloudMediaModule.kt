@@ -15,7 +15,7 @@ class CloudMediaModule : Module() {
   private val root get() = File(context.cacheDir, "cloud-media-v1")
   private fun space(account: String) = File(root, UUID.fromString(account).toString())
 
-  private val cipherCache by lazy { CipherCache(context.cacheDir,64L*1024*1024).also {it.recover()} }
+  private val cipherCache by lazy { MediaDisk.get(context) }
 
   private val noisy=object:android.content.BroadcastReceiver(){
     override fun onReceive(context:android.content.Context,intent:Intent){
@@ -30,28 +30,34 @@ class CloudMediaModule : Module() {
     // Publishing an upload can wait on the provider. Let visible cells render meanwhile.
     val publication = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
     Events("audioDisconnected")
+    AsyncFunction("largeCache") { MediaDisk.large(context) }.runOnQueue(previews)
+    AsyncFunction("resizeCache") { large:Boolean -> MediaDisk.resize(context, large) }.runOnQueue(previews)
+    AsyncFunction("copySetupKey") { secret:String ->
+      val clip = android.content.ClipData.newPlainText("Authenticator setup key", secret)
+      if (android.os.Build.VERSION.SDK_INT >= 24) {
+        clip.description.extras = android.os.PersistableBundle().apply {
+          putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+      }
+      requireNotNull(context.getSystemService(android.content.ClipboardManager::class.java)).setPrimaryClip(clip)
+    }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
     OnStartObserving {
       val filter=android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)
       if(android.os.Build.VERSION.SDK_INT>=33) context.registerReceiver(noisy,filter,android.content.Context.RECEIVER_NOT_EXPORTED)
       else context.registerReceiver(noisy,filter)
     }
     OnStopObserving {runCatching {context.unregisterReceiver(noisy)};Unit}
-    AsyncFunction("screenPrivacy") { enabled:Boolean ->
+    AsyncFunction("screenPrivacy") { _:Boolean ->
       val activity=requireNotNull(appContext.currentActivity)
       if(android.os.Build.VERSION.SDK_INT>=33)activity.setRecentsScreenshotEnabled(false)
       val flag=android.view.WindowManager.LayoutParams.FLAG_SECURE
-      if(enabled) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+      // Older JS bundles may still pass false. Capture protection is permanent.
+      activity.window.addFlags(flag)
     }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
-    AsyncFunction("vault") { owner:String, action:String, id:String, name:String ->
-      val vault=PrivateCopies(context,owner)
-      when(action) {
-        "add" -> vault.add(id,name)
-        "export" -> vault.export(id)
-        "delete" -> vault.delete(id)
-        else -> require(action=="list")
-      }
-      vault.list()
-    }.runOnQueue(publication)
+    val vaultQueue = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
+    AsyncFunction("privateVault") { owner:String, action:String, request:String, wifi:Boolean ->
+      CloudVault(context,UUID.fromString(owner),wifi).run(action,org.json.JSONObject(request)).toString()
+    }.runOnQueue(vaultQueue)
     AsyncFunction("videoQuality") { tag: Int, height: Int ->
       val root = requireNotNull(appContext.currentActivity?.findViewById<android.view.View>(tag))
       fun video(view: android.view.View): androidx.media3.common.Player? {

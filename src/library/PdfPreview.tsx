@@ -19,20 +19,37 @@ export function PdfPreview({ uri, onDownload }: { uri?: string; onDownload: () =
   const c = useColors();
   const [index, setIndex] = useState(0);
   const [attempt, setAttempt] = useState(0);
-  const [page, setPage] = useState<{ uri: string; count: number }>();
+  type Page = { uri: string; count: number };
+  // Keep rendered pages only while this descriptor is open. Closing the
+  // viewer or changing sources drops all readable page data.
+  const pages = React.useMemo(() => new Map<number, Page>(), [uri]);
+  const [loaded, setLoaded] = useState<{ source: string; index: number; page: Page }>();
+  const page = loaded && loaded.source === uri && loaded.index === index
+    ? loaded.page : pages.get(index);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let active = true;
-    setPage(undefined);
     setFailed(false);
     if (!uri || !nativeMedia?.pdfPage) {
       setFailed(true);
       return;
     }
+    const cached = pages.get(index);
+    if (cached) {
+      pages.delete(index);
+      pages.set(index, cached);
+      setLoaded({ source: uri, index, page: cached });
+      return;
+    }
     nativeMedia
       .pdfPage(uri, index)
       .then((result) => {
-        if (active) setPage(result);
+        if (!active) return;
+        if (result.uri.length <= 2 * 1024 * 1024) {
+          pages.set(index, result);
+          if (pages.size > 4) pages.delete(pages.keys().next().value!);
+        }
+        setLoaded({ source: uri, index, page: result });
       })
       .catch(() => {
         if (active) setFailed(true);
@@ -40,7 +57,7 @@ export function PdfPreview({ uri, onDownload }: { uri?: string; onDownload: () =
     return () => {
       active = false;
     };
-  }, [uri, index, attempt]);
+  }, [uri, index, attempt, pages]);
 
   return (
     <View style={styles.reader}>

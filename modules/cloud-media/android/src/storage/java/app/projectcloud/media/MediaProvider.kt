@@ -40,7 +40,7 @@ class MediaProvider:ContentProvider() {
       private fun reader():SeekableStorageSource {
         media.access()
         check(grants[uri.lastPathSegment]===media)
-        return source ?: StorageGrant.open(media.subject.toString(),media.file.toString()) {
+        return source ?: StorageGrant.open(media.context,media.subject.toString(),media.file.toString()) {
           check(grants[uri.lastPathSegment]===media)
           media.access()
         }.also {source=it}

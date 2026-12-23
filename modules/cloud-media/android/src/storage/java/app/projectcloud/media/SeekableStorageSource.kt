@@ -17,6 +17,8 @@ class SeekableStorageSource(private val owner:UUID, private val version:UUID, pr
   private val partSize:Int, private val segment:Int, key:ByteArray, private val access:()->Unit,
   private val sign:(Boolean)->URL):MediaDataSource() {
   private val secret=key.copyOf()
+  internal var cachedFetch: ((Long, ByteArray, (Long, ByteArray) -> Unit) -> Unit)? = null
+  internal var discardCache: (() -> Unit)? = null
   private fun part(n:Int)=EncryptedPart(secret,owner,version,total,partSize,segment,n)
   private val physical=part(part(1).count).let {it.storedOffset+it.storedLength}
   private var current=0
@@ -42,7 +44,10 @@ class SeekableStorageSource(private val owner:UUID, private val version:UUID, pr
     try {
       val channel=requireNotNull(reader)
       channel.position(position%partSize)
-      val count=channel.read(ByteBuffer.wrap(output))
+      val count=try { channel.read(ByteBuffer.wrap(output)) } catch (failure: Exception) {
+        runCatching { discardCache?.invoke() }
+        throw failure
+      }
       if(count<=0) throw EOFException()
       access()
       output.copyInto(target,offset,0,count)
@@ -52,6 +57,11 @@ class SeekableStorageSource(private val owner:UUID, private val version:UUID, pr
   @Synchronized override fun close(){closed=true;try {reader?.close()} finally {reader=null;secret.fill(0)}}
 
   private fun fetch(first:Long,bytes:ByteArray) {
+    cachedFetch?.let { return it(first, bytes, ::download) }
+    download(first, bytes)
+  }
+
+  private fun download(first:Long,bytes:ByteArray) {
     val last=first+(bytes.size-1)
     var renew=false
     repeat(3) { attempt ->

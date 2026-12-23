@@ -29,6 +29,7 @@ import { Heart as FavoriteIcon,
 import { AnimatedEmptyState } from "../AnimatedEmptyState";
 import { LibraryFileCard } from "./LibraryFileCard";
 import { FilesEmptyState } from "./FilesEmptyState";
+import { PrivateCopies } from "../profile/PrivateCopies";
 import { RecipientCard } from "./RecipientCard";
 import { FileSkeleton } from "./FileSkeleton";
 import { PageNavigation } from "./PageNavigation";
@@ -703,6 +704,8 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           )}
         </View>
       )}
+      {tab === "Files" && !queue && !folder && !route.params.search && !choosing && !query && !count &&
+        <PrivateCopies />}
       {route.params.search && !choosing && !queue && <View style={[layout.row,{paddingHorizontal:18,paddingBottom:8}]}>
         <TextInput style={{flex:1,color:c.ink,backgroundColor:c.card,padding:12,borderRadius:14}} autoFocus accessibilityLabel="Search files" placeholder="Search or type .pdf" placeholderTextColor={c.muted}
           value={query} onChangeText={setQuery} onSubmitEditing={()=>workspace.saveSearch(query).catch(report)}/>

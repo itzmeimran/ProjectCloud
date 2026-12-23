@@ -53,7 +53,7 @@ class StreamActivity : Activity(), SurfaceHolder.Callback, MediaController.Media
         val sessionEpoch=intent.getLongExtra("epoch",-1)
         val wifiOnly=intent.getBooleanExtra("wifi",true)
         val network=requireNotNull(getSystemService(android.net.ConnectivityManager::class.java))
-        StorageGrant.open(account,id) {
+        StorageGrant.open(this@StreamActivity,account,id) {
           check(ticket==epoch && PrivatePlayback.epoch==sessionEpoch)
           if(wifiOnly) check(network.getNetworkCapabilities(network.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true)
         }

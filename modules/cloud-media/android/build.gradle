@@ -11,6 +11,7 @@ android {
 
 android.sourceSets.main.java.srcDir "src/storage/java"
 dependencies {
+  implementation 'com.google.crypto.tink:tink-android:1.20.0'
   implementation project(":cloud-storage")
   implementation "androidx.media3:media3-ui:1.9.1"
 }

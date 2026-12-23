@@ -5,6 +5,7 @@ import { useGalleryBackup } from "./src/services/galleryBackup";
 import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
 import { bindMediaSession } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
+import { observeVault } from "./src/media/vault";
 import React, { useCallback, useEffect, useState } from "react";
 import { requestInitialPermissions } from "./src/services/devicePermissions";
 import { contactPattern,sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
@@ -147,6 +148,9 @@ function Shell() {
     };
   }, [cacheAccount]);
   useEffect(() => bindMediaSession(locked ? undefined : mediaAccount), [mediaAccount, locked]);
+  useEffect(() => {
+    if (ready && signed && mediaAccount && !locked) return observeVault(mediaAccount);
+  }, [ready, signed, mediaAccount, locked]);
   const nav = useNavigationContainerRef<Routes>();
   const [ticket,setTicket]=React.useState<string>();
   const [pendingLink, setPendingLink] = React.useState<string>();
@@ -360,12 +364,10 @@ function AppFrame() {
   const colors = useColors();
   const delay=useWorkspace(s=>s.lockMinutes);
   const owner=useWorkspace(s=>s.mediaAccount);
-  const protect=useWorkspace(s=>s.locked||s.lockMinutes>=0||!!s.prefs["Private screen"]||!!s.personal.guards?.length);
   const last=React.useRef(0);
   useEffect(()=>{
-    if (!owner && !protect) return;
-    void nativeMedia?.screenPrivacy?.(protect).catch(report);
-  },[protect,owner]);
+    void nativeMedia?.screenPrivacy?.(true).catch(report);
+  },[]);
   useEffect(()=>{
     if(!owner||delay<0)return;
     last.current=Date.now();

@@ -6,7 +6,8 @@ import { SignOutOthers } from "./SignOutOthers";
 import type { Props } from "../routes";
 import { ShieldCheck, ShieldAlert, Fingerprint, Lock, Monitor, Clock, KeyRound, Smartphone } from "lucide-react-native";
 import React, { useState } from "react";
-import { Platform, View } from "react-native";
+import { Clipboard, Platform, View } from "react-native";
+import { Copy } from "lucide-react-native";
 import { SvgXml } from "react-native-svg";
 import { Action, Label, Field, Sheet } from "../ui";
 import { PasswordField } from "../access/PasswordForm";
@@ -17,8 +18,6 @@ export function Security({ navigation }: Pick<Props<"Utility">, "navigation">) {
   const [panel, setPanel] = useState<"factor" | "delay" | null>(null);
   const twoFactor = useWorkspace(s => s.twoFactor);
   const email = useWorkspace(s => s.email);
-  const prefs=useWorkspace(s=>s.prefs);
-  const guarded=useWorkspace(s=>!!s.personal.guards?.length);
   const lockMinutes = useWorkspace(s => s.lockMinutes);
   const [setup, setSetup] = useState<{
     id: string;
@@ -109,9 +108,8 @@ export function Security({ navigation }: Pick<Props<"Utility">, "navigation">) {
         {Platform.OS === "android" && (
           <SettingsGroup title="This device">
             <PrivateCopies/>
-            {!!nativeMedia?.screenPrivacy && <SettingsToggle icon={ShieldCheck} title="Block screenshots" detail="Enabled automatically with app or folder lock on supported Android builds."
-              value={lockMinutes>=0||!!prefs["Private screen"]||guarded} disabled={busy||lockMinutes>=0||guarded}
-              onChange={value=>void run(()=>workspace.preferences({prefs:{...prefs,"Private screen":value}}))}/> }
+            <SettingsStatus icon={ShieldCheck} title="Screenshot protection is always on"
+              detail="Android blocks screenshots and hides app screens in recordings." tone="positive" />
             <SettingsToggle title="App lock" detail="Use biometrics or your device screen lock. Foreground inactivity locks after at least one minute."
               icon={Fingerprint} value={lockMinutes >= 0} disabled={busy}
               onChange={enabled => void run(() => auth.configureLock(enabled ? 0 : -1))} />
@@ -140,6 +138,11 @@ export function Security({ navigation }: Pick<Props<"Utility">, "navigation">) {
             <SvgXml xml={setup.xml} width={190} height={190} />
           </View>
           <Label center>{setup.secret}</Label>
+          <Action small plain icon={Copy} title="Copy setup key" disabled={busy} onPress={() => run(async () => {
+            if (nativeMedia?.copySetupKey) await nativeMedia.copySetupKey(setup.secret);
+            else Clipboard.setString(setup.secret);
+            setMessage("Setup key copied. Paste it into your authenticator app.");
+          })} />
         </>}
         {twoFactor && <PasswordField current hint="Current password" placeholder="Enter your current password"
           value={password} onChangeText={setPassword} />}

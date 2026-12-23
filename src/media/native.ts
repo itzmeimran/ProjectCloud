@@ -1,8 +1,11 @@
 import { requireOptionalNativeModule } from "expo";
 import type { Thumbnail, Variant } from "./derivatives";
 interface NativeMedia {
-  screenPrivacy?(enabled:boolean):Promise<void>;
-  vault?(owner:string,action:string,id:string,name:string):Promise<{name:string;id:string}[]>;
+  copySetupKey?(secret:string):Promise<void>;
+  largeCache?():Promise<boolean>;
+  resizeCache?(large:boolean):Promise<void>;
+  screenPrivacy?(enabled:true):Promise<void>;
+  privateVault?(owner:string,action:string,request:string,wifi:boolean):Promise<string>;
   videoQuality?(tag:number,height:number):Promise<number[]>;
   saveFrame?(image:import("expo-video").VideoThumbnail):Promise<void>;
   addListener(

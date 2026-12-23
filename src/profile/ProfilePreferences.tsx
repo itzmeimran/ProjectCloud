@@ -12,6 +12,8 @@ import { galleryStorage,mediaAccess, useBackupStatus } from "../services/gallery
 import { useWorkspace, workspace } from "../services/workspace";
 import { Label, report } from "../ui";
 import { ProfilePage } from "./ProfilePage";
+import { nativeMedia } from "../media/native";
+import { HardDrive } from "lucide-react-native";
 
 export function ProfilePreferences({ page, navigation }: {
   page: "Settings" | "Automatic backup" | "Notification preferences";
@@ -38,6 +40,11 @@ export function ProfilePreferences({ page, navigation }: {
   const enabled = !!prefs["Automatic backup"];
   const videos = prefs["Include videos"] ?? !legacy;
   const [saving, setSaving] = React.useState(false);
+  const [largeCache, setLargeCache] = React.useState<boolean>();
+  React.useEffect(() => {
+    if (page === "Automatic backup" && Platform.OS === "android")
+      void nativeMedia?.largeCache?.().then(setLargeCache).catch(report);
+  }, [page]);
   const [access, setAccess] = React.useState<"full" | "limited" | "denied">();
   const wifiOnly = !!prefs["Wi-Fi only"];
   const combined = !wifiOnly && prefs.Multipath !== false;
@@ -140,6 +147,15 @@ export function ProfilePreferences({ page, navigation }: {
         <Label muted size={12}>Changes apply to future scans. Manage queued uploads in Transfers.</Label>
         <SettingsGroup><SettingsToggle icon={CloudUpload} title="Clean up transfer history" detail="Hide completed entries after 30 days. Offline files and backup receipts stay intact." {...setting("Clean history",!!prefs["Clean history"])}/></SettingsGroup>
         <TransferLimits/>
+        {largeCache !== undefined && <SettingsGroup title="Device storage">
+          <SettingsToggle icon={HardDrive} title="Use a larger cache" value={largeCache} disabled={saving}
+            detail={`Keep up to ${largeCache ? 500 : 250} MiB of encrypted previews on this device. Older items are removed automatically.`}
+            onChange={next => {
+              if (!nativeMedia?.resizeCache || saving) return;
+              setSaving(true);
+              void nativeMedia.resizeCache(next).then(() => setLargeCache(next)).catch(report).finally(() => setSaving(false));
+            }} />
+        </SettingsGroup>}
         <SettingsGroup title="Transfer network">
           <SettingsToggle icon={Network} title="Use Wi-Fi and mobile data together" {...setting("Multipath", combined)} />
           <SettingsToggle icon={Wifi} title="Wi-Fi only" {...setting("Wi-Fi only", wifiOnly)} />

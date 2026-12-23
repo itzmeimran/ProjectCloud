@@ -91,7 +91,7 @@ const photoScopes = new Set(["photos", "album", "screenshots", "favorite_photos"
 const pages = new Map<string, { page: Page; expires: number; refresh: number; photo: boolean }>();
 function cachedPage(request: string) {
   const hit = pages.get(request);
-  return hit && (hit.photo || hit.expires > Date.now()) ? hit.page : undefined;
+  return hit?.page;
 }
 const version = create(() => ({ value: 0, owner: "", refresh: 0, manual: 0, access: 0 }));
 type Totals = ReturnType<typeof storageTotals>;
@@ -285,7 +285,7 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
         else if (!error && page !== cached) {
           pages.delete(pageKey);
           // Even after a long scroll, retain the first page for the next visit.
-          const saved = photo && page.entries.length > 250
+          const saved = infinite && page.entries.length > 250
             ? { entries: page.entries.slice(0, limit), more: true, offset: limit }
             : page;
           if (saved.entries.length <= 250) pages.set(pageKey, { page: saved, expires: Date.now() + 30000, refresh: readStamp, photo });
@@ -294,7 +294,7 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
       }
       setResult({ request, ...state, manual: manualRefresh.current });
     }
-    const options = { delay, keepPrevious: cacheable, cached, fresh, revalidateOnOpen: photo && !fresh };
+    const options = { delay, keepPrevious: cacheable, cached, fresh, revalidateOnOpen: cacheable && !fresh };
     const feed = infinite ? watchScroll(read, publish, options) : undefined;
     scroll.current = feed;
     const loader = feed ?? watchPage<Page>(signal => read(offset, signal), publish, options);

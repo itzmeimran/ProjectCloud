@@ -76,7 +76,8 @@ const fileKey = new RegExp(`^(?:uploads/${uuid}|users/${uuid}/objects/${uuid}|us
 const thumbnailKey = new RegExp(`^users/${uuid}/thumbnails/${uuid}\\.enc$`);
 // Only invoke after the database marks the exact generated locator terminal and all leases expire.
 export async function cleanup(Key:string) {
-  if (!fileKey.test(Key) && !thumbnailKey.test(Key) && !internalKey.test(Key)) throw Error("Invalid locator");
+  if (!fileKey.test(Key) && !thumbnailKey.test(Key) && !internalKey.test(Key) &&
+      !new RegExp(`^${uuid}/[.]projectcloud/vault/${uuid}[.]enc$`).test(Key)) throw Error("Invalid locator");
   for (const UploadId of await pending(Key))
     await client.send(new AbortMultipartUploadCommand({Bucket,Key,UploadId}));
   let KeyMarker: string | undefined, VersionIdMarker: string | undefined;
