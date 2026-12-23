@@ -58,7 +58,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
   };
 
   return (
-    <ProfilePageFrame navigation={navigation} compact>
+    <ProfilePageFrame navigation={navigation}>
       {!selecting&&<TextInput placeholder="Search Trash" accessibilityLabel="Search Trash" placeholderTextColor={c.muted} style={{color:c.ink,padding:12,marginHorizontal:20,backgroundColor:c.card,borderRadius:14}} value={query} onChangeText={search}/>}
       <FlatList
         style={styles.list}

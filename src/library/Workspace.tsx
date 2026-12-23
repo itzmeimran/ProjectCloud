@@ -1,4 +1,4 @@
-import { BrandTitle } from "../BrandTitle";
+import { BrandHeader } from "../BrandTitle";
 import {extensionQuery} from "./organizationRules";
 import {SearchTerm,SearchTools} from "./SearchTools";
 import {useFileDrop} from "./FileTools";
@@ -12,7 +12,6 @@ import { useLibraryPage, usePath } from "../services/library";
 import { mediaWindow } from "../media/paging";
 import { Heart as FavoriteIcon,
   Inbox, Send, ArrowDownWideNarrow, ListChecks, ChevronLeft,
-  Bell,
   Check,
   Ellipsis,
   ChevronDown,
@@ -63,7 +62,6 @@ import {
   ActivityIndicator,
   useWindowDimensions,
   Switch,
-  Text,
   AppState,TextInput,
   View,
 } from "react-native";
@@ -73,7 +71,6 @@ import {
 
 import { tapFeedback, ButtonSurface,
   Action,
-  brand,
   fonts,
   typeSize,
   Label,
@@ -649,40 +646,10 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           )}
         </View>
       ) : (
-        <View
-          style={[
-            layout.row,
-            { paddingHorizontal: homeScreen ? 20 : 22, paddingBottom: 8, minHeight: homeScreen ? 52 : 56, gap: 6 },
-          ]}
-        >
-          {folder || queue || account || tab === "Shared" ? (
-            <Action
-              iconOnly
-              plain
-              title="Back"
-              icon={ChevronLeft}
-              onPress={() => navigation.goBack()}
-            />
-          ) : (
-            <BrandMark size={homeScreen ? 32 : 37} />
-          )}
-          <View style={{ flex: 1 }}>
-            {queue ? <BrandTitle /> : <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              style={{
-                fontFamily: fonts.heading,
-                fontSize: typeSize(queue || account ? 16 : homeScreen ? 20 : 21),
-                letterSpacing: -1.2,
-                color: c.ink,
-              }}
-            >
-              {brand}
-            </Text>}
-          </View>
+        <BrandHeader back={folder || queue || account || tab === "Shared" ? navigation.goBack : undefined}
+          notifications={() => utility("Notifications")}>
           {photo && !queue && !account && <Action plain iconOnly icon={ListChecks} title="Select photos or videos" onPress={()=>setSelecting(true)}/>}
-          <Action plain iconOnly icon={Bell} title="Notifications" onPress={() => utility("Notifications")} />
-          {tab === "Home" && !queue && (
+          {homeScreen && (
             <ButtonSurface
               accessibilityRole="button"
               accessibilityLabel="Open profile"
@@ -702,7 +669,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               <Avatar name={name} uri={avatar} size={34} />
             </ButtonSurface>
           )}
-        </View>
+        </BrandHeader>
       )}
       {tab === "Files" && !queue && !folder && !route.params.search && !choosing && !query && !count &&
         <PrivateCopies />}

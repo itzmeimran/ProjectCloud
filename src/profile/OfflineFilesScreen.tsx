@@ -49,7 +49,7 @@ export function OfflineFilesScreen({ navigation, open }: Pick<Props<"Utility">, 
   const external = (copy: OfflineCopy) => engine?.openExternal(copy.file.uri, copy.file.name.split(".").pop() ?? "").catch(report);
 
   return (
-    <ProfilePageFrame navigation={navigation} compact>
+    <ProfilePageFrame navigation={navigation}>
       <FlatList
         style={{ flex: 1 }}
         contentContainerStyle={{ width: "100%", maxWidth: 800, alignSelf: "center", paddingHorizontal: 18, paddingVertical: 12 }}

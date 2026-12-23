@@ -1,3 +1,4 @@
+import { BrandHeader } from "../BrandTitle";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Backdrop } from "../Artwork";
 import {
@@ -15,7 +16,7 @@ import { PasswordField, PasswordHeader } from "./PasswordForm";
 import { AccountIllustration } from "./AccountIllustration";
 import React, { useState } from "react";
 import { Text, View } from "react-native";
-import { Action, brand, Field, fonts, Label, Page, report, typeSize, useColors } from "../ui";
+import { Action, Field, fonts, Label, Page, report, typeSize, useColors } from "../ui";
 import { Props } from "../routes";
 import { auth, useWorkspace } from "../services/workspace";
 import {
@@ -182,33 +183,7 @@ export function Access({ route, navigation }: Props<"Access">) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
         <Backdrop />
-        <View
-          style={{
-            paddingHorizontal: 22,
-            paddingBottom: 8,
-            minHeight: 56,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-          }}
-        >
-          {mode === "Introduction" ? (
-            <>
-              <BrandMark size={32} />
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                style={{ flexShrink: 1, fontFamily: fonts.heading, fontSize: typeSize(20), letterSpacing: -1, color: c.ink }}
-              >
-                ProjectCloud
-              </Text>
-            </>
-          ) : (
-            <>
-              <Action iconOnly plain title="Back" icon={ChevronLeft} onPress={back} />
-              {verify && <Label strong size={16}>{brand}</Label>}
-            </>
-          )}
+        <BrandHeader back={mode === "Introduction" ? undefined : back}>
           {mode === "Introduction" && step < steps.length - 1 && (
             <Action
               small plain
@@ -219,7 +194,7 @@ export function Access({ route, navigation }: Props<"Access">) {
               onPress={() => navigation.replace("Access", { mode: "Welcome" })}
             />
           )}
-        </View>
+        </BrandHeader>
         <Page transparent inset={26} gap={welcome || accountForm || reset ? 12 : 15}>
           {children}
         </Page>

@@ -89,10 +89,10 @@ export function StartupSplash({
             strokeOpacity={0.75}
           />
         </Svg>
-        <Text style={[styles.title, fontsLoaded && styles.brandFont]}>CloudSpace</Text>
+        <Text style={[styles.title, fontsLoaded && styles.brandFont]}>ProjectCloud</Text>
         <View
           accessibilityRole="progressbar"
-          accessibilityLabel={complete ? "CloudSpace ready" : "Loading CloudSpace"}
+          accessibilityLabel={complete ? "ProjectCloud ready" : "Loading ProjectCloud"}
           accessibilityState={{ busy: !complete }}
           aria-valuemin={0}
           aria-valuemax={100}

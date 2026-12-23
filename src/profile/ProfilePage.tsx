@@ -1,16 +1,15 @@
 import React, { ReactNode } from "react";
-import { ScrollView, View } from "react-native";
+import { ScrollView } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Bell, ChevronLeft } from "lucide-react-native";
+import { BrandHeader } from "../BrandTitle";
 import { Backdrop } from "../Artwork";
 import { StorageRain } from "../library/StorageRain";
 import { Props } from "../routes";
-import { Action, brand, Label, layout, useColors } from "../ui";
+import { Label, useColors } from "../ui";
 
-export function ProfilePageFrame({ navigation, children, compact = false, headerAction }: {
-  navigation: Props<"Utility">["navigation"];
+export function ProfilePageFrame({ navigation, children, headerAction }: {
+  navigation: Props<"Utility">["navigation"] | Props<"Billing">["navigation"];
   children: ReactNode;
-  compact?: boolean;
   headerAction?: ReactNode;
 }) {
   const c = useColors();
@@ -18,12 +17,8 @@ export function ProfilePageFrame({ navigation, children, compact = false, header
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
       <Backdrop />
       <StorageRain />
-      <View style={[layout.row, { paddingHorizontal: 18, minHeight: 54 }, compact && { paddingHorizontal: 12, minHeight: 44, gap: 4 }]}>
-        <Action iconOnly plain title="Back" icon={ChevronLeft} onPress={navigation.goBack} />
-        <View style={{ flex: 1 }}><Label size={compact ? 14 : 16} strong>{brand}</Label></View>
-        {headerAction ?? <Action iconOnly plain title="Notifications" icon={Bell}
-          onPress={() => navigation.push("Utility", { page: "Notifications" })} />}
-      </View>
+      <BrandHeader back={navigation.goBack} trailing={headerAction}
+        notifications={() => navigation.push("Utility", { page: "Notifications" })} />
       {children}
     </SafeAreaView>
   );
@@ -31,7 +26,7 @@ export function ProfilePageFrame({ navigation, children, compact = false, header
 
 export function ProfilePage({ title, navigation, children }: {
   title: string;
-  navigation: Props<"Utility">["navigation"];
+  navigation: Props<"Utility">["navigation"] | Props<"Billing">["navigation"];
   children: ReactNode;
 }) {
   return (

@@ -14,8 +14,7 @@ import { useFonts } from "expo-font";
 import { fontAssets, fonts as typography } from "./src/fonts";
 import * as Network from "expo-network";
 import { ConnectionBanner } from "./src/ConnectionBanner";
-import { BrandTitle } from "./src/BrandTitle";
-import { BrandMark } from "./src/BrandMark";
+import { BrandHeader, BrandTitle } from "./src/BrandTitle";
 import { useOffline } from "./src/services/connection";
 import { backgroundTransfers } from "./src/services/libraryQueue";
 import { useNavigationContainerRef, NavigationContainer, DefaultTheme } from "@react-navigation/native";
@@ -42,7 +41,7 @@ import {
   useWorkspace,
   workspace,
 } from "./src/services/workspace";
-import { Action, brand, Label, layout, report, sheetRouteOptions, typeSize, useColors } from "./src/ui";
+import { Action, Label, layout, report, sheetRouteOptions, typeSize, useColors } from "./src/ui";
 const Stack = createNativeStackNavigator<Routes>();
 function Shell() {
   useGalleryBackup();
@@ -191,7 +190,8 @@ function Shell() {
   if (locked)
     return (
       <SafeAreaView style={layout.body}>
-        <Label strong>CloudSpace is locked</Label>
+        <BrandTitle />
+        <Label strong>App locked</Label>
         <Action icon={LockKeyholeOpen} title="Unlock" onPress={() => auth.unlock().catch(report)} />
         <Action icon={LogOut} title="Sign out" onPress={() => auth.logout().catch(report)} />
       </SafeAreaView>
@@ -199,15 +199,14 @@ function Shell() {
   if (offline && !ready)
     return (
       <SafeAreaView style={{ flex: 1, padding: 28, alignItems: "center", justifyContent: "center", gap: 12 }}>
-        <BrandMark size={68} />
-        <Label strong size={25}>{brand}</Label>
+        <BrandTitle />
         <Label muted center>Your workspace will open when you’re back online.</Label>
       </SafeAreaView>
     );
   if (error && !canOpen)
     return (
       <SafeAreaView style={[layout.body, { flex: 1, backgroundColor: c.bg }]}>
-        <Label strong>{brand}</Label>
+        <BrandTitle />
         <Label size={28} strong>
           Your workspace
         </Label>
@@ -280,35 +279,31 @@ function Shell() {
               name="Utility"
               component={Utility}
               options={({ route }) => ({
-                ...(route.params.page === "Transfers" && { headerTitle: () => <BrandTitle /> }),
                 ...(route.params.page === "Edit profile" && sheetRouteOptions),
-                headerShown: ![
-                  "Trash", "Request account deletion", "Change password", "Edit profile", "Storage",
-                  "Security", "Settings", "Automatic backup", "Notification preferences", "Notifications", "Help and support",
-                  "Privacy policy", "Terms", "Offline files", "Connected devices", "Login activity",
-                ].includes(route.params.page),
-                title:
-                  (
-                    {
-                      Profile: "Account settings",
-                      Transfers: "Upload queue",
-                      Settings: "Appearance",
-                      Security: "Security and privacy",
-                      Recent: "Recently opened",
-                    } as Record<string, string>
-                  )[route.params.page] ?? route.params.page,
+                headerShown: false,
               })}
             />
             <Stack.Screen
               name="Billing"
               component={Billing}
-              options={{ title: "Storage plans" }}
+              options={{ headerShown: false }}
             />
             <Stack.Screen
               name="Preview"
               component={Preview}
               options={({ route }) => ({
                 title: "File preview",
+                header: ({ navigation, options }) => (
+                  <SafeAreaView edges={["top", "left", "right"]} style={{ backgroundColor: c.bg }}>
+                    <BrandHeader back={navigation.goBack}
+                      trailing={options.headerRight?.({ canGoBack: navigation.canGoBack(), tintColor: c.ink })} />
+                    {options.title && options.title !== "File preview" && (
+                      <View style={{ paddingHorizontal: 22, paddingBottom: 8 }}>
+                        <Label strong lines={1}>{options.title}</Label>
+                      </View>
+                    )}
+                  </SafeAreaView>
+                ),
                 ...((route.params.kind === "image" || route.params.kind === "video") && {
                   presentation: "transparentModal" as const,
                   contentStyle: { backgroundColor: "transparent" },

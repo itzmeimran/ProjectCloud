@@ -24,8 +24,7 @@ import { ChevronRight, X } from "lucide-react-native";
 import { useSafeAreaInsets, SafeAreaView } from "react-native-safe-area-context";
 import { useWorkspace } from "./services/workspace";
 import { useMotionPreference } from "./useMotionPreference";
-import config from "../app.json";
-export const brand = config.expo.name;
+export const brand = "ProjectCloud";
 const light = {
   bg: "#f8fafc",
   card: "#ffffff",

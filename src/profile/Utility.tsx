@@ -1,3 +1,5 @@
+import { AccountSettings } from "./AccountDialog";
+import { ProfilePage, ProfilePageFrame } from "./ProfilePage";
 import { RequestAccountDeletion } from "./RequestAccountDeletion";
 import { ChangePassword } from "./ChangePassword";
 import { EditProfile } from "./EditProfile";
@@ -37,7 +39,6 @@ import {
   Action,
   Label,
   layout,
-  Page,
   report,
   Row,
   useColors,
@@ -104,12 +105,19 @@ export function Utility({ route, navigation }: Props<"Utility">) {
     return <ConnectedDevices key={page} navigation={navigation} history={page === "Login activity"} />;
   if (page === "Offline files") return <OfflineFilesScreen navigation={navigation} open={file => open(file, true)} />;
   if (page === "Privacy policy" || page === "Terms") return <PolicyScreen page={page} navigation={navigation} />;
-  if (page === "Transfers") return <UploadQueue open={open} />;
+  if (page === "Transfers") return <ProfilePageFrame navigation={navigation}><UploadQueue open={open} /></ProfilePageFrame>;
+  if (page === "Profile") return <ProfilePageFrame navigation={navigation}>
+    <AccountSettings open={next => navigation.push("Utility", { page: next })} />
+  </ProfilePageFrame>;
 
   if (remote || page === "Duplicates") {
     const data = remote ? library.entries : possibleDuplicates(live);
 
     return (
+      <ProfilePageFrame navigation={navigation}>
+      <View style={{ paddingHorizontal: 22, paddingTop: 12 }}>
+        <Label strong size={28}>{page === "Recent" ? "Recently opened" : page}</Label>
+      </View>
       <FlatList
         style={{ backgroundColor: c.bg }}
         contentContainerStyle={[layout.body, { gap: 6, width: "100%", maxWidth: 800, alignSelf: "center" }]}
@@ -144,11 +152,12 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           return <Row title={file.name} detail={formatSize(file.size)} icon={<FileIcon file={file} size={38} />} onPress={() => open(file)} />;
         }}
       />
+      </ProfilePageFrame>
     );
   }
 
   return (
-    <Page>
+    <ProfilePage title={page} navigation={navigation}>
       {page === "Language" &&
         ["English", "English (UK)", "English (India)"].map((l) => (
           <Row
@@ -190,6 +199,6 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           </View>
         ))}
 
-    </Page>
+    </ProfilePage>
   );
 }
