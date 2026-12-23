@@ -1,3 +1,4 @@
+import {Redeem} from "./src/library/Invite";
 import { FeedbackHost } from "./src/FeedbackHost";
 import { VideoHost } from "./src/media/FloatingVideo";
 import { useGalleryBackup } from "./src/services/galleryBackup";
@@ -6,7 +7,7 @@ import { bindMediaSession } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
 import React, { useCallback, useEffect, useState } from "react";
 import { requestInitialPermissions } from "./src/services/devicePermissions";
-import { sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
+import { contactPattern,sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
 import { AppState, Linking, StatusBar, StyleSheet, View } from "react-native";
 import { useFonts } from "expo-font";
 import { fontAssets, fonts as typography } from "./src/fonts";
@@ -61,7 +62,7 @@ function Shell() {
     if (!ready || !running || !signed || !mediaAccount) return;
     let pending = false;
     const poll = () => {
-      if (pending) return;
+      if (pending || AppState.currentState !== "active") return;
       pending = true;
       workspace
         .tick()
@@ -72,7 +73,8 @@ function Shell() {
     };
     poll();
     const timer = setInterval(poll, tickMs);
-    return () => clearInterval(timer);
+    const resume=AppState.addEventListener("change",state=>{if(state==="active")poll()});
+    return () => {resume.remove();clearInterval(timer)};
   }, [ready, running, signed, mediaAccount]);
   const locked = useWorkspace((s) => s.locked);
   const fontsReady = fonts || !!fontError;
@@ -145,11 +147,17 @@ function Shell() {
   }, [cacheAccount]);
   useEffect(() => bindMediaSession(locked ? undefined : mediaAccount), [mediaAccount, locked]);
   const nav = useNavigationContainerRef<Routes>();
+  const [ticket,setTicket]=React.useState<string>();
   const [pendingLink, setPendingLink] = React.useState<string>();
   useEffect(() => {
     let active = true;
     const receive = (url: string) => {
       if (!active || !url.startsWith("cloudspace://")) return;
+      const invite=url.slice("cloudspace://invite/".length);
+      if(url.startsWith("cloudspace://invite/")&&contactPattern.test(invite)){
+        setPendingLink(undefined);setTicket(invite);return;
+      }
+      setTicket(undefined);
       const id = sharedResourceFromLink(url);
       setPendingLink(id);
       if (!id) report(new Error("Invalid CloudSpace link."));
@@ -328,6 +336,7 @@ function Shell() {
         accessibilityElementsHidden={showingSplash}
         importantForAccessibility={showingSplash ? "no-hide-descendants" : "auto"}
       >
+        {ticket && signed && !showingSplash && !locked && <Redeem key={ticket} ticket={ticket} close={()=>setTicket(undefined)} accepted={id=>{setTicket(undefined);setPendingLink(id)}}/>}
         <SplashFinished.Provider value={!showingSplash}>{navigation}</SplashFinished.Provider>
         {!showingSplash && signed && mediaAccount && <IncomingUploads key={mediaAccount} account={mediaAccount} />}
       </View>
@@ -347,8 +356,24 @@ function Shell() {
 const styles = StyleSheet.create({ app: { flex: 1 } });
 function AppFrame() {
   const colors = useColors();
+  const delay=useWorkspace(s=>s.lockMinutes);
+  const owner=useWorkspace(s=>s.mediaAccount);
+  const protect=useWorkspace(s=>s.locked||s.lockMinutes>=0||!!s.prefs["Private screen"]||!!s.personal.guards?.length);
+  const last=React.useRef(0);
+  useEffect(()=>{
+    if (!owner && !protect) return;
+    void nativeMedia?.screenPrivacy?.(protect).catch(report);
+  },[protect,owner]);
+  useEffect(()=>{
+    if(!owner||delay<0)return;
+    last.current=Date.now();
+    const timer=setInterval(()=>{
+      if(AppState.currentState==="active"&&Date.now()-last.current>=Math.max(delay,1)*60000)auth.lockIdle();
+    },5000);
+    return ()=>clearInterval(timer);
+  },[delay,owner]);
   return (
-    <View style={[styles.app, { backgroundColor: colors.bg }]}>
+    <View onTouchStart={()=>{last.current=Date.now()}} style={[styles.app, { backgroundColor: colors.bg }]}>
       <ConnectionBanner />
       <Shell />
       <MusicSession />

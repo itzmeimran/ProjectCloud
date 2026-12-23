@@ -21,7 +21,7 @@
       "./plugins/with-secure-android",
       "./plugins/with-windows-cmake-path-limit",
       "expo-dev-client",
-      ["expo-video", { "supportsBackgroundPlayback": true }],
+      ["expo-video", { "supportsBackgroundPlayback": true, "supportsPictureInPicture": true }],
       "expo-local-authentication",
       [
         "expo-secure-store",

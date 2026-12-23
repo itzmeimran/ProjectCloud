@@ -21,6 +21,7 @@ export type Appearance = "System" | "Light" | "Dark";
 // Reconcile terminal states, connectivity and background transfers.
 export const tickMs = 3000;
 export const networkWaitLabels = {
+  daily:"Daily data limit reached · Waiting for Wi-Fi",battery:"Paused for low battery",
   window:"Waiting for backup hours",
   queue: "Queued",
   wifi: "Waiting for unmetered Wi-Fi",
@@ -30,6 +31,7 @@ export const networkWaitLabels = {
   limit: "Cloud service limit reached · Retrying every 15 minutes",
 };
 export interface Transfer {
+  queuedAt?:number;
   priorityAt?: number;
   retryAt?: number;
   alreadyBackedUp?: boolean;
@@ -56,6 +58,9 @@ export interface Transfer {
   error?: string;
 }
 export interface Personal {
+  guards?:string[];pins?:string[];
+  covers?:Record<string,string>;
+  sorting?:Record<string,string>;
   visits?: Record<string,{ count:number; at:number }>;
   samples?: { day:string; bytes:number }[];
   styles?: Record<string,{ icon:number; color:string }>;
@@ -214,7 +219,7 @@ function localData(snapshot: Snapshot, endingSession = false) {
     jobs,
     galleryFolders: snapshot.galleryFolders,
     concurrency: snapshot.concurrency,
-    personal: endingSession ? {styles:snapshot.personal.styles, hinted:snapshot.personal.hinted, samples:snapshot.personal.samples} : snapshot.personal,
+    personal: endingSession ? {guards:snapshot.personal.guards,pins:snapshot.personal.pins,covers:snapshot.personal.covers,sorting:snapshot.personal.sorting,styles:snapshot.personal.styles, hinted:snapshot.personal.hinted, samples:snapshot.personal.samples} : snapshot.personal,
     positions: endingSession ? {} : snapshot.positions,
     searches: endingSession ? [] : snapshot.searches,
     notices: endingSession ? [] : snapshot.notices,
@@ -297,7 +302,7 @@ function commit(update: (current: Snapshot) => Partial<Snapshot>, persist = true
 export interface WorkspaceService {
   savePosition(account: string, id: string, seconds: number): Promise<void>;
   saveSearch(term: string): Promise<void>;
-  clearSearches(): Promise<void>;
+  clearSearches(term?:string): Promise<void>;
   load(): Promise<void>;
   change(command: Change): Promise<void>;
   preferences(
@@ -509,7 +514,7 @@ export const workspace: WorkspaceService = {
       searches: [query, ...searches.filter((q) => q.toLowerCase() !== query.toLowerCase())].slice(0, 8),
     }));
   },
-  clearSearches: () => commit(() => ({ searches: [] })),
+  clearSearches: term => commit(s => ({ searches: term?s.searches.filter(q=>q!==term):[] })),
   preferences: async (values) => {
     const account = owner;
     if (values.concurrency !== undefined) {
@@ -529,7 +534,7 @@ export const workspace: WorkspaceService = {
       modesReadAt = Date.now();
     }
     const prefs = values.prefs;
-    if (prefs && ["Wi-Fi only", "Multipath",...Object.keys(prefs).filter(k=>/^(rate|window)[0-9]/.test(k))].some(key => prefs[key] !== useWorkspace.getState().prefs[key])) {
+    if (prefs && ["Wi-Fi only", "Multipath",...Object.keys(prefs).filter(k=>/^(rate|window|daily|battery)[0-9]/.test(k))].some(key => prefs[key] !== useWorkspace.getState().prefs[key])) {
       await setTransferPolicy(account, prefs);
     }
     if (values.prefs && values.prefs["Upload notifications"] !== useWorkspace.getState().prefs["Upload notifications"]) {
@@ -882,6 +887,18 @@ export function observeSession(network?: Parameters<typeof watchConnection>[0], 
 }
 let lastLockMinutes = -1;
 export const auth = {
+  lockIdle(){
+    if(!owner||useWorkspace.getState().lockMinutes<0)return;
+    validation++;
+    unlocked="";
+    clear(true);
+    useWorkspace.setState({locked:true});
+  },
+  async verifyDevice(){
+    const id=owner;
+    await deviceCredential();
+    if(!id||owner!==id)throw Error("Account changed.");
+  },
   async configureLock(minutes: number) {
     const id = owner;
     if (!id || Platform.OS === "web")

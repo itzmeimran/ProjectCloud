@@ -15,13 +15,13 @@ import type { Entry } from "./model";
 export const compactGap = 2;
 
 export function MediaRow({
-  previewVideos, items, columns, mode = "Tiles", open, longPress, selected, caption, captionIncludesName, zoomScale, startOnTile,
+  autoVideo,previewVideos, items, columns, mode = "Tiles", open, longPress, selected, caption, captionIncludesName, zoomScale, startOnTile,
 }: {
-  previewVideos?:boolean;
+  autoVideo?:string;previewVideos?:boolean;
   items: Entry[];
   columns: number;
   zoomScale?: Animated.Value;
-  startOnTile?: (event: GestureResponderEvent) => void;
+  startOnTile?: (event: GestureResponderEvent,id:string) => void;
   mode?: MediaLayout;
   open: (file: Entry) => void;
   longPress?: (file: Entry) => void;
@@ -58,7 +58,7 @@ export function MediaRow({
     return (
       <Animated.View key={file.id} style={{ gap: 4, transform: zoomScale ? [{ scale: zoomScale }] : undefined }}>
         <ButtonSurface
-          onTouchStart={startOnTile}
+          onTouchStart={startOnTile?e=>startOnTile(e,file.id):undefined}
           accessibilityLabel={[file.name, file.kind === "audio" ? "Audio" : playable ? "Video" : "Photo", file.favorite && "Favorite", file.sharingSummary].filter(Boolean).join(", ")}
           accessibilityState={{ selected: checked, disabled: file.deletionPending }}
           disabled={file.deletionPending}
@@ -81,7 +81,7 @@ export function MediaRow({
               )} />
           ) : icon}
           {(file.kind === "image" || file.kind === "video") && <ThumbnailAnchor id={file.id} />}
-          {held===file.id && previewVideos && <HoldPreview file={file}/>}
+          {previewVideos && (held===file.id || autoVideo===file.id) && <HoldPreview file={file} automatic={held!==file.id}/>}
           {compact && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: 1, borderColor: c.line }]} />}
           {checked ? <SelectionMark /> : file.favorite && (
             <View pointerEvents="none" style={[styles.badge, { backgroundColor: "#ffffffec" }]}>

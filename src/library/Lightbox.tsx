@@ -60,7 +60,7 @@ export function Lightbox({
       <MediaSlide>
         {source ? (
           <ImageStage
-            key={JSON.stringify([file.id, source, turns])}
+            key={JSON.stringify([file.id, source, 0])}
             source={source}
             turns={turns}
             placeholder={account && file.owner && (
@@ -168,7 +168,7 @@ export function Lightbox({
       </MediaOverlay>
       {menu && (
         <Controls
-          rotatePhoto={() => setRotation({ id: file.id, turns: (turns + 1) % 4 })}
+          rotatePhoto={() => setRotation({ id: file.id, turns: turns + 1 })}
           items={[file]}
           initial={menu}
           ids={ids}

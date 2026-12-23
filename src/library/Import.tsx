@@ -147,9 +147,11 @@ export function Import({
     }
   }
   const selected = entries.filter(file => file.kind !== "folder").length;
+  const wifiOnly=useWorkspace(s=>s.prefs["Wi-Fi only"]);
   const totalBytes = entries.reduce((sum, file) => sum + file.size, 0);
   return (
     <>
+      {!wifiOnly && totalBytes>=50000000 && <Label muted size={13}>If sent entirely over mobile, these files use about {formatSize(totalBytes)} plus overhead and retries.</Label>}
       <Label muted size={14}>
         {selected} {selected === 1 ? "file" : "files"} selected · {formatSize(totalBytes)}
       </Label>

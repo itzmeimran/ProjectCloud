@@ -1,3 +1,4 @@
+import {useSleep} from "./SleepTimer";
 import { openMusic } from "./MusicBar";
 import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Animated, Easing, PanResponder, Platform, StyleSheet, View } from "react-native";
@@ -24,6 +25,7 @@ export function FullVideo({ player }: { player: VideoPlayer }) {
 
 // A single owner keeps both the decoder and the cloud access lease alive during navigation.
 function Publish({ player, error }: { player?: VideoPlayer; error: boolean }) {
+  useSleep(player);
   useLayoutEffect(() => {
     useVideoSession.setState({ player, failed: error });
     return () => {

@@ -5,7 +5,7 @@ import {
   Animated,
   Easing,
   StyleSheet,
-  KeyboardAvoidingView,
+  KeyboardAvoidingView, Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -21,7 +21,7 @@ import {
 } from "react-native";
 import type { LucideIcon } from "lucide-react-native";
 import { ChevronRight, X } from "lucide-react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets, SafeAreaView } from "react-native-safe-area-context";
 import { useWorkspace } from "./services/workspace";
 import { useMotionPreference } from "./useMotionPreference";
 import config from "../app.json";
@@ -109,21 +109,21 @@ export function Label({
   );
 }
 /** Shared press behavior for actions and compound controls such as file cards. */
-export function tapFeedback() {
+export function tapFeedback(strong=false) {
   if (Platform.OS === "web") return;
-  const feedback = Platform.OS === "android"
+  const feedback = strong ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium) : Platform.OS === "android"
     ? Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Virtual_Key)
     : Haptics.selectionAsync();
   void feedback.catch(() => {});
 }
 
-export function ButtonSurface({ style, onPress, onLongPress, ...props }: PressableProps) {
+export function ButtonSurface({ style, onPress, onLongPress, emphatic, ...props }: PressableProps & {emphatic?:boolean}) {
   return (
     <Pressable
       accessibilityRole="button"
       {...props}
-      onPress={onPress && (event => { tapFeedback(); onPress(event); })}
-      onLongPress={onLongPress && (event => { tapFeedback(); onLongPress(event); })}
+      onPress={onPress && (event => { tapFeedback(emphatic); onPress(event); })}
+      onLongPress={onLongPress && (event => { tapFeedback(true); onLongPress(event); })}
       style={(state) => [
         typeof style === "function" ? style(state) : style,
         state.pressed && { opacity: 0.75 },
@@ -189,6 +189,7 @@ export function Action({
   );
   return (
     <ButtonSurface
+      emphatic={danger}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={title}
       accessibilityState={{ disabled, selected }}
@@ -437,6 +438,13 @@ export function Sheet({
   const reduceMotion = useMotionPreference();
   const [progress] = React.useState(() => new Animated.Value(0));
   const [height, measure] = React.useState(0);
+  const insets=useSafeAreaInsets();
+  const bottom=Math.max(20,insets.bottom+12);
+  React.useEffect(()=>{
+    if(reduceMotion || Platform.OS!=="ios")return;
+    const listener=Keyboard.addListener("keyboardWillChangeFrame",e=>Keyboard.scheduleLayoutAnimation(e));
+    return ()=>listener.remove();
+  },[reduceMotion]);
   const closing = React.useRef(false);
   React.useEffect(() => {
     if (!height || reduceMotion === undefined || closing.current) return;
@@ -528,16 +536,17 @@ export function Sheet({
             <Action plain title="Close" icon={X} iconOnly disabled={!dismissible} onPress={dismiss} />
           </View>
           <ScrollView
+            keyboardDismissMode={Platform.OS==="ios"?"interactive":"on-drag"}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={
               dense
-                ? { paddingHorizontal: 16, paddingTop: inline ? 18 : 4, paddingBottom: inline ? 14 : 37 }
+                ? { paddingHorizontal: 16, paddingTop: inline ? 18 : 4, paddingBottom: inline ? 14 : bottom }
                 : [
                     layout.body,
                     {
                       paddingHorizontal: 16,
                       paddingTop: 10,
-                      paddingBottom: 37,
+                      paddingBottom: bottom,
                     },
                   ]
             }
@@ -550,7 +559,7 @@ export function Sheet({
   );
   if (inline) return sheet;
   return (
-    <Modal transparent animationType="none" onRequestClose={dismiss}>
+    <Modal transparent statusBarTranslucent navigationBarTranslucent animationType="none" onRequestClose={dismiss}>
       {sheet}
     </Modal>
   );

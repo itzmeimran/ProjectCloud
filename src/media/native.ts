@@ -1,6 +1,10 @@
 import { requireOptionalNativeModule } from "expo";
 import type { Thumbnail, Variant } from "./derivatives";
 interface NativeMedia {
+  screenPrivacy?(enabled:boolean):Promise<void>;
+  vault?(owner:string,action:string,id:string,name:string):Promise<{name:string;id:string}[]>;
+  videoQuality?(tag:number,height:number):Promise<number[]>;
+  saveFrame?(image:import("expo-video").VideoThumbnail):Promise<void>;
   addListener(
     event: "audioDisconnected",
     callback: () => void,

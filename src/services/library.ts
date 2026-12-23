@@ -294,7 +294,7 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
       }
       setResult({ request, ...state, manual: manualRefresh.current });
     }
-    const options = { delay, keepPrevious: cacheable, cached, fresh, revalidateOnOpen: photo };
+    const options = { delay, keepPrevious: cacheable, cached, fresh, revalidateOnOpen: photo && !fresh };
     const feed = infinite ? watchScroll(read, publish, options) : undefined;
     scroll.current = feed;
     const loader = feed ?? watchPage<Page>(signal => read(offset, signal), publish, options);
@@ -304,7 +304,12 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
         else loader.refresh();
       }
     });
-    const poll = sharedPage ? setInterval(feed?.revalidate ?? loader.refresh, 30000) : undefined;
+    const poll = sharedPage ? setInterval(() => {
+      // Keep native modules out of the data layer until a mounted screen polls.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { AppState } = require("react-native") as typeof import("react-native");
+      if (AppState.currentState === "active") (feed?.revalidate ?? loader.refresh)();
+    }, 30000) : undefined;
     return () => {
       unsubscribe();
       clearInterval(poll);

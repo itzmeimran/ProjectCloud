@@ -3,8 +3,7 @@ import { useThumbnailZoom } from "./ThumbnailZoom";
 import React, { useLayoutEffect, useMemo, useState } from "react";
 import { Animated, Easing, PanResponder, Platform, StyleSheet, View } from "react-native";
 import { Image as ImageIcon, Play } from "lucide-react-native";
-import { useVideoPlayer, VideoView } from "expo-video";
-import { picture, playback } from "../library/media";
+import { picture } from "../library/media";
 import type { Entry } from "../library/model";
 import { useWorkspace } from "../services/workspace";
 import { useReducedMotion } from "../useMotionPreference";
@@ -12,19 +11,11 @@ import { GalleryThumbnail } from "./GalleryThumbnail";
 import { ImageStage } from "./ImageStage";
 import { pageSlots, shouldDismiss, shouldShowDetails, swipeStep, verticalGesture, type VideoLevel } from "./paging";
 
-function VideoPoster({ source }: { source: NonNullable<ReturnType<typeof playback>> }) {
-  const player = useVideoPlayer(source, p => { p.muted = true; });
-  return <VideoView player={player} nativeControls={false} surfaceType="textureView"
-    contentFit="contain" style={StyleSheet.absoluteFill} />;
-}
-
 function Neighbor({ file }: { file: Entry }) {
   const account = useWorkspace(s => s.mediaAccount);
   const Icon = file.kind === "video" ? Play : ImageIcon;
   const icon = <Icon size={34} color="#ffffffaa" />;
   if (file.shared === "with") return icon;
-  const video = file.kind === "video" && playback(file);
-  if (video) return <VideoPoster source={video} />;
   return account && file.owner === account
     ? <GalleryThumbnail file={file} owner={account} square contain edge={512} icon={icon} allowVideoGeneration={false} />
     : icon;

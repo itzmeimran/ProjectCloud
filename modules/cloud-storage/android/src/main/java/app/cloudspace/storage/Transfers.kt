@@ -431,7 +431,8 @@ object Transfers {
                 .put("partSize",input.optInt("partSize",32 * 1048576))
                 .put("segment",input.optInt("segment",1048576))
         }
-        if (direction == "upload") job.put("queued", job.getString("state") == "running").put("queuedAt", System.currentTimeMillis())
+        job.put("queuedAt", System.currentTimeMillis())
+        if (direction == "upload") job.put("queued", job.getString("state") == "running")
         synchronized(this) {
             directory(c,id).mkdirs()
             if (input.has("intakeId")) {
@@ -510,6 +511,10 @@ object Transfers {
                 job.getBoolean("wifi") && (!network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                     !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) ->
                     job.put("waitingFor", "wifi")
+                job.optString("direction")=="upload" && !job.optBoolean("verifying") && UploadBudget.low(c,job.getString("account")) ->
+                    job.put("waitingFor","battery")
+                job.optString("direction")=="upload" && !job.optBoolean("verifying") && !UploadBudget.available(c,job.getString("account")) && !UploadNetworks.available(c,true) ->
+                    job.put("waitingFor","daily")
                 job.optBoolean("waitingMatch") -> job.put("waitingFor", "match")
                 job.optBoolean("storageLimit") -> job.put("waitingFor", "limit")
                 job.optBoolean("storageRetry") -> job.put("waitingFor", "storage")

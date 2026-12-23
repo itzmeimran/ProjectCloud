@@ -1,3 +1,4 @@
+import {Organize,Location} from "./Organize";
 import { FolderStyle, reversible } from "./FileTools";
 import { MediaDetails } from "./MediaDetails";
 import { useConfirmation } from "../ConfirmationSheet";
@@ -299,6 +300,7 @@ export function Controls({
       {mode === "share" && first && (
         <Sharing key={first.id} file={first} />
       )}
+      {mode==="info" && first && !first.previewOnly && <Location file={first} path={infoPath}/>}
       {mediaInfo && first && <MediaDetails file={first} path={infoPath} />}
       {mode === "info" && first && !mediaInfo && (
         <>
@@ -329,6 +331,7 @@ export function Controls({
           </Label>
         </>
       )}
+      {mode==="actions" && first && <Organize files={selected} done={done}/>}
       {mode==="actions" && selected.length===1 && first?.kind==="folder" && first.shared!=="with" && <FolderStyle file={first}/>}
       {mode === "actions" && first && (
         <FileActions files={selected} busy={busy} download={download} run={run}

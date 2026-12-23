@@ -1,8 +1,13 @@
+import {SleepTimer} from "./SleepTimer";
+import {nativeMedia} from "./native";
+import {useVideoSession} from "./videoState";
+import {useWorkspace} from "../services/workspace";
+import {notify} from "../feedback";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useIsFocused } from "@react-navigation/native";
 import * as Orientation from "expo-screen-orientation";
 import type { VideoPlayer } from "expo-video";
-import { Check, Gauge, RotateCw, Smartphone, Tablet } from "lucide-react-native";
+import { Camera,Lock,PictureInPicture2, Check, Gauge, RotateCw, Smartphone, Tablet } from "lucide-react-native";
 import React, { useEffect, useRef, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -12,7 +17,24 @@ function speed(player: VideoPlayer, value: number) {
   player.playbackRate = value;
 }
 
-export function PlaybackOptions({ player }: { player: VideoPlayer }) {
+export function PlaybackOptions({ player,lockTouches }: { player: VideoPlayer;lockTouches:()=>void }) {
+  const system=useVideoSession(s=>s.systemPip);
+  const shared=useVideoSession(s=>s.request?.file.shared==="with");
+  const lockEnabled=useWorkspace(s=>s.lockMinutes>=0);
+  const tag=useVideoSession(s=>s.surfaceTag);
+  const [tracks,setTracks]=useState<number[]>([]);
+  const [quality,selectQuality]=useState(0);
+  const [saving,setSaving]=useState(false);
+  async function save(){
+    if(!nativeMedia?.saveFrame || saving)return;
+    setSaving(true);
+    try {
+      const [frame]=await player.generateThumbnailsAsync([player.currentTime],{maxWidth:3840,maxHeight:2160});
+      if(!frame)throw Error("Could not capture this frame.");
+      try{await nativeMedia.saveFrame(frame)}finally{frame.release()}
+      show(false);notify("Frame saved to Pictures/ProjectCloud");
+    }catch(e){show(false);report(e)}finally{setSaving(false)}
+  }
   const [open, show] = useState(false);
   const [rate, setRate] = useState(player.playbackRate);
   const [lock, setLock] = useState(Orientation.OrientationLock.DEFAULT);
@@ -38,6 +60,7 @@ export function PlaybackOptions({ player }: { player: VideoPlayer }) {
   return <>
     <ButtonSurface style={styles.button} accessibilityLabel="Playback settings" onPress={() => {
       setRate(player.playbackRate);
+      if(tag)void nativeMedia?.videoQuality?.(tag,-1).then(setTracks).catch(()=>setTracks([]));
       show(true);
     }}>
       <Gauge size={21} color="white" />
@@ -57,6 +80,20 @@ export function PlaybackOptions({ player }: { player: VideoPlayer }) {
               onPress={() => Orientation.lockAsync(value).then(() => setLock(value)).catch(report)} />)}
         </View>
       </>}
+      {tracks.length>1 && tag ? <><Label strong>Maximum playback resolution</Label>
+        <View style={[layout.row,styles.options]}>{[0,...tracks].map(h=>
+          <Action key={h} small icon={quality===h?Check:Gauge} title={h?h+"p":"Auto"} primary={quality===h}
+            onPress={()=>nativeMedia?.videoQuality?.(tag,h).then(()=>selectQuality(h)).catch(report)}/>)}</View></>:
+          <Label muted size={13}>Original quality {tracks.length?tracks[0]+"p":""}</Label>}
+      <SleepTimer player={player}/>
+      <View style={[layout.row,styles.options]}>
+        <Action small outline title="Lock controls" icon={Lock} onPress={()=>{show(false);lockTouches()}}/>
+        {!shared && Platform.OS==="android" && Number(Platform.Version)>=29 && !!nativeMedia?.saveFrame &&
+          <Action small outline title="Save frame" disabled={saving} icon={Camera} onPress={save}/>}
+        {!shared && !lockEnabled && Platform.OS==="android" && Number(Platform.Version)>=26 && !!nativeMedia?.saveFrame &&
+          <Action small outline title={system?"Auto PiP on":"Auto PiP off"} primary={!!system} icon={PictureInPicture2}
+          onPress={()=>useVideoSession.setState({systemPip:!system})}/>}
+      </View>
       <Label muted size={13}>Swipe vertically on the left for brightness or the right for volume. Double-tap either side to skip 10 seconds. Hold for double speed.</Label>
     </Sheet>}
   </>;

@@ -126,7 +126,14 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             }
             if (state!="running" || job.optBoolean("queued")) return Result.success()
             if (uploading && Transfers.deferBackup(c,id,job)) return Result.success()
-            transport.wifiOnly = job.getBoolean("wifi")
+            val account=job.getString("account")
+            val constrained=uploading && !job.optBoolean("verifying")
+            val cap=constrained && !UploadBudget.available(c,account)
+            if (constrained && (UploadBudget.low(c,account) || (cap && !UploadNetworks.available(c,true)))) {
+                Transfers.next(c,id,job,120L)
+                return Result.success()
+            }
+            transport.wifiOnly = job.getBoolean("wifi") || cap
             if (!UploadNetworks.available(c, transport.wifiOnly)) return Result.retry()
             if (credentials(if (uploading) "status" else "read") == null) {
                 if (uploading && !job.optBoolean("waitingSession"))
@@ -153,6 +160,11 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             return Result.success()
         } catch (failure: Exception) {
             if (!current()) return Result.success()
+            if (failure is BudgetExceeded) {
+                val saved=Transfers.read(c,id)
+                if(saved.getInt("generation")==generation)Transfers.next(c,id,saved,30L)
+                return Result.success()
+            }
             // A lost route is not a failed file. Start a new constrained attempt
             // from disk, including pendingPut, without exhausting the file budget.
             if (job.optString("direction") == "upload" && job.optString("state") == "running" &&

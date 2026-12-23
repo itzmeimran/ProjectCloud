@@ -38,7 +38,7 @@ import { currentUploads, uploadBatches, uploadProgress, uploadTime, type BatchAc
 import { formatSize, type Entry } from "./model";
 import { mediaColumns } from "./browseLayouts";
 import { MediaRow } from "./MediaRow";
-import { historyTotals, transferRows, transferTime } from "./transferHistory";
+import { latestSummary,historyTotals, transferRows, transferTime } from "./transferHistory";
 import { useReducedMotion } from "./StorageRain";
 
 function bytes(n: number) {
@@ -378,7 +378,9 @@ export function LatestUpload({ open }: { open: () => void }) {
   const { latest: job, count } = useMemo(() => currentUploads(jobs), [jobs]);
   const reduce = useReducedMotion();
   const c = useColors();
-  if (!job) return null;
+  const [hidden,hide]=useState<string>();
+  const batch=job?.session??job?.id;
+  if (!job || hidden===batch) return null;
   return (
     <ButtonSurface
       accessibilityRole="button"
@@ -400,7 +402,7 @@ export function LatestUpload({ open }: { open: () => void }) {
             }}>{count - 1} more</Text>
           </View>
         )}
-        <ChevronRight size={16} color={c.accent} />
+        <Action small plain iconOnly title="Hide upload progress" icon={X} onPress={()=>hide(batch)}/>
       </View>
       <Progress key={job.id} jobs={[job]} single dashboard reduce={reduce} />
       {account && job.status === "Running" && <UploadConnections key={account} compact account={account} />}
@@ -460,12 +462,19 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
   }
   const columns = mediaColumns(useWindowDimensions().width);
   const [detailId, showDetail] = useState<string>();
+  const prune=useWorkspace(s=>s.prefs["Clean history"]);
+  const [now,updateTime]=useState(Date.now);
+  useEffect(()=>{
+    if(!prune)return;
+    const timer=setInterval(()=>updateTime(Date.now()),60000);
+    return ()=>clearInterval(timer);
+  },[prune]);
   const visible = useMemo(() => {
-    const matches = jobs.filter(job => tabFor(job) === tab);
+    const matches = jobs.filter(job => tabFor(job) === tab && !(prune && job.status==="Complete" && transferTime(job)>0 && transferTime(job)<now-30*86400000));
     return tab === "Active" ? matches.sort((a, b) =>
       Number(a.waitingFor === "queue") - Number(b.waitingFor === "queue") || (b.priorityAt ?? 0) - (a.priorityAt ?? 0)) : matches;
-  }, [jobs, tab]);
-  const totals=useMemo(()=>historyTotals(visible),[visible]);
+  }, [jobs, tab,prune,now]);
+  const totals=useMemo(()=>({...historyTotals(visible),last:latestSummary(visible)}),[visible]);
   const data = useMemo(() => transferRows(visible, expanded, tab !== "Active", columns),
     [visible, expanded, tab, columns]);
   const downloads = visible.filter(job => job.direction === "Download" && job.status === "Running");
@@ -574,6 +583,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
             <TransferTabs selected={tab} onChange={value => { showDetail(undefined); setTab(value); }} />
             {(tab==="Uploaded"||tab==="Downloaded") && <TransferCard>
               <Label strong size={14}>Completed transfers</Label>
+              {totals.last && <Label muted size={13}>Latest · {formatSize(totals.last.size)} in {totals.last.seconds}s · {formatSize(totals.last.speed)}/s including queue time</Label>}
               <Label muted size={13}>Today · {totals.day.count} files · {formatSize(totals.day.bytes)}</Label>
               <Label muted size={13}>Last 7 days · {totals.seven.count} files · {formatSize(totals.seven.bytes)}</Label>
             </TransferCard>}

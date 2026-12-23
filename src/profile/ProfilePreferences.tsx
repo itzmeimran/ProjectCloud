@@ -1,3 +1,4 @@
+import {StorageAccessFramework} from "expo-file-system/legacy";
 import {TransferLimits} from "./TransferLimits";
 import React from "react";
 import { AppState, Linking, Platform, View } from "react-native";
@@ -7,7 +8,7 @@ import { ThemePicker } from "./ThemePicker";
 import { SettingsGroup, SettingsRow, SettingsStatus, SettingsToggle } from "./SettingsGroup";
 import { mediaPermissions } from "../services/devicePermissions";
 import type { Props } from "../routes";
-import { mediaAccess, useBackupStatus } from "../services/galleryBackup";
+import { galleryStorage,mediaAccess, useBackupStatus } from "../services/galleryBackup";
 import { useWorkspace, workspace } from "../services/workspace";
 import { Label, report } from "../ui";
 import { ProfilePage } from "./ProfilePage";
@@ -79,6 +80,16 @@ export function ProfilePreferences({ page, navigation }: {
     }
   }
 
+  async function addFolder(){
+    if(!account||!galleryStorage?.folderDisplayName)throw Error("Choose a folder in the Android app.");
+    const result=await StorageAccessFramework.requestDirectoryPermissionsAsync();
+    if(!result.granted)return;
+    const uri=result.directoryUri;
+    const name=await galleryStorage.folderDisplayName(account,uri);
+    if(!name||useWorkspace.getState().mediaAccount!==account)return;
+    const chosen=[...folders.filter(f=>f.uri!==uri),{uri,name}];
+    await workspace.preferences({galleryFolders:chosen,prefs:{...prefs,"Device media":false,"Include videos":videos}});
+  }
   function setting(key: string, value: boolean) {
     return { value, disabled: saving, onChange: (next: boolean) => updatePreference(key, next).catch(report) };
   }
@@ -112,6 +123,10 @@ export function ProfilePreferences({ page, navigation }: {
           <SettingsToggle icon={CloudUpload} title="Automatic backup"
             detail={legacy ? folders.map(f => f.name).join(", ") : "Save new " + (videos ? "photos and videos" : "photos") + " to your cloud."}
             {...setting("Automatic backup", enabled)} />
+          {Platform.OS==="android" && <SettingsRow icon={Images} title={legacy?"Add backup folder":"Back up selected folders only"}
+            detail="Choose a folder to use selected-folder scanning instead of the full library." onPress={()=>addFolder().catch(report)}/>}
+          {legacy && folders.length>1 && folders.map(f=><SettingsRow key={f.uri} title={f.name} detail="Remove from future scans" icon={Images}
+            onPress={()=>workspace.preferences({galleryFolders:folders.filter(v=>v.uri!==f.uri)}).catch(report)}/>)}
           {legacy && <SettingsRow title="Switch to all device folders" icon={Images} disabled={saving}
             onPress={() => updatePreference("Device media", true).catch(report)} />}
           {!legacy && <SettingsToggle icon={Camera} title="Camera folder only"
@@ -123,6 +138,7 @@ export function ProfilePreferences({ page, navigation }: {
             onPress={() => Linking.openSettings().catch(report)} />}
         </SettingsGroup>
         <Label muted size={12}>Changes apply to future scans. Manage queued uploads in Transfers.</Label>
+        <SettingsGroup><SettingsToggle icon={CloudUpload} title="Clean up transfer history" detail="Hide completed entries after 30 days. Offline files and backup receipts stay intact." {...setting("Clean history",!!prefs["Clean history"])}/></SettingsGroup>
         <TransferLimits/>
         <SettingsGroup title="Transfer network">
           <SettingsToggle icon={Network} title="Use Wi-Fi and mobile data together" {...setting("Multipath", combined)} />

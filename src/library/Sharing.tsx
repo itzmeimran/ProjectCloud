@@ -1,3 +1,4 @@
+import {Invite,useMinute,expiryLabel} from "./Invite";
 import { useConfirmation } from "../ConfirmationSheet";
 import React, { useCallback, useEffect, useState } from "react";
 import {
@@ -30,6 +31,7 @@ type Grant = {
 };
 
 export function Sharing({ file }: { file: Entry }) {
+  const now=useMinute();
   const { confirm, confirmation } = useConfirmation();
   const [detail, setDetail] =
     useState<Awaited<ReturnType<typeof sharedDetail>>>();
@@ -225,6 +227,7 @@ export function Sharing({ file }: { file: Entry }) {
         disabled={busy || !selected.length}
         onPress={() => void run(save)}
       />
+      <Invite target={file.id} recipient={selected.length===1?selected[0]:undefined} expiry={expiry}/>
       <Action
         title="Copy registered-user link"
         icon={Users}
@@ -253,7 +256,7 @@ export function Sharing({ file }: { file: Entry }) {
               " · Shared " +
               new Date(g.created_at).toLocaleDateString() +
               (g.expires_at
-                ? " · Expires " + new Date(g.expires_at).toLocaleString()
+                ? " · Expires " + new Date(g.expires_at).toLocaleString()+" · "+expiryLabel(g.expires_at,now)
                 : " · No expiry") +
               " · Tap to edit"
             }

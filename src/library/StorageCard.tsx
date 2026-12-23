@@ -41,6 +41,18 @@ function StorageReveal({ ready, fraction }: { ready: boolean; fraction: number }
   );
 }
 
+function AnimatedUsage({bytes}:{bytes:number}){
+ const reduce=useMotionPreference();
+ const [value]=React.useState(()=>new Animated.Value(bytes));
+ const [shown,set]=React.useState(bytes);
+ React.useEffect(()=>{
+   const token=value.addListener(({value:n})=>set(Math.round(n)));
+   const transition=Animated.timing(value,{toValue:bytes,duration:reduce===false?360:0,useNativeDriver:false});
+   transition.start();
+   return ()=>{transition.stop();value.removeListener(token)};
+ },[bytes,value,reduce]);
+ return <>{formatSize(shown)}</>
+}
 export function StorageCard({
   storage,
   label = "Manage",
@@ -131,7 +143,7 @@ export function StorageCard({
                 numberOfLines={1}
                 style={[styles.chartLabel, { color: c.ink, fontFamily: fonts.heading, fontSize: numberSize }]}
               >
-                {formatSize(committed)}
+                <AnimatedUsage bytes={committed}/>
               </Text>
               <Text
                 adjustsFontSizeToFit

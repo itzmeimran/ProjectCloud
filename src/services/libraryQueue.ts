@@ -21,6 +21,7 @@ export interface UploadProgress {
   speed: number;
 }
 export interface QueueStatus {
+  queuedAt?:number;
   priorityAt?: number;
   retryAt?: number;
   alreadyBackedUp?: boolean;
@@ -90,6 +91,7 @@ interface NativeQueue {
   addListener?(name: "uploadProgress", listener: (sample: UploadProgress) => void): { remove(): void };
   setConcurrency?(account: string, limit: number): Promise<void>;
   setWifiOnly(account: string, wifi: boolean): Promise<void>;
+  setBudget?(account:string,daily:number,battery:number):Promise<void>;
   setTransferLimits?(account:string,start:number,end:number,rate:number):Promise<void>;
   setUploadPolicy?(account: string, wifi: boolean, combine: boolean, charging: boolean): Promise<void>;
   setUploadNotifications?(account: string, enabled: boolean): Promise<void>;
@@ -139,7 +141,9 @@ export async function setTransferConcurrency(account: string, limit: number) {
 
 export async function setTransferPolicy(account: string, prefs: Record<string, boolean>) {
   const native = optionalQueue();
-  const {start,end,rate}=limits(prefs);
+  const {start,end,rate,daily,battery}=limits(prefs);
+  if(native?.setBudget)await native.setBudget(account,daily,battery);
+  else if(daily||battery)throw Error("Update Android to use transfer budgets.");
   if(native?.setTransferLimits)await native.setTransferLimits(account,start,end,rate);
   else if(start!==end||rate)throw Error("Update the Android app to use backup hours and mobile limits.");
   const wifi = !!prefs["Wi-Fi only"];
@@ -381,7 +385,7 @@ function fromNative(job: Transfer, s: QueueStatus, restoring = false): Transfer 
   const terminal = s.state === "complete" || s.state === "failed" || s.state === "cancelled";
   const previousTime = job.file.id === s.version && job.status === states[s.state] ? job.finishedAt : undefined;
   const next: Transfer = {
-    ...job,
+    ...job,queuedAt:s.queuedAt??job.queuedAt,
     // Older Android clients can only date transitions observed while running.
     finishedAt: terminal ? s.finishedAt ?? previousTime ?? (restoring ? undefined : Date.now()) : undefined,
     session: s.uploadBatch ?? job.session,

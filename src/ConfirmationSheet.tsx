@@ -1,6 +1,6 @@
 import React from "react";
 import { View } from "react-native";
-import { Check, CircleX, EyeOff, Hourglass, RotateCcw, Trash2, UserMinus, X, type LucideIcon } from "lucide-react-native";
+import { Download,Check, CircleX, EyeOff, Hourglass, RotateCcw, Trash2, UserMinus, X, type LucideIcon } from "lucide-react-native";
 import { Action, Label, Sheet, useColors } from "./ui";
 
 type Props = {
@@ -51,6 +51,7 @@ export function ConfirmationSheet({
 
 const actions = {
   trash: { icon: Trash2, confirmLabel: "Move to Trash" },
+  exportCopy:{icon:Download,confirmLabel:"Export copy",danger:false},
   purge: { icon: Trash2, confirmLabel: "Remove" },
   empty: { icon: Trash2, confirmLabel: "Empty Trash" },
   hide: { icon: EyeOff, confirmLabel: "Hide item" },

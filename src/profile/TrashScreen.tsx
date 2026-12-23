@@ -1,6 +1,6 @@
 import { useConfirmation } from "../ConfirmationSheet";
 import React, { useState } from "react";
-import { ActivityIndicator, FlatList, StyleSheet, AppState, View } from "react-native";
+import { ActivityIndicator, TextInput, FlatList, StyleSheet, AppState, View } from "react-native";
 import { ArchiveRestore, ListChecks, SquareCheck, Trash2, X } from "lucide-react-native";
 import { AnimatedEmptyState } from "../AnimatedEmptyState";
 import { TrashFileCard, TrashActions } from "./TrashFileCard";
@@ -21,7 +21,8 @@ function trashDetail(item: Entry) {
 export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">) {
   const { confirm, confirmation } = useConfirmation();
   const c = useColors();
-  const library = useLibraryPage({ scope: "trash", ordering: "Created" }, true, true);
+  const [query,search]=useState("");
+  const library = useLibraryPage({ scope: "trash", term:query.trim(), ordering: "Created" }, true, true);
   const scrollProps = usePageScroll(library.more);
   const [now, setNow] = useState(Date.now);
   React.useEffect(() => {
@@ -58,6 +59,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
 
   return (
     <ProfilePageFrame navigation={navigation} compact>
+      {!selecting&&<TextInput placeholder="Search Trash" accessibilityLabel="Search Trash" placeholderTextColor={c.muted} style={{color:c.ink,padding:12,marginHorizontal:20,backgroundColor:c.card,borderRadius:14}} value={query} onChangeText={search}/>}
       <FlatList
         style={styles.list}
         contentContainerStyle={styles.content}
@@ -70,7 +72,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
           <View>
             <View style={styles.heading}>
               <Label size={28} strong>Trash</Label>
-              {!selecting && library.entries.length > 0 && (
+              {!selecting && !query && library.entries.length > 0 && (
                 <Action small plain danger icon={Trash2} title="Empty trash" onPress={() => confirm("empty",
                   "Empty trash?",
                   "All items will disappear from Trash. Only an administrator can recover them before their original deletion dates.",
@@ -99,7 +101,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
         }
         ListHeaderComponentStyle={{ marginBottom: 18 }}
         ListEmptyComponent={!library.busy && !library.error ? (
-          <AnimatedEmptyState icon={Trash2} title="Trash is empty" detail="Files and folders you delete will appear here." />
+          <AnimatedEmptyState icon={Trash2} title={query?"No matches":"Trash is empty"} detail="Files and folders you delete will appear here." />
         ) : undefined}
         ListFooterComponent={library.loadingMore ? <ActivityIndicator color={c.accent} /> : <PageNavigation page={library} />}
         renderItem={({ item }) => (

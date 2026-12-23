@@ -23,7 +23,7 @@ import { ScrollView, StatusBar, StyleSheet, View } from "react-native";
 import { LocalPlayer } from "../media/LocalPlayer";
 import { nativeMedia } from "../media/native";
 import {
-  ChevronLeft,
+  LockOpen, ChevronLeft,
   ExternalLink,
   Download,
   Ellipsis,
@@ -42,7 +42,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
   const { confirm, confirmation } = useConfirmation();
   const c = useColors(),
     files = useWorkspace((s) => s.files),
-    live = activeFiles(files),
+    live = React.useMemo(()=>activeFiles(files),[files]),
     neighbors = useWorkspace((s) => s.mediaNeighbors),
     preview = useWorkspace((s) => s.preview),
     selected =
@@ -51,6 +51,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         : (neighbors?.find((x) => x.id === route.params.id) ??
           live.find((x) => x.id === route.params.id));
   const [reload, setReload] = useState({ id: route.params.id, attempt: 0 });
+  const [touchLock,setTouchLock]=useState<string>();
   const [slideshow, setSlideshow] = useState(false);
   const attempt = reload.id === route.params.id ? reload.attempt : 0;
   const video = useFullscreenVideo(selected);
@@ -164,7 +165,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
                       options={f.kind === "image"
                         ? <Slideshow files={items} index={index} go={pager.go} playing={slideshow}
                             play={setSlideshow} blocked={!!menu || sourceFailed} />
-                        : video.player && !video.failed ? <PlaybackOptions player={video.player} /> : undefined}
+                        : video.player && !video.failed ? <PlaybackOptions player={video.player} lockTouches={()=>setTouchLock(f.id)} /> : undefined}
                       minimize={video.player && !video.failed && selected
                         ? () => minimizeVideo(selected, items, navigation.goBack) : undefined}
                       more={f.previewOnly || (f.kind === "video" && f.shared === "with" && !video.player) ? undefined : () => setMenu("actions")} />
@@ -174,6 +175,10 @@ export function Preview({ route, navigation }: Props<"Preview">) {
             )}
           </MediaPager>
         </MediaMetadataProvider>
+        {video.player && touchLock===f.id && <View onStartShouldSetResponder={()=>true}
+          style={{position:"absolute",left:0,right:0,top:0,bottom:0,alignItems:"center",justifyContent:"flex-end",paddingBottom:50}}>
+          <Action overlay icon={LockOpen} title="Unlock controls" onPress={()=>setTouchLock(undefined)}/>
+        </View>}
       </MediaChrome>
     );
   }

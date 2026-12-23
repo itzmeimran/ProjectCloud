@@ -11,9 +11,10 @@ import { Action, Label, Sheet, layout, report, useColors } from "../ui";
 import { FileIcon } from "./FileIcon";
 import { formatSize, type Entry } from "./model";
 
-export function HoldPreview({ file }: { file: Entry }) {
-  const remote = useRemoteOriginal(useLocalOriginal(file));
-  const uri = remote.file?.uri;
+export function HoldPreview({ file,automatic }: { file: Entry;automatic?:boolean }) {
+  const local=useLocalOriginal(file);
+  const remote = useRemoteOriginal(automatic?undefined:local);
+  const uri = automatic?local?.uri:remote.file?.uri;
   const source = React.useMemo(() => (uri ? playback({ ...file, uri }) : playback(file)), [file, uri]);
   const player = useVideoPlayer(source, (p) => {
     p.muted = true;

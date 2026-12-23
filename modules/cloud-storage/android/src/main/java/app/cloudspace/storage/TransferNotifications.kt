@@ -19,6 +19,11 @@ internal object TransferNotifications {
     private const val RESULTS = "transfer_results"
     private const val ID = 1
     const val SERVICE_ID = 7401
+    private fun speed(context:Context,account:String):String {
+        val sample=UploadNetworks.traffic.snapshot(account,SystemClock.elapsedRealtime())
+        val bytes=((sample.getValue("wifi")+sample.getValue("mobile")+sample.getValue("other"))/5).toLong()
+        return if(bytes>0) " · "+android.text.format.Formatter.formatShortFileSize(context,bytes)+"/s" else ""
+    }
     private const val SUMMARY = "queue"
     private val lastUpdate = mutableMapOf<String, Long>()
     private val failures = mutableSetOf<String>()
@@ -110,6 +115,7 @@ internal object TransferNotifications {
                 .setPriority(Notification.PRIORITY_LOW)
             if (!finished) {
                 if (notice != null) notice.applyTo(context, builder) else builder.setProgress(0, 0, true)
+                builder.setSubText(speed(context,account).removePrefix(" · "))
             }
         }
     }
@@ -178,6 +184,7 @@ internal object TransferNotifications {
             .setOngoing(true).setPriority(Notification.PRIORITY_LOW)
         if (detailed) BackgroundTransfers.grant?.account?.let { account ->
             notices[account]?.takeUnless { it.paused }?.applyTo(context, builder)
+            builder.setSubText(speed(context,account).removePrefix(" · "))
         }
         return builder.build()
     }

@@ -40,6 +40,19 @@ Every labeled button must include an icon. Choose the icon and its position from
 - Use `end` for forward navigation or progression. Get started, Next, and Continue use a trailing `ArrowRight`.
 - Give icon-only buttons an accessible label that describes the action.
 
+## Eight-phase stabilization and refinement plan
+
+Checked items indicate code audit and implementation. Device and staging checks remain open. Keep device acceptance separate from implementation. See [consolidated results](docs/stabilization-testing.md).
+
+1. [x] Functionality and bug audit — runtime errors, warnings, regressions and existing coverage.
+2. [x] Performance — renders, thumbnail cache and preloading, gallery memory and scrolling, tab requests, startup, playback cleanup and background battery usage.
+3. [x] Consistency — typography, spacing, buttons, icons, corners, headers, navigation, feedback states, keyboard-aware drawers, keyboard transitions, haptics and edge-to-edge Android.
+4. [x] Media — anchored pinch, automatic previews, photo rotation, playback quality, frame capture, touch lock, sleep timer and system picture-in-picture.
+5. [x] Files and search — inline rename, folder sort, album covers, pins, breadcrumbs, bulk rename, copy path and sharing details, document search, smart collections, extensions, date search, Trash search, individual history removal and sticky search.
+6. [x] Transfers — new folder backup, mobile estimates, daily cap, battery threshold, notification speed, completion summary, history cleanup and network diagnostics.
+7. [x] Dashboard — animated numbers, dismissible progress, recent photo carousel, contextual greeting, entrance motion and storage warnings. Preserve fixed section order and conditional backup prompt.
+8. [x] Security — folder authentication, private vault, recent-app privacy, idle lock, screenshot protection, password-protected links and expiry countdowns.
+
 ## ProjectCloud enhancement plan
 
 Checked items are implemented. Device acceptance is tracked separately. Work through each area in order.

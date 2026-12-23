@@ -1,7 +1,8 @@
+import {useReducedMotion} from "../useMotionPreference";
 import { Visits, BackupPrompt } from "./Dashboard";
 import { FileSkeleton } from "./FileSkeleton";
 import React from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated,Platform,ScrollView, StyleSheet, Text, View } from "react-native";
 import { ArrowRight, ArrowUpDown, FolderPlus, Image as PhotoIcon, ScanLine, Search } from "lucide-react-native";
 import { StorageCard } from "./StorageCard";
 import { ButtonSurface, fonts, typeSize, Label, layout, useColors } from "../ui";
@@ -11,7 +12,7 @@ import { FileIcon } from "./FileIcon";
 import { LatestUpload } from "./UploadQueue";
 import { MediaRow } from "./MediaRow";
 import { browseRows } from "./browseLayouts";
-import { useHomeStorage } from "../services/library";
+import { useLibraryPage,useHomeStorage } from "../services/library";
 
 export type AddMode = "add" | "folder" | "gallery" | "scan";
 interface Props {
@@ -21,7 +22,7 @@ interface Props {
   recentFiles: Entry[];
   favoriteFiles: Entry[];
   recentUploads: Entry[];
-  open: (f: Entry) => void;
+  open: (f: Entry,neighbors?:Entry[]) => void;
   add: (m: AddMode) => void;
   search: () => void;
   backup: () => void;
@@ -55,6 +56,18 @@ export function Home({
   const position = (f: Entry) => positions[JSON.stringify([account, f.id, f.modified])];
   const unfinished = resume.filter((f) => f.kind === "video" && position(f) > 0);
   const summary = useHomeStorage(focused);
+  const accountBytes=useWorkspace(s=>s.consumed);
+  const quota=useWorkspace(s=>s.plan*1e9);
+  const enabled=useWorkspace(s=>!!s.prefs["Automatic backup"]);
+  const pending=useWorkspace(s=>s.jobs.some(j=>j.file.backupVersion&&j.status==="Running"));
+  const warning=quota>0?[95,90,80].find(n=>accountBytes>=quota*n/100):undefined;
+  const photos=useLibraryPage({scope:"photos",ordering:"Created",category:"image"},focused,false,10);
+  const reduced=useReducedMotion();
+  const [intro]=React.useState(()=>new Animated.Value(0));
+  React.useEffect(()=>{
+    const animation=Animated.timing(intro,{toValue:1,duration:reduced?0:280,useNativeDriver:Platform.OS!=="web"});
+    animation.start();return ()=>animation.stop();
+  },[intro,reduced]);
   const h = new Date().getHours();
   function section(title: string, action?: () => void) {
     return (
@@ -128,10 +141,12 @@ export function Home({
     { title: "Add photos", mode: "gallery", icon: PhotoIcon },
   ] as const;
   return (
-    <View style={styles.home}>
+    <Animated.View style={[styles.home,{opacity:intro,transform:[{translateY:intro.interpolate({inputRange:[0,1],outputRange:[6,0]})}]}]}>
       <Label strong size={26}>
         {h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"}, {name.split(" ")[0]}.
       </Label>
+      {warning?<Label strong size={13}>{warning}% storage threshold reached · {formatSize(Math.max(0,quota-accountBytes))} left</Label>:
+        enabled&&pending?<Label muted size={13}>Your photos and videos are backing up.</Label>:null}
       <ButtonSurface
         accessibilityRole="button"
         accessibilityLabel="Search files and folders"
@@ -172,6 +187,14 @@ export function Home({
         ))}
       </View>
       {focused && <LatestUpload open={transfers} />}
+      {photos.entries.length>0 && <>
+        {section("Recently added photos")}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:8}}>
+        {photos.entries.map(f=><View key={f.id} style={{width:106}}>
+          <MediaRow mode="Compact thumbnails" columns={1} items={[f]} open={file=>open(file,photos.entries)}/>
+        </View>)}
+        </ScrollView>
+      </>}
       {unfinished.length > 0 && (
         <>
           {section("Continue watching")}
@@ -259,7 +282,7 @@ export function Home({
       )}
       {section("Recent uploads", uploads)}
       {loading && !recentUploads.length ? <FileSkeleton rows={2} /> : preview(recentUploads)}
-    </View>
+    </Animated.View>
   );
 }
 

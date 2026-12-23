@@ -1,3 +1,6 @@
+import {monthRange} from "./organizationRules";
+import {nativeMedia} from "../media/native";
+import {readAsStringAsync} from "expo-file-system/legacy";
 import React, { useState, useEffect } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import { Calendar, Images, HardDrive, Bookmark, Search, MapPin, X, Video } from "lucide-react-native";
@@ -108,6 +111,41 @@ function Places({ close, open }: { close: () => void; open: (f: Entry) => void }
     </Sheet>
   );
 }
+function TextSearch({term,close,open}:{term:string;close:()=>void;open:(f:Entry)=>void}){
+ const account=useWorkspace(s=>s.mediaAccount);
+ const [matches,set]=useState<Entry[]>([]);
+ const [status,message]=useState("Searching downloaded text files…");
+ useEffect(()=>{
+   if(!account||!nativeMedia)return;
+   const controller=new AbortController(),engine=nativeMedia;
+   const jobs=useWorkspace.getState().jobs.filter(j=>j.direction==="Download"&&j.status==="Complete"&&j.file.owner===account&&!j.file.shared&&j.file.size<=2000000&&/\.(txt|md|csv|json|log|xml|html)$/i.test(j.file.name));
+   async function scan(owner:string){
+    let scanned=0;
+    const ids=new Set<string>();
+    for(const j of jobs){
+      if(controller.signal.aborted)return;
+      try{
+        const uri=await engine.completedDownload(owner,j.id,j.file.id);
+        if(!uri||controller.signal.aborted)continue;
+        const text=await readAsStringAsync(uri);
+        if(text.toLowerCase().includes(term.toLowerCase()))ids.add(j.file.id);
+        scanned++;
+      }catch{continue}
+    }
+    const list:Entry[]=[];
+    const keys=[...ids];
+    for(let start=0;start<keys.length;start+=50)list.push(...await visitedEntries(owner,keys.slice(start,start+50),controller.signal));
+    if(!controller.signal.aborted){set(list);message(list.length+" matches in "+scanned+" readable files")}
+   }
+   scan(account).catch(()=>{if(!controller.signal.aborted)message("Search interrupted")});
+   return ()=>controller.abort();
+ },[account,term]);
+ return <Sheet title="Search inside files" close={close}>
+ <Label muted size={13}>Your downloaded text, Markdown, CSV, JSON, XML, HTML and log files up to 2 MB.</Label>
+ <Label strong>{status}</Label>
+ {matches.map(f=><Action key={f.id} plain icon={Search} title={f.name} onPress={()=>{close();open(f)}}/>)}
+ </Sheet>
+}
 export function SearchTools({
   criteria,
   update,
@@ -123,6 +161,9 @@ export function SearchTools({
 }) {
   const history = useWorkspace((s) => s.searches);
   const saved = useWorkspace((s) => s.personal.searches) ?? [];
+  const [inside,scan]=useState(false);
+  const [month,pick]=useState<string>();
+  const c=useColors();
   const [places, show] = useState(false);
   const item = { term: term.trim(), criteria };
   const key = JSON.stringify(item);
@@ -163,6 +204,8 @@ export function SearchTools({
           outline={min !== "10"}
           onPress={() => update({ ...criteria, min: min === "10" ? "" : "10" })}
         />
+        <Action small outline icon={Calendar} title="Month and year" onPress={()=>pick("")}/>
+        {!!nativeMedia && !!term.trim() && <Action small outline icon={Search} title="Inside files" onPress={()=>scan(true)}/>}
         <Action small outline icon={MapPin} title="Photo locations" onPress={() => show(true)} />
         <Action
           small
@@ -221,6 +264,11 @@ export function SearchTools({
           ))}
         </View>
       )}
+      {month!==undefined&&<Sheet title="Modified month" close={()=>pick(undefined)}>
+        <TextInput autoFocus style={{padding:12,color:c.ink,backgroundColor:c.tint}} placeholderTextColor={c.muted} placeholder="YYYY-MM" value={month} onChangeText={pick}/>
+        <Action icon={Calendar} primary title="Apply month" disabled={!monthRange(month)} onPress={()=>{update({...criteria,...monthRange(month)});pick(undefined)}}/>
+      </Sheet>}
+      {inside&&<TextSearch term={term.trim()} open={open} close={()=>scan(false)}/>}
       {places && <Places open={open} close={() => show(false)} />}
     </>
   );

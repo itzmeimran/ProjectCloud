@@ -36,6 +36,61 @@ class CloudMediaModule : Module() {
       else context.registerReceiver(noisy,filter)
     }
     OnStopObserving {runCatching {context.unregisterReceiver(noisy)};Unit}
+    AsyncFunction("screenPrivacy") { enabled:Boolean ->
+      val activity=requireNotNull(appContext.currentActivity)
+      if(android.os.Build.VERSION.SDK_INT>=33)activity.setRecentsScreenshotEnabled(false)
+      val flag=android.view.WindowManager.LayoutParams.FLAG_SECURE
+      if(enabled) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+    }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+    AsyncFunction("vault") { owner:String, action:String, id:String, name:String ->
+      val vault=PrivateCopies(context,owner)
+      when(action) {
+        "add" -> vault.add(id,name)
+        "export" -> vault.export(id)
+        "delete" -> vault.delete(id)
+        else -> require(action=="list")
+      }
+      vault.list()
+    }.runOnQueue(publication)
+    AsyncFunction("videoQuality") { tag: Int, height: Int ->
+      val root = requireNotNull(appContext.currentActivity?.findViewById<android.view.View>(tag))
+      fun video(view: android.view.View): androidx.media3.common.Player? {
+        if (view is androidx.media3.ui.PlayerView) return view.player
+        if (view is android.view.ViewGroup) for (i in 0 until view.childCount)
+          video(view.getChildAt(i))?.let { return it }
+        return null
+      }
+      val player = requireNotNull(video(root))
+      val options = player.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO }
+        .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group.getTrackFormat(it).height } }
+        .filter { it > 0 }.distinct().sortedDescending()
+      if (height >= 0) {
+        require(height == 0 || options.contains(height))
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+          .setMaxVideoSize(Int.MAX_VALUE, if(height == 0) Int.MAX_VALUE else height).build()
+      }
+      options
+    }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+    AsyncFunction("saveFrame") { image: expo.modules.kotlin.sharedobjects.SharedRef<Bitmap> ->
+      require(android.os.Build.VERSION.SDK_INT >= 29)
+      val resolver = context.contentResolver
+      val values = android.content.ContentValues().apply {
+        put("_display_name", "ProjectCloud-" + System.currentTimeMillis() + ".jpg")
+        put("mime_type", "image/jpeg")
+        put("relative_path", "Pictures/ProjectCloud")
+        put("is_pending", 1)
+      }
+      val uri = checkNotNull(resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+      try {
+        checkNotNull(resolver.openOutputStream(uri)).use { check(image.ref.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+        values.clear()
+        values.put("is_pending", 0)
+        check(resolver.update(uri, values, null, null) == 1)
+      } catch (e: Exception) {
+        resolver.delete(uri, null, null)
+        throw e
+      }
+    }.runOnQueue(previews)
     AsyncFunction("thumbnail") { account: String, source: String, kind: String, edge: Int ->
       synchronized(this@CloudMediaModule) {
         val dir = space(account)

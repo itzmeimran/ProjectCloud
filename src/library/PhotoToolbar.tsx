@@ -1,3 +1,4 @@
+import {AlbumCover} from "./Organize";
 import React, { useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Modal, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
@@ -14,7 +15,7 @@ import { usePageScroll } from "./usePageScroll";
 
 const collections = {
   "All photos": Images, Albums: Folder, Recent: Clock,
-  Screenshots: Camera, Videos: Video, Favorites: Star,
+  WhatsApp:Images, Downloads:Folder, Camera, Screenshots: Camera, Videos: Video, Favorites: Star,
 };
 export type Collection = keyof typeof collections;
 export type Album = Pick<Entry, "id" | "name">;
@@ -45,7 +46,7 @@ function AlbumOptions({ current, choose, back }: {
             <ButtonSurface accessibilityRole="radio" accessibilityState={{ checked: active }}
               style={[styles.item, { backgroundColor: active ? c.tint : c.card }]}
               onPress={() => choose(item ?? undefined)}>
-              <Folder size={16} color={active ? c.accent : c.muted} />
+              <AlbumCover folder={item?.id??"root"} fallback={<Folder size={16} color={active ? c.accent : c.muted} />}/>
               <View style={{ flex: 1 }}><Label size={14} lines={1} strong={active}>{item?.name ?? "All files"}</Label></View>
               {active && <Check size={16} color={c.accent} />}
             </ButtonSurface>

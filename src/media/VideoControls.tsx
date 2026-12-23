@@ -10,7 +10,7 @@ import { MediaOverlay, MediaVisibility, Scrubbing } from "./MediaChrome";
 import { MediaSlide, ProtectMediaTouch } from "./MediaPager";
 import { ButtonSurface, tapFeedback } from "../ui";
 import React, { useEffect, useState, type ReactNode } from "react";
-import { Animated, AppState, Platform, Pressable, useWindowDimensions, ActivityIndicator, StatusBar, StyleSheet, Text, View } from "react-native";
+import { findNodeHandle, Animated, AppState, Platform, Pressable, useWindowDimensions, ActivityIndicator, StatusBar, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useIsFocused } from "@react-navigation/native";
 import { useEvent } from "expo";
@@ -145,6 +145,13 @@ export function VideoControls({ player, header, buffering }: {
 }) {
   const focused = useIsFocused();
   const { isPlaying } = useEvent(player, "playingChange", { isPlaying: player.playing });
+  const surface=React.useRef<React.ElementRef<typeof View>>(null);
+  React.useLayoutEffect(()=>{
+    const tag=findNodeHandle(surface.current);
+    if(tag)useVideoSession.setState({surfaceTag:tag});
+    return ()=>{if(useVideoSession.getState().surfaceTag===tag)useVideoSession.setState({surfaceTag:undefined})};
+  },[player]);
+  const systemPip=useVideoSession(s=>s.systemPip);
   const update = useEvent(player, "timeUpdate");
   const [dragging, setDragging] = React.useContext(Scrubbing);
   useEffect(() => () => setDragging(false), [setDragging]);
@@ -235,7 +242,9 @@ export function VideoControls({ player, header, buffering }: {
   return (
     <View style={styles.screen}>
       <MediaSlide>
-        <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="contain" surfaceType="textureView" />
+        <View ref={surface} collapsable={false} style={StyleSheet.absoluteFill}>
+        <VideoView player={player} allowsPictureInPicture={!!systemPip} startsPictureInPictureAutomatically={!!systemPip && focused && isPlaying} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="contain" surfaceType="textureView" />
+        </View>
       </MediaSlide>
       <VideoLevels player={player} />
       <Pressable accessibilityRole="button" accessibilityLabel={visible ? "Hide controls" : "Show controls"}

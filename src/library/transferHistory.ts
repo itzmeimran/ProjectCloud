@@ -65,6 +65,13 @@ export function transferRows(visible: Transfer[], expanded: string[], history: b
   return data;
 }
 
+export function latestSummary(jobs:Transfer[]){
+ let last:Transfer|undefined;
+ for(const job of jobs)if(job.status==="Complete" && job.queuedAt && !job.alreadyBackedUp && (!last||transferTime(job)>transferTime(last)) && transferTime(job)>job.queuedAt)last=job;
+ if(!last?.queuedAt)return;
+ const seconds=Math.ceil((transferTime(last)-last.queuedAt)/1000);
+ return {size:last.file.size,seconds,speed:Math.round(last.file.size/seconds)};
+}
 export function historyTotals(jobs:Transfer[],now=new Date()){
  const today=new Date(now);today.setHours(0,0,0,0);
  const week=new Date(today);week.setDate(week.getDate()-6);

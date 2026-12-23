@@ -36,16 +36,19 @@ export function Visits({
   const owner = useWorkspace((s) => s.mediaAccount);
   const [rows, set] = useState<Entry[]>([]);
   const c = useColors();
+  const previous=React.useRef<{owner:string;visits:typeof visits;time:number} | null>(null);
   useEffect(() => {
     if (!owner || !visits || !focused) return;
+    if(previous.current?.owner===owner && previous.current.visits===visits && Date.now()-previous.current.time<15000)return;
     const controller = new AbortController();
     const ids = Object.keys(visits).sort((a, b) =>
       folders ? visits[b].at - visits[a].at : visits[b].count - visits[a].count,
     );
     visitedEntries(owner, ids, controller.signal)
       .then((items) => {
-        if (!controller.signal.aborted)
-          set(
+        if(controller.signal.aborted)return;
+        previous.current={owner,visits,time:Date.now()};
+        set(
             items
               .filter((f) => (folders ? f.kind === "folder" : visits[f.id].count > 1))
               .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))

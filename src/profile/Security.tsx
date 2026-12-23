@@ -1,3 +1,5 @@
+import {nativeMedia} from "../media/native";
+import {PrivateCopies} from "./PrivateCopies";
 import { SettingsGroup, SettingsRow, SettingsStatus, SettingsToggle } from "./SettingsGroup";
 import { ProfilePage } from "./ProfilePage";
 import { SignOutOthers } from "./SignOutOthers";
@@ -15,6 +17,8 @@ export function Security({ navigation }: Pick<Props<"Utility">, "navigation">) {
   const [panel, setPanel] = useState<"factor" | "delay" | null>(null);
   const twoFactor = useWorkspace(s => s.twoFactor);
   const email = useWorkspace(s => s.email);
+  const prefs=useWorkspace(s=>s.prefs);
+  const guarded=useWorkspace(s=>!!s.personal.guards?.length);
   const lockMinutes = useWorkspace(s => s.lockMinutes);
   const [setup, setSetup] = useState<{
     id: string;
@@ -104,7 +108,11 @@ export function Security({ navigation }: Pick<Props<"Utility">, "navigation">) {
         </SettingsGroup>
         {Platform.OS === "android" && (
           <SettingsGroup title="This device">
-            <SettingsToggle title="App lock" detail="Use biometrics or your device screen lock."
+            <PrivateCopies/>
+            {!!nativeMedia?.screenPrivacy && <SettingsToggle icon={ShieldCheck} title="Block screenshots" detail="Enabled automatically with app or folder lock on supported Android builds."
+              value={lockMinutes>=0||!!prefs["Private screen"]||guarded} disabled={busy||lockMinutes>=0||guarded}
+              onChange={value=>void run(()=>workspace.preferences({prefs:{...prefs,"Private screen":value}}))}/> }
+            <SettingsToggle title="App lock" detail="Use biometrics or your device screen lock. Foreground inactivity locks after at least one minute."
               icon={Fingerprint} value={lockMinutes >= 0} disabled={busy}
               onChange={enabled => void run(() => auth.configureLock(enabled ? 0 : -1))} />
             {lockMinutes >= 0 && <SettingsRow title="Auto-lock delay" icon={Lock}

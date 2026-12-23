@@ -93,6 +93,7 @@ class PartTransport(private val context: android.content.Context) {
             private fun pace(count: Int) {
                 // Unknown/VPN routes may be metered. Only exempt confirmed Wi-Fi.
                 if (network == UploadTraffic.Route.WIFI) return
+                if (!UploadBudget.allow(context,account,count)) throw BudgetExceeded()
                 val delay = pacer.reserve(account, SystemClock.elapsedRealtime(), count, Transfers.rate(context,account))
                 if (delay > 0) Thread.sleep(delay)
             }

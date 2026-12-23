@@ -159,6 +159,10 @@ class CloudStorageModule : Module() {
         AsyncFunction("setWifiOnly") { account: String, wifi: Boolean -> requireAccount(account); Transfers.setWifiOnly(context, account, wifi) }
             .runOnQueue(transfers)
         // Keep the old fourth argument for installed JS bundles.
+        AsyncFunction("setBudget") { account: String, daily: Int, battery: Int ->
+            requireAccount(account)
+            UploadBudget.set(context,account,daily,battery)
+        }.runOnQueue(transfers)
         AsyncFunction("setTransferLimits") { account: String, start: Int, end: Int, rate: Int ->
             requireAccount(account)
             Transfers.limits(context,account,start,end,rate)

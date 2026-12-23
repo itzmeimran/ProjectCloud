@@ -32,6 +32,12 @@ export function ImageStage({
   const [view] = useState(() => ({
     x: new Animated.Value(0), y: new Animated.Value(0), scale: new Animated.Value(1),
   }));
+  const [angle]=useState(()=>new Animated.Value(turns*90));
+  useEffect(()=>{
+    const rotation=Animated.timing(angle,{toValue:turns*90,duration:reduced?0:245,easing:Easing.out(Easing.cubic),useNativeDriver:Platform.OS!=="web"});
+    rotation.start();
+    return ()=>rotation.stop();
+  },[turns,angle,reduced]);
   const animation = useRef<Animated.CompositeAnimation | null>(null);
   const lastTap = useRef(origin);
   const current = useRef(initialView);
@@ -258,7 +264,7 @@ export function ImageStage({
                   { translateX: view.x },
                   { translateY: view.y },
                   { scale: view.scale },
-                  { rotate: `${turns * 90}deg` },
+                  { rotate: angle.interpolate({inputRange:[0,360],outputRange:["0deg","360deg"]}) },
                 ],
               }}
             />

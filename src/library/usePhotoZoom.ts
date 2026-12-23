@@ -13,6 +13,8 @@ export function usePhotoZoom(enabled: boolean, base: number) {
   const [zoom, setZoom] = useState<number>();
   const [pinching, setPinching] = useState(false);
   const gesture = useRef({ start: 0, factor: 1 });
+  const [anchor,setAnchor]=useState<string>();
+  const touched=useRef<string|undefined>(undefined);
   const firstTouch = useRef<number | undefined>(undefined);
   const limit = (n: number) => Math.max(2, Math.min(5, Math.round(n)));
   const columns = enabled ? limit(zoom ?? base) : base;
@@ -32,6 +34,7 @@ export function usePhotoZoom(enabled: boolean, base: number) {
         create: { type: "easeOut", property: "opacity" },
         delete: { type: "easeIn", property: "opacity" },
       });
+      setAnchor(touched.current);
       setZoom(next);
     }
     setPinching(false);
@@ -42,10 +45,10 @@ export function usePhotoZoom(enabled: boolean, base: number) {
     }).start();
   }
   return {
-    columns, pinching, scale,
-    startOnTile(event: GestureResponderEvent) {
+    columns, pinching, scale, anchor,
+    startOnTile(event: GestureResponderEvent,id:string) {
       const { touches } = event.nativeEvent;
-      if (touches.length === 1) firstTouch.current = touches[0].identifier;
+      if (touches.length === 1){firstTouch.current=touches[0].identifier;touched.current=id;}
     },
     handlers: {
       onTouchEnd() { firstTouch.current = undefined; },

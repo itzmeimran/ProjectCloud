@@ -1,3 +1,4 @@
+import {extensionQuery} from "./organizationRules";
 import {SearchTerm,SearchTools} from "./SearchTools";
 import {useFileDrop} from "./FileTools";
 import { Visits, RefreshMark, recordVisit } from "./Dashboard";
@@ -61,7 +62,7 @@ import {
   useWindowDimensions,
   Switch,
   Text,
-  TextInput,
+  AppState,TextInput,
   View,
 } from "react-native";
 import {
@@ -85,12 +86,27 @@ import { BrandMark } from "../BrandMark";
 import { Controls } from "./Controls";
 import { Account } from "../profile/Account";
 import { Props } from "../routes";
-import { useWorkspace, workspace } from "../services/workspace";
+import { auth,personalize,useWorkspace, workspace } from "../services/workspace";
 const layoutIcons = { "Basic grid": LayoutGrid, Waterfall: Columns2, List };
 
 export function Workspace(props: Props<"Workspace">) {
   const c = useColors();
   const { route } = props;
+  const focused=useIsFocused();
+  const folder=route.params.folder;
+  const guarded=useWorkspace(s=>!!folder && !!s.personal.guards?.includes(folder));
+  const [verified,unlock]=useState<string>();
+  useEffect(()=>{
+    if(!guarded||!focused||!folder)return;
+    const sub=AppState.addEventListener("change",state=>{if(state==="background")unlock(undefined)});
+    return ()=>sub.remove();
+  },[guarded,focused,folder]);
+  if(guarded && verified!==folder)return <SafeAreaView style={{flex:1,justifyContent:"center",padding:24,gap:14,backgroundColor:c.bg}}>
+    <Label strong center>Folder locked</Label>
+    <Label muted center>Unlock this folder on this device. Files can still appear in search and other views.</Label>
+    <Action primary icon={Folder} title="Unlock folder" onPress={()=>auth.verifyDevice().then(()=>unlock(folder)).catch(report)}/>
+    <Action plain icon={ChevronLeft} title="Back" onPress={()=>props.navigation.goBack()}/>
+  </SafeAreaView>;
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
       <Backdrop />
@@ -145,9 +161,12 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const name = useWorkspace((s) => s.name);
   const avatar = useWorkspace((s) => s.cloudAvatar ?? s.avatar);
 
+  const folderKey=folder??"root";
+  const savedSort=useWorkspace(s=>s.personal.sorting?.[folderKey]);
+  const pins=useWorkspace(s=>s.personal.pins);
   const [query, setQuery] = useState(""),
     [search, setSearch] = useState(!!route.params.search),
-    [sort, setSort] = useState<(typeof sorts)[number]>(tab === "Files" && folderView ? "Created" : "Modified"),
+    [sort, setSort] = useState<(typeof sorts)[number]>(tab === "Files" && folderView ? sorts.find(v=>v===savedSort)??"Created" : "Modified"),
     [ids, setIds] = useState<string[]>([]),
     [sheet, setSheet] = useState<AddMode | "actions" | "move" | "share" | null>(
       null,
@@ -157,6 +176,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
     [selectedAlbum, setAlbum] = useState<Album>(),
     [selecting, setSelecting] = useState(false);
   const album = selectedAlbum?.id ?? null;
+  const [autoVideo,setAutoVideo]=useState<string>();
   const [compare,setCompare]=useState(false);
   const [bulk, setBulk] = useState<Entry[]>([]);
   function clear() {
@@ -192,6 +212,17 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const favorites = useLibraryPage({ scope: "favorites" }, browsing && tab === "Home", false, 3);
   const photoOrdering = photoSort ?? (collection === "Recent" ? "Accessed" : photoSorts[0]);
   const groupByDate = photo && (photoOrdering.startsWith("Date taken") || photoOrdering === "Accessed");
+  const smart=photo && ["Camera","WhatsApp","Downloads"].includes(collection);
+  const sources=useWorkspace(s=>smart?s.jobs:undefined);
+  const smartIds=useMemo(()=>{
+    const ids=new Set<string>();
+    for(const j of sources??[]){
+      if(j.status!=="Complete" || j.direction!=="Upload")continue;
+      const path=(j.file.uri??"").replaceAll("%2F","/");
+      if(collection==="Downloads"?/download(s)?\//i.test(path):collection==="WhatsApp"?/whatsapp/i.test(path):/dcim\/camera/i.test(path))ids.add(j.file.id);
+    }
+    return ids;
+  },[sources,collection]);
   const page = useLibraryPage(
     {
       scope:
@@ -247,18 +278,21 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const path = usePath(browsing ? folder : undefined);
   const homeLoadError = recent.error || favorites.error;
   const mediaAccount=useWorkspace(s=>s.mediaAccount);
+  const extension = route.params.search ? extensionQuery(query) : "";
   const listing = useMemo(() =>
     tab === "Home"
       ? []
       : photo
         ? page.entries.filter(
             (f) =>
+              (!smart || smartIds.has(f.id) || (collection==="WhatsApp"?/whatsapp|[-_]wa[0-9]+/i.test(f.name):collection==="Camera"?/^(img|vid|dsc|pxl)[-_]?[0-9]/i.test(f.name):/^download/i.test(f.name))) &&
               (collection !== "Favorites" || f.favorite) &&
               (collection !== "Videos" || f.kind === "video") &&
               (collection !== "Screenshots" || /screenshot/i.test(f.name)) &&
               (collection !== "Albums" || f.parent === album),
           )
-        : page.entries, [tab, photo, page.entries, collection, album]);
+        : extension ? page.entries.filter(f=>f.kind!=="folder" && f.name.toLowerCase().endsWith(extension))
+        : folderView && pins?.length ? [...page.entries].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))) : page.entries, [tab, photo, page.entries, collection, album,pins,folderView,smart,smartIds,extension]);
   const utility = (page: Props<"Utility">["route"]["params"]["page"]) =>
     page === "Profile"
       ? navigation.push("Workspace", { tab: "Profile", account: true })
@@ -271,7 +305,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
       current.includes(id) ? current.filter((x) => x !== id) : [...current, id],
     );
   }
-  function open(f: Entry, localOnly = false) {
+  function open(f: Entry, localOnly = false, carousel?:Entry[]) {
     if(!ids.length && !selecting && !localOnly)recordVisit(f);
     if (ids.length || selecting) toggle(f.id);
     else if (f.kind === "folder")
@@ -285,7 +319,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
       openMusic(f, { entries: listing, ordering: sort, complete: folderView && !queue &&
         !query && !count && !page.hasMore && listing.some(item => item.id === f.id) });
       if (f.kind === "audio") return;
-      const neighbors = mediaWindow(listing, f.id);
+      const neighbors = mediaWindow(carousel??listing, f.id);
       useWorkspace.setState({ preview:f,mediaNeighbors:neighbors });
       navigation.navigate("Preview", { id: f.id, kind: f.kind });
     }
@@ -315,6 +349,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         return date ? relativeGroup(date, group, formatter.format(date), now) : "Date unavailable";
       } : undefined);
   }, [listing, groupByDate, photoOrdering, group, mediaMode, columns, fileMode, groupMedia, tab, folderView, showCards]);
+  const picked=useMemo(()=>new Set(ids),[ids]);
   const pair=ids.length===2 ? listing.filter(f=>ids.includes(f.id)&&f.kind==="image" && f.shared!=="with") : [];
   const choosing = selecting || (ids.length > 0 && (photo || !sheet));
   const emptyFolder = tab === "Files" && !listing.length && !query.trim() && !count &&
@@ -335,7 +370,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         resume={recent.entries}
         favoriteFiles={favorites.entries}
         recentUploads={page.entries}
-        open={open}
+        open={(file,neighbors)=>open(file,false,neighbors)}
         add={setSheet}
         backup={()=>utility("Automatic backup")}
         storage={() => utility("Storage")}
@@ -399,7 +434,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           )}
         </View>
         <>
-          {(tab === "Files" || search) && (
+          {!route.params.search && (tab === "Files" || search) && (
             <View style={[layout.row, { gap: 7 }]}>
               <View
                 style={[
@@ -458,7 +493,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
             <View style={[layout.row, { flexWrap: "wrap" }]}>
               {!!history.length && <Action icon={X} title="Clear history" onPress={() => workspace.clearSearches().catch(report)} />}
               {history.map((q) => (
-                <Action key={q} icon={Search} title={q} onPress={() => setQuery(q)} />
+                <View key={q} style={[layout.row,{gap:0}]}><Action icon={Search} title={q} onPress={() => setQuery(q)} /><Action small iconOnly plain title={"Remove "+q} icon={X} onPress={()=>workspace.clearSearches(q).catch(report)}/></View>
               ))}
             </View>
           )}
@@ -477,6 +512,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               }} />
           )}
           {photo && !choosing && <GalleryHint/>}
+          {smart&&!choosing&&<Label muted size={12}>Suggestions from filenames and available source paths in loaded photos.</Label>}
           {sharedRoot && mediaAccount && !choosing && !search && <RecipientCard account={mediaAccount} notify={notify} />}
           {sharedRoot && !choosing && (
             <View
@@ -666,6 +702,13 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           )}
         </View>
       )}
+      {route.params.search && !choosing && !queue && <View style={[layout.row,{paddingHorizontal:18,paddingBottom:8}]}>
+        <TextInput style={{flex:1,color:c.ink,backgroundColor:c.card,padding:12,borderRadius:14}} autoFocus accessibilityLabel="Search files" placeholder="Search or type .pdf" placeholderTextColor={c.muted}
+          value={query} onChangeText={setQuery} onSubmitEditing={()=>workspace.saveSearch(query).catch(report)}/>
+        {!!query&&<Action iconOnly plain icon={X} title="Clear search" onPress={()=>setQuery("")}/>}
+        <Action iconOnly outline icon={ListFilter} title="Filters" onPress={()=>show("filters")}/>
+        <Action iconOnly outline icon={ArrowDownWideNarrow} title="Sort" onPress={()=>show("sort")}/>
+      </View>}
       {account ? (
         <AccountSettings open={utility} />
       ) : queue ? (
@@ -682,14 +725,14 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         <View style={{ flex: 1, overflow: "hidden" }} {...zoom.handlers}>
         <View style={{ flex: 1 }} {...(photo ? selection.handlers : {})}>
         <SearchTerm.Provider value={query}>
-        <GalleryList gallery={photo} recent={photoOrdering === "Accessed"} pinching={zoom.pinching}
+        <GalleryList columns={columns} anchor={zoom.anchor} preview={photo && browsing && !choosing && !reduceMotion?setAutoVideo:undefined} gallery={photo} recent={photoOrdering === "Accessed"} pinching={zoom.pinching}
           scrollEnabled={!drop.dragging && !zoom.pinching && !selection.dragging}
           key={fileMode + mediaMode + group + tab + collection + album + shareTab + groupMedia}
           data={rows}
           {...scrollProps}
           windowSize={5}
           maxToRenderPerBatch={6}
-          initialNumToRender={8}
+          initialNumToRender={photo ? 6 : 8}
           refreshing={page.refreshing}
           onRefresh={page.offline ? undefined : page.refresh}
           ListFooterComponent={
@@ -768,19 +811,19 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               const file = row.items[0];
               const card=(<LibraryFileCard
                     sharing={sharedRoot || file.shared === "with" ? () => { setIds([file.id]); setSheet("share"); } : undefined}
-                    file={file} choosing={choosing} selected={ids.includes(file.id)}
+                    file={file} choosing={choosing} selected={picked.has(file.id)}
                     open={() => open(file)} notify={notify}
                     select={() => { setSelecting(true); toggle(file.id); }}
                     actions={() => { setIds([file.id]); setSheet("actions"); }} />);
-              return <>{heading}{tab==="Files" && choosing && folderView && !file.shared ? drop.row(file,ids.includes(file.id),card):card}</>;
+              return <>{heading}{tab==="Files" && choosing && folderView && !file.shared ? drop.row(file,picked.has(file.id),card):card}</>;
             }
             if (row.media) return (
               <View style={{ marginBottom: last || !mini ? 6 : compactGap, marginTop: first && index > 0 && !heading ? 6 : 0 }}>
                 {heading}
-                <MediaRow previewVideos={photo && !choosing && !zoom.pinching} items={row.items} columns={columns} mode={mediaMode}
+                <MediaRow autoVideo={autoVideo} previewVideos={photo && browsing && !choosing && !zoom.pinching} items={row.items} columns={columns} mode={mediaMode}
                   zoomScale={photo && mediaMode!=="Waterfall" ? zoom.scale : undefined}
                   startOnTile={photo && mediaMode!=="Waterfall" ? zoom.startOnTile : undefined}
-                  open={open} selected={file => ids.includes(file.id)}
+                  open={open} selected={file => picked.has(file.id)}
                   longPress={file => {
                     if (photo) selection.start(file);
                     else { setSelecting(true); toggle(file.id); }
@@ -930,6 +973,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           ) : (
             <Options items={sorts} selected={sort} choose={value => {
               setSort(value as typeof sort);
+              if(tab==="Files"&&folderView)personalize(p=>({...p,sorting:{...p.sorting,[folderKey]:value}})).catch(report);
               show(null);
             }} />
           )}

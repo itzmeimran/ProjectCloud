@@ -15,18 +15,44 @@ type TimelineHandle = {
 const viewabilityConfig = { viewAreaCoveragePercentThreshold: 1 };
 
 // Scroll and viewability updates stay inside the overlay, away from tile rendering.
-export function GalleryList({ gallery, recent, pinching, ...props }: FlatListProps<BrowseRow> & {
-  gallery: boolean; recent: boolean; pinching: boolean;
+export function GalleryList({ gallery, recent, pinching, anchor,columns,preview, ...props }: FlatListProps<BrowseRow> & {
+  anchor?:string;columns?:number;preview?:(id?:string)=>void;gallery: boolean; recent: boolean; pinching: boolean;
 }) {
   const list = useRef<FlatList<BrowseRow>>(null);
+  const retry=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const target=useRef<number|undefined>(undefined);
+  const previous=useRef(columns);
+  useEffect(()=>{
+    const changed=columns!==previous.current;
+    previous.current=columns;
+    if(!changed||!anchor||!gallery)return;
+    const index=Array.from(props.data??[]).findIndex(r=>r.items.some(f=>f.id===anchor));
+    if(index<0)return;
+    target.current=index;
+    const frame=requestAnimationFrame(()=>list.current?.scrollToIndex({index,animated:false,viewPosition:0.45}));
+    return ()=>{cancelAnimationFrame(frame);clearTimeout(retry.current);target.current=undefined};
+  },[anchor,columns,gallery,props.data]);
+  const [candidate,setCandidate]=useState<string>();
+  useEffect(()=>{
+    if(!preview||!candidate||pinching)return;
+    const timer=setTimeout(()=>preview(candidate),2400);
+    return ()=>{clearTimeout(timer);preview(undefined)};
+  },[candidate,preview,pinching]);
   const timeline = useRef<TimelineHandle>(null);
   const onVisible = useCallback<NonNullable<FlatListProps<BrowseRow>["onViewableItemsChanged"]>>(({ viewableItems }) => {
     const first = viewableItems[0]?.index;
+    setCandidate(viewableItems.flatMap(r=>r.item.items).find(f=>f.kind==="video"&&!f.shared)?.id);
     if (first != null) timeline.current?.visible(first);
   }, []);
   if (!gallery) return <FlatList {...props} />;
   return <>
-    <FlatList {...props} ref={list} showsVerticalScrollIndicator={false} scrollEventThrottle={16}
+    <FlatList {...props} ref={list}
+      onScrollToIndexFailed={({index,averageItemLength})=>{
+        if(target.current!==index)return;
+        list.current?.scrollToOffset({offset:index*averageItemLength,animated:false});
+        target.current=undefined;
+        retry.current=setTimeout(()=>list.current?.scrollToIndex({index,animated:false,viewPosition:0.45}),160);
+      }} showsVerticalScrollIndicator={false} scrollEventThrottle={16}
       viewabilityConfig={viewabilityConfig} onViewableItemsChanged={onVisible}
       onLayout={event => {
         props.onLayout?.(event);

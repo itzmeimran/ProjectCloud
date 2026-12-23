@@ -3,7 +3,7 @@ import { View } from "react-native";
 import { Clock, Check, Gauge } from "lucide-react-native";
 import { Action, Label, layout, report } from "../ui";
 import { useWorkspace, workspace } from "../services/workspace";
-import { limits, windows, rates } from "../library/transferLimits";
+import { dailyCaps,thresholds,limits, windows, rates } from "../library/transferLimits";
 import { formatSize } from "../library/model";
 import { SettingsGroup } from "./SettingsGroup";
 
@@ -69,6 +69,15 @@ export function TransferLimits() {
         <Label muted size={12}>
           Shared across mobile uploads and unidentified routes. Confirmed Wi-Fi is exempt.
         </Label>
+        {(["daily","battery"] as const).map(key=>{
+          const values=key==="daily"?dailyCaps:thresholds;
+          return <View key={key} style={{gap:8}}>
+            <Label strong size={14}>{key==="daily"?"Daily mobile upload budget":"Pause uploads below battery level"}</Label>
+            <View style={[layout.row,{flexWrap:"wrap"}]}>{values.map(v=><Action key={v} small outline disabled={busy} icon={current[key]===v?Check:Gauge}
+              title={v?v+(key==="daily"?" MB":"%"):"Off"} onPress={()=>choose(key,values,v)}/>)}</View>
+          </View>
+        })}
+        <Label size={12} muted>Counts upload payload on mobile and unidentified connections while enabled. Resets at local midnight. Low battery pauses between parts unless charging.</Label>
       </View>
     </SettingsGroup>
   );

@@ -2,7 +2,7 @@ import React from "react";
 import { View } from "react-native";
 import {
   Check, Copy, Download, ExternalLink, EyeOff, FileArchive, FolderInput, Heart,
-  Info, PenLine, RotateCw, Share2, Trash2, type LucideIcon,
+  Info,  RotateCw, Share2, Trash2, type LucideIcon,
 } from "lucide-react-native";
 import { ButtonSurface, Label, MenuItem, useColors } from "../ui";
 import { SettingsGroup, SettingsRow } from "../profile/SettingsGroup";
@@ -76,7 +76,6 @@ export function FileActions({ files, busy, navigate, download, favorite, remove,
       <ActionShortcuts items={shortcuts} disabled={busy} />
       {(owned || (single && !folder)) && (
         <SettingsGroup title="Organize">
-          {owned && single && <SettingsRow icon={PenLine} title="Rename" onPress={() => navigate("rename")} />}
           {owned && <SettingsRow icon={FolderInput} title="Move to folder" onPress={() => navigate("move")} />}
           <SettingsRow icon={Copy} title={owned ? "Copy to folder" : "Save an independent copy"} onPress={() => navigate("copy")} />
         </SettingsGroup>

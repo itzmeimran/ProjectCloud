@@ -1,3 +1,4 @@
+import {SleepTimer,useSleep} from "./SleepTimer";
 import { useVideoSession } from "./videoState";
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Animated, Easing, Platform, StyleSheet, Text, View } from "react-native";
@@ -213,6 +214,7 @@ function Bar({ track }: { track: Track }) {
     return () => animation.stop();
   }, [closing, progress, reduced]);
   const error = status === "error";
+  useSleep(player);
   const Icon = error ? RotateCcw : playing ? Pause : Play;
   return (
     <Animated.View pointerEvents={closing ? "none" : "auto"} style={[styles.bar, {
@@ -261,6 +263,7 @@ function Bar({ track }: { track: Track }) {
           <SkipForward size={18} color={c.ink} fill={c.ink} opacity={playlist.index === playlist.order.length - 1 ? 0.3 : 1} />
         </ButtonSurface>
       )}
+      {player && <SleepTimer compact player={player}/>}
       <ButtonSurface accessibilityRole="button" accessibilityLabel="Close music player" style={styles.control}
         onPress={() => { useMusic.setState({ closing: true }); player?.pause(); }}>
         <X color={c.muted} size={20} />
