@@ -28,6 +28,18 @@ Updating local main does not authorize a remote push or deployment. Never force-
 - Keep `expo.version` in `app.json`, `package.json`, and the root package entries in `package-lock.json` in sync. Increase `expo.android.versionCode` for every new release. Version 1.0.0 uses code 2.
 - Build the verified commit from a clean Android checkout under `D:\ProjectCloud-build` using `npm run apk`. Verify the packaged version, signature and checksum. Keep APKs and checksums outside Git. Record the commit separately from the filename.
 
+## Bottom drawers
+
+Use the shared `Sheet` from `src/ui.tsx` for every bottom drawer and `ConfirmationSheet` for confirmations. The backdrop stays fixed and fades while only the panel slides. For a navigation-hosted drawer, use `sheetRouteOptions` on the route and `inline` on `Sheet`. Keep the host transparent with no slide animation. Respect reduced motion through the shared component.
+
+## Button icons
+
+Every labeled button must include an icon. Choose the icon and its position from the label and the action's purpose. Use the shared `Action` component's `icon` and `iconPosition` props.
+
+- Use `start` for dismissal, backward navigation, and direct actions. Examples include Cancel with `X`, Back with `ArrowLeft`, and Log out with `LogOut`.
+- Use `end` for forward navigation or progression. Get started, Next, and Continue use a trailing `ArrowRight`.
+- Give icon-only buttons an accessible label that describes the action.
+
 ## Private Space implementation plan
 
 Build Private Space in this repository, starting at **Shared → Private Space** on Android. It supports one-to-one conversations, temporary rooms and invite-only groups. Keep the regular Drive and Shared workflows available. This is a backlog. Unchecked items have no end-to-end sign-off.

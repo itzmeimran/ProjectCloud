@@ -1,8 +1,8 @@
-import { Avatar } from "./Avatar";
+import { ProfileHeader, StorageSummary } from "./ProfileHeader";
+import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 import React from "react";
-import { View, } from "react-native";
+import { ConfirmationSheet } from "../ConfirmationSheet";
 import {
-  Pencil,
   ArrowUpDown,
   Bell,
   BookOpen,
@@ -10,7 +10,6 @@ import {
   CloudUpload,
   FileText,
   Globe,
-  HardDrive,
   HelpCircle,
   LogOut,
   Monitor,
@@ -21,23 +20,12 @@ import {
   UserRound,
   WifiOff,
 } from "lucide-react-native";
-import { ButtonSurface,
-  layout,
-  confirm,
-  Label,
-  Page,
-  report,
-  Row,
-  useColors,
-} from "../ui";
-import { auth, useWorkspace } from "../services/workspace";
+import { Action, Page, report } from "../ui";
+import { auth } from "../services/workspace";
 import { Routes } from "../routes";
 type Destination = Routes["Utility"]["page"] | "Shared";
 export function Account({ go }: { go: (p: Destination) => void }) {
-  const c = useColors();
-  const email = useWorkspace((s) => s.email ?? "");
-  const name = useWorkspace((s) => s.name);
-  const avatar = useWorkspace(s => s.cloudAvatar ?? s.avatar);
+  const [confirmLogout, setConfirmLogout] = React.useState(false);
   const groups = [
     {
       title: "Account",
@@ -51,11 +39,10 @@ export function Account({ go }: { go: (p: Destination) => void }) {
     {
       title: "Your cloud",
       items: [
-        ["Storage", "Storage", HardDrive],
         ["Offline files", "Offline files", WifiOff],
         ["Shared", "Shared", Share2],
         ["Trash", "Trash", Trash2],
-        ["Transfer", "Transfers", ArrowUpDown],
+        ["Transfers", "Transfers", ArrowUpDown],
       ],
     },
     {
@@ -77,79 +64,31 @@ export function Account({ go }: { go: (p: Destination) => void }) {
     },
   ] as const;
   return (
-    <Page transparent gap={14} bottom={80}>
-      <Label size={28} strong>
-        Profile
-      </Label>
-      <ButtonSurface
-        accessibilityLabel="Edit profile"
-        accessibilityRole="button"
-        onPress={() => go("Edit profile")}
-        style={[
-          layout.row,
-          layout.card,
-          {
-            minHeight: 78,
-            gap: 8,
-            paddingHorizontal: 16,
-            borderWidth: 1,
-            borderColor: c.line,
-            backgroundColor: c.card,
-          },
-        ]}
-      >
-        <Avatar name={name} uri={avatar} />
-        <View style={{ flex: 1 }}>
-          <Label strong lines={1}>
-            {name}
-          </Label>
-          <Label muted size={12} lines={1}>
-            {email}
-          </Label>
-        </View>
-        <Pencil color={c.muted} size={18} />
-      </ButtonSurface>
-      {groups.map((g) => (
-        <View key={g.title} style={{ gap: 12, marginTop: 12 }}>
-          <Label size={18} strong>
-            {g.title}
-          </Label>
-          <View
-            style={{
-              borderWidth: 1,
-              borderColor: c.line,
-              backgroundColor: c.line,
-              gap: 1,
-              borderRadius: 14,
-              overflow: "hidden",
-            }}
-          >
-            {g.items.map(([label, page, icon]) => (
-              <Row
-                grouped
-                title={label}
-                icon={icon}
-                key={page}
-                onPress={() => go(page)}
-              />
-            ))}
-            {g.title === "Support" && (
-              <Row
-                grouped
-                title="Log out"
-                icon={LogOut}
-                onPress={() =>
-                  confirm(
-                    "Log out?",
-                    "End the session on this device?",
-                    () => auth.logout().catch(report),
-                  )
-                }
-              />
-            )}
-          </View>
-        </View>
+    <Page transparent gap={22} bottom={80}>
+      <ProfileHeader onEdit={() => go("Edit profile")} />
+      <StorageSummary onPress={() => go("Storage")} />
+      {groups.map(({ title, items }) => (
+        <SettingsGroup key={title} title={title}>
+          {items.map(([label, page, icon]) => (
+            <SettingsRow key={page} title={label} icon={icon} onPress={() => go(page)} />
+          ))}
+        </SettingsGroup>
       ))}
+      <Action outline danger icon={LogOut} title="Log out" style={{ minHeight: 50 }}
+        onPress={() => setConfirmLogout(true)} />
+      {confirmLogout && (
+        <ConfirmationSheet
+          title="Log out?"
+          message="You’ll need to sign in again to access your account on this device."
+          icon={LogOut}
+          confirmLabel="Log out"
+          onCancel={() => setConfirmLogout(false)}
+          onConfirm={() => {
+            setConfirmLogout(false);
+            void auth.logout().catch(report);
+          }}
+        />
+      )}
     </Page>
   );
 }

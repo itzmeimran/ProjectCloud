@@ -1,4 +1,6 @@
 import React, { ReactNode } from "react";
+import * as Haptics from "expo-haptics";
+import { fonts } from "./fonts";
 import {
   Alert,
   Animated,
@@ -12,6 +14,7 @@ import {
   type StyleProp,
   type ViewStyle,
   ScrollView,
+  Switch,
   Text,
   TextInput,
   View,
@@ -44,6 +47,8 @@ const dark = {
   tint: "#302d51",
   danger: "#ffa8b2",
 };
+export const themePalettes = { Light: light, Dark: dark };
+
 export function useColors() {
   const theme = useWorkspace((s) => s.theme);
   const system = useColorScheme();
@@ -51,12 +56,7 @@ export function useColors() {
     ? dark
     : light;
 }
-export const fonts = {
-  body: "Jakarta500",
-  medium: "Jakarta600",
-  bold: "Jakarta700",
-  heading: "Jakarta800",
-};
+export { fonts };
 // Keep the smallest captions readable. Native accessibility scaling still
 // applies on top of these design sizes.
 export function typeSize(size: number) {
@@ -110,11 +110,21 @@ export function Label({
   );
 }
 /** Shared press behavior for actions and compound controls such as file cards. */
-export function ButtonSurface({ style, ...props }: PressableProps) {
+export function tapFeedback() {
+  if (Platform.OS === "web") return;
+  const feedback = Platform.OS === "android"
+    ? Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Virtual_Key)
+    : Haptics.selectionAsync();
+  void feedback.catch(() => {});
+}
+
+export function ButtonSurface({ style, onPress, onLongPress, ...props }: PressableProps) {
   return (
     <Pressable
       accessibilityRole="button"
       {...props}
+      onPress={onPress && (event => { tapFeedback(); onPress(event); })}
+      onLongPress={onLongPress && (event => { tapFeedback(); onLongPress(event); })}
       style={(state) => [
         typeof style === "function" ? style(state) : style,
         state.pressed && { opacity: 0.75 },
@@ -143,7 +153,7 @@ export function Action({
   title: string;
   onPress: () => void;
   accessibilityRole?: "button" | "tab";
-  icon?: LucideIcon;
+  icon: LucideIcon;
   iconPosition?: "start" | "end";
   iconOnly?: boolean;
   danger?: boolean;
@@ -236,6 +246,8 @@ export function Action({
 }
 export function Row({
   grouped = false,
+  checked,
+  disabled = false,
   title,
   detail,
   icon: Icon,
@@ -243,6 +255,8 @@ export function Row({
 }: {
   title: string;
   grouped?: boolean;
+  checked?: boolean;
+  disabled?: boolean;
   detail?: string;
   icon: LucideIcon | React.ReactElement;
   onPress: () => void;
@@ -250,7 +264,9 @@ export function Row({
   const c = useColors();
   return (
     <ButtonSurface
-      accessibilityRole="button"
+      accessibilityRole={checked === undefined ? "button" : "switch"}
+      accessibilityState={{ disabled, checked }}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
         layout.row,
@@ -259,13 +275,18 @@ export function Row({
           paddingVertical: 8,
           paddingHorizontal: 16,
           gap: 14,
-          minHeight: grouped ? 51 : 58,
+          minHeight: grouped ? 54 : 58,
           borderRadius: grouped ? 0 : 14,
-          opacity: pressed ? 0.75 : 1,
+          opacity: disabled ? 0.5 : pressed ? 0.75 : 1,
         },
       ]}
     >
-      {React.isValidElement(Icon) ? Icon : <Icon color={c.muted} size={18} strokeWidth={1.8} />}
+      {React.isValidElement(Icon) ? Icon : grouped ? (
+        <View style={{ width: 34, height: 34, borderRadius: 11, alignItems: "center",
+          justifyContent: "center", backgroundColor: c.tint }}>
+          <Icon color={c.accent} size={18} strokeWidth={1.8} />
+        </View>
+      ) : <Icon color={c.muted} size={18} strokeWidth={1.8} />}
       <View style={{ flex: 1 }}>
         <Label strong size={14}>
           {title}
@@ -276,7 +297,12 @@ export function Row({
           </Label>
         )}
       </View>
-      <ChevronRight size={17} color={c.muted} />
+      {checked === undefined ? <ChevronRight size={17} color={c.muted} /> : (
+        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <Switch value={checked} disabled={disabled} trackColor={{ false: c.line, true: c.accent }}
+            thumbColor="#ffffff" ios_backgroundColor={c.line} />
+        </View>
+      )}
     </ButtonSurface>
   );
 }
@@ -287,6 +313,10 @@ export function Field({
   secret = false,
   email = false,
   otp = false,
+  variant = "default",
+  placeholder = "",
+  autoComplete,
+  trailing,
 }: {
   value: string;
   onChangeText: (s: string) => void;
@@ -294,36 +324,49 @@ export function Field({
   secret?: boolean;
   email?: boolean;
   otp?: boolean;
+  variant?: "default" | "auth";
+  placeholder?: string;
+  autoComplete?: React.ComponentProps<typeof TextInput>["autoComplete"];
+  trailing?: ReactNode;
 }) {
   const c = useColors();
+  const [focused, setFocused] = React.useState(false);
+  const authField = variant === "auth";
+  const password = secret || autoComplete === "new-password" || autoComplete === "current-password";
   return (
     <View style={{ gap: 6 }}>
       <Label size={12} strong>
         {hint}
       </Label>
-      <TextInput
-        accessibilityLabel={hint}
-        placeholder=""
-        placeholderTextColor={c.muted}
-        secureTextEntry={secret}
-        autoCapitalize={email || secret ? "none" : "sentences"}
-        keyboardType={otp ? "number-pad" : email ? "email-address" : "default"}
-        autoComplete={otp ? "one-time-code" : undefined}
-        autoCorrect={otp || secret ? false : undefined}
-        value={value}
-        onChangeText={onChangeText}
-        style={{
-          backgroundColor: c.bg,
-          color: c.ink,
-          borderWidth: 1,
-          borderColor: c.line,
-          borderRadius: 10,
-          padding: 10,
-          minHeight: 44,
-          fontFamily: fonts.bold,
-          fontSize: typeSize(15),
-        }}
-      />
+      <View style={{ justifyContent: "center" }}>
+        <TextInput
+          accessibilityLabel={hint}
+          placeholder={placeholder}
+          placeholderTextColor={c.muted}
+          secureTextEntry={secret}
+          autoCapitalize={email || password ? "none" : autoComplete === "name" ? "words" : "sentences"}
+          keyboardType={otp ? "number-pad" : email ? "email-address" : "default"}
+          autoComplete={autoComplete ?? (otp ? "one-time-code" : undefined)}
+          autoCorrect={otp || password || (authField && email) ? false : undefined}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          value={value}
+          onChangeText={onChangeText}
+          style={{
+            backgroundColor: authField ? c.card : c.bg,
+            color: c.ink,
+            borderWidth: 1,
+            borderColor: authField && focused ? c.accent : c.line,
+            borderRadius: authField ? 13 : 10,
+            padding: authField ? 14 : 10,
+            ...(trailing && { paddingRight: 52 }),
+            minHeight: authField ? 50 : 44,
+            fontFamily: authField ? fonts.body : fonts.bold,
+            fontSize: typeSize(15),
+          }}
+        />
+        {trailing && <View style={{ position: "absolute", right: 4 }}>{trailing}</View>}
+      </View>
     </View>
   );
 }
@@ -365,7 +408,17 @@ export function Page({
     </KeyboardAvoidingView>
   );
 }
+// Let Sheet own both animations, including when hosted by a navigation route.
+export const sheetRouteOptions = {
+  presentation: "transparentModal",
+  contentStyle: { backgroundColor: "transparent" },
+  animation: "none",
+  gestureEnabled: false,
+  headerShown: false,
+} as const;
+
 export function Sheet({
+  dismissible = true,
   dense = false,
   inline = false,
   title,
@@ -375,16 +428,17 @@ export function Sheet({
   title: string;
   dense?: boolean;
   inline?: boolean;
+  dismissible?: boolean;
   close: () => void;
   children: ReactNode;
 }) {
   const c = useColors();
   const reduceMotion = useMotionPreference();
-  const [progress] = React.useState(() => new Animated.Value(inline ? 1 : 0));
+  const [progress] = React.useState(() => new Animated.Value(0));
   const [height, measure] = React.useState(0);
   const closing = React.useRef(false);
   React.useEffect(() => {
-    if (inline || !height || reduceMotion === undefined || closing.current) return;
+    if (!height || reduceMotion === undefined || closing.current) return;
     if (reduceMotion) {
       progress.setValue(1);
       return;
@@ -395,12 +449,12 @@ export function Sheet({
     });
     animation.start();
     return () => animation.stop();
-  }, [height, inline, progress, reduceMotion]);
+  }, [height, progress, reduceMotion]);
   React.useEffect(() => () => progress.stopAnimation(), [progress]);
 
   function dismiss() {
-    if (closing.current) return;
-    if (inline || reduceMotion !== false || !height) return close();
+    if (!dismissible || closing.current) return;
+    if (reduceMotion !== false || !height) return close();
     closing.current = true;
     Animated.timing(progress, {
       toValue: 0, duration: 165, easing: Easing.in(Easing.quad),
@@ -424,11 +478,11 @@ export function Sheet({
       <Animated.View
         onLayout={event => {
           const measured = event.nativeEvent.layout.height;
-          if (!inline && !height && measured > 0) measure(measured);
+          if (!height && measured > 0) measure(measured);
         }}
         style={{
           maxHeight: "85%",
-          opacity: inline || height ? 1 : 0,
+          opacity: height ? 1 : 0,
           transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }],
         }}
       >
@@ -469,7 +523,7 @@ export function Sheet({
                 {title}
               </Label>
             </View>
-            <Action plain title="Close" icon={X} iconOnly onPress={dismiss} />
+            <Action plain title="Close" icon={X} iconOnly disabled={!dismissible} onPress={dismiss} />
           </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -508,16 +562,6 @@ export function report(error: unknown) {
     "Unable to finish",
     error instanceof Error ? error.message : "Please try again.",
   );
-}
-export function confirm(title: string, message: string, run: () => void) {
-  if (Platform.OS === "web") {
-    if (window.confirm(title + "\n" + message)) run();
-    return;
-  }
-  Alert.alert(title, message, [
-    { text: "Cancel", style: "cancel" },
-    { text: "Confirm", style: "destructive", onPress: run },
-  ]);
 }
 
 export function MenuItem({

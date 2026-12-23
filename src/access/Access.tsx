@@ -1,17 +1,21 @@
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Backdrop } from "../Artwork";
 import {
-  SkipForward, UserPlus, LogIn, EyeOff, Eye, LoaderCircle, Mail, KeyRound, ShieldCheck,
+  SkipForward, UserPlus, LogIn, LoaderCircle, Mail, KeyRound, ShieldCheck,
   ChevronLeft,
-  CloudUpload,
   ArrowRight,
-  Folder,
-  Share2,
 } from "lucide-react-native";
 import { BrandMark } from "../BrandMark";
+import { LibraryIllustration } from "./LibraryIllustration";
+import { BackupIllustration } from "./BackupIllustration";
+import { SharingIllustration } from "./SharingIllustration";
+import { WelcomeIllustration } from "./WelcomeIllustration";
+import { RecoveryIllustration } from "./RecoveryIllustration";
+import { PasswordField, PasswordHeader } from "./PasswordForm";
+import { AccountIllustration } from "./AccountIllustration";
 import React, { useState } from "react";
-import { View } from "react-native";
-import { Action, brand, Field, Label, Page, report, useColors } from "../ui";
+import { Text, View } from "react-native";
+import { Action, brand, Field, fonts, Label, Page, report, typeSize, useColors } from "../ui";
 import { Props } from "../routes";
 import { auth, useWorkspace } from "../services/workspace";
 import {
@@ -23,23 +27,25 @@ import {
 export function Access({ route, navigation }: Props<"Access">) {
   const mode = route.params.mode,
     c = useColors();
-  const [email, setEmail] = useState(""),
+  const [email, setEmail] = useState(mode === "Forgot password" ? route.params.email ?? "" : ""),
     [password, setPassword] = useState(""),
     [name, setName] = useState(""),
     [code, setCode] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  const [step, setStep] = useState(0),
-    [show, setShow] = useState(false);
+  const [step, setStep] = useState(0);
   const challenge = useWorkspace((s) => s.challenge);
   const [resending, setResending] = useState(false);
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string>();
   const [totp, setTotp] = useState("");
   const flow = route.params.flow;
   const welcome = mode === "Welcome",
     forgot = mode === "Forgot password",
     reset = mode === "Reset password",
     verify = mode === "Verify",
-    register = mode === "Register";
+    register = mode === "Register",
+    login = mode === "Sign in";
+  const accountForm = register || login || forgot;
   async function resend() {
     if (busy || resending || !route.params.email) return;
     setResending(true);
@@ -56,9 +62,10 @@ export function Access({ route, navigation }: Props<"Access">) {
   }
   async function submit() {
     setError("");
+    setUnverifiedEmail(undefined);
     setBusy(true);
     try {
-      const address = (route.params.email || email).trim();
+      const address = (accountForm ? email : route.params.email ?? "").trim();
       if (verify) {
         if (!/^\d{6,10}$/.test(code.trim()))
           throw Error("Enter the numeric code you received.");
@@ -122,10 +129,14 @@ export function Access({ route, navigation }: Props<"Access">) {
           flow: "register",
           email: address,
         });
-      } else
-        checked(
-          await api.auth.signInWithPassword({ email: address, password }),
-        );
+      } else {
+        const result = await api.auth.signInWithPassword({ email: address, password });
+        if (result.error?.code === "email_not_confirmed") {
+          setUnverifiedEmail(address);
+          return;
+        }
+        checked(result);
+      }
       setPassword("");
     } catch (e) {
       setError((e as Error).message);
@@ -147,13 +158,12 @@ export function Access({ route, navigation }: Props<"Access">) {
       "Invite people, choose their permissions, and control when a link expires.",
     ],
   ];
-  const SymbolIcon = [Folder, CloudUpload, Share2][step];
   const title =
     verify && flow === "register"
       ? "Verify your email"
       : register
-        ? "Sign up"
-        : mode === "Sign in"
+        ? "Create account"
+        : login
           ? "Log in"
           : mode;
   function renderAccess(children: React.ReactNode) {
@@ -182,12 +192,35 @@ export function Access({ route, navigation }: Props<"Access">) {
             gap: 6,
           }}
         >
-          <Action iconOnly plain title="Back" icon={ChevronLeft} onPress={back} />
-          <Label strong size={16}>
-            {brand}
-          </Label>
+          {mode === "Introduction" ? (
+            <>
+              <BrandMark size={32} />
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={{ flexShrink: 1, fontFamily: fonts.heading, fontSize: typeSize(20), letterSpacing: -1, color: c.ink }}
+              >
+                ProjectCloud
+              </Text>
+            </>
+          ) : (
+            <>
+              <Action iconOnly plain title="Back" icon={ChevronLeft} onPress={back} />
+              {verify && <Label strong size={16}>{brand}</Label>}
+            </>
+          )}
+          {mode === "Introduction" && step < steps.length - 1 && (
+            <Action
+              small plain
+              style={{ marginLeft: "auto", gap: 4 }}
+              title="Skip"
+              icon={SkipForward}
+              iconPosition="end"
+              onPress={() => navigation.replace("Access", { mode: "Welcome" })}
+            />
+          )}
         </View>
-        <Page transparent inset={26} gap={welcome ? 12 : 15}>
+        <Page transparent inset={26} gap={welcome || accountForm || reset ? 12 : 15}>
           {children}
         </Page>
       </SafeAreaView>
@@ -196,20 +229,10 @@ export function Access({ route, navigation }: Props<"Access">) {
   if (mode === "Introduction")
     return renderAccess(
       <>
-        <View
-          style={{
-            alignSelf: "center",
-            marginTop: 30,
-            marginBottom: 8,
-            backgroundColor: c.tint,
-            borderRadius: 24,
-            width: 88,
-            height: 88,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <SymbolIcon size={44} strokeWidth={1.7} color={c.accent} />
+        <View style={{ height: 172, alignItems: "center", justifyContent: "center" }}>
+          {step === 0 && <LibraryIllustration />}
+          {step === 1 && <BackupIllustration />}
+          {step === 2 && <SharingIllustration />}
         </View>
         <Label center size={28} strong>
           {steps[step][0]}
@@ -219,129 +242,130 @@ export function Access({ route, navigation }: Props<"Access">) {
             {steps[step][1]}
           </Label>
         </View>
-        <Label muted size={11} strong>
-          {step + 1} / 3
-        </Label>
+        <View
+          accessible
+          accessibilityLabel={`Step ${step + 1} of ${steps.length}`}
+          style={{ flexDirection: "row", justifyContent: "center", gap: 6, marginBottom: 10 }}
+        >
+          {steps.map(([title], index) => (
+            <View key={title} style={{
+              width: step === index ? 20 : 6, height: 6, borderRadius: 3,
+              backgroundColor: step === index ? c.accent : c.line,
+            }} />
+          ))}
+        </View>
         <Action
           primary
+          style={{ minHeight: 50 }}
           iconPosition="end"
           icon={ArrowRight}
-          title={step === 2 ? "Get started" : "Next"}
+          title={step === steps.length - 1 ? "Get started" : "Next"}
           onPress={() =>
-            step === 2
+            step === steps.length - 1
               ? navigation.replace("Access", { mode: "Welcome" })
               : setStep(step + 1)
           }
-        />
-        <Action
-          plain
-          icon={SkipForward} iconPosition="end"
-          title="Skip introduction"
-          onPress={() => navigation.replace("Access", { mode: "Welcome" })}
         />
       </>,
     );
   return renderAccess(
     <>
-      <View
-        style={{
-          alignItems: "center",
-          marginTop: 22,
-          marginBottom: welcome ? 7 : 4,
-        }}
-      >
-        <BrandMark size={140} />
-      </View>
       {welcome ? (
         <>
-          <Label center strong size={28}>
-            Welcome to {brand}
-          </Label>
-          <View style={{ marginBottom: 7 }}>
+          <WelcomeIllustration />
+          <View style={{ gap: 8, marginBottom: 18 }}>
+            <Text style={{ textAlign: "center", color: c.ink, fontFamily: fonts.heading,
+              fontSize: typeSize(26), letterSpacing: -0.8 }}>
+              Welcome to ProjectCloud
+            </Text>
             <Label center muted size={14}>
-              Your files, photos, and shared projects in one place.
+              Keep your files and photos together, wherever you go.
             </Label>
           </View>
           <Action
             primary
+            style={{ minHeight: 50 }}
             icon={UserPlus}
             title="Create an account"
             onPress={() => navigation.push("Access", { mode: "Register" })}
           />
           <Action
             outline
+            style={{ minHeight: 50 }}
             icon={LogIn}
             title="Log in"
             onPress={() => navigation.push("Access", { mode: "Sign in" })}
           />
-          {["Google", "Apple"].map((provider) => (
-            <Action
-              outline
-              key={provider}
-              icon={LogIn}
-              title={"Continue with " + provider}
-              onPress={() => setError(provider + " sign-in is unavailable.")}
-            />
-          ))}
-          {!!error && (
-            <Label center muted>
-              {error}
-            </Label>
-          )}
         </>
       ) : (
         <>
-          <Label center size={28} strong>
-            {title}
-          </Label>
-          <View style={{ marginTop: -4, marginBottom: 16 }}>
-            <Label center muted size={14}>
-              {reset
-                ? "Enter your recovery email code and a new password."
-                : verify
-                  ? flow === "login"
+          {reset ? <PasswordHeader reset /> : accountForm ? (
+            <>
+              {forgot ? <RecoveryIllustration /> : <AccountIllustration register={register} />}
+              <View style={{ gap: 6, marginBottom: 8 }}>
+                <Text style={{ textAlign: "center", color: c.ink, fontFamily: fonts.heading,
+                  fontSize: typeSize(26), letterSpacing: -0.8 }}>
+                  {forgot ? "Forgot password?" : register ? "Create your account" : "Welcome back"}
+                </Text>
+                <Label center muted size={14}>
+                  {forgot
+                    ? "Enter your account email to receive a password reset code."
+                    : register
+                      ? "Use the email address on your ProjectCloud invitation."
+                      : "Log in to your ProjectCloud account."}
+                </Label>
+              </View>
+              {register && (
+                <Field variant="auth" hint="Your name" placeholder="Full name" autoComplete="name" value={name} onChangeText={setName} />
+              )}
+            </>
+          ) : (
+            <>
+              <View style={{ alignItems: "center", marginTop: 22, marginBottom: 4 }}>
+                <BrandMark size={140} />
+              </View>
+              <Label center size={28} strong>
+                {title}
+              </Label>
+              <View style={{ marginTop: -4, marginBottom: 16 }}>
+                <Label center muted size={14}>
+                  {flow === "login"
                     ? "Enter the current code from your authenticator."
-                    : "Enter the one-time code sent to " +
-                      route.params.email +
-                      " to verify your account."
-                  : "Use your CloudSpace email address."}
-            </Label>
-          </View>
-          {register && (
-            <Field hint="Your name" value={name} onChangeText={setName} />
+                    : "Enter the one-time code sent to " + route.params.email + " to verify your account."}
+                </Label>
+              </View>
+            </>
           )}
-          {register && (
-            <Label muted>
-              Use the email address on your CloudSpace invitation.
-            </Label>
-          )}
-          {!reset && !verify && (
+          {accountForm && (
             <Field
               hint="Email address"
               email
+              variant="auth"
+              placeholder="you@example.com"
+              autoComplete={login ? "username" : "email"}
               value={email}
-              onChangeText={setEmail}
+              onChangeText={value => {
+                setEmail(value);
+                setUnverifiedEmail(undefined);
+              }}
             />
           )}
-          {!forgot && !verify && (
-            <Field
-              secret={!show}
-              hint={reset ? "New password" : "Password"}
-              value={password}
-              onChangeText={setPassword}
-            />
+          {reset && (
+            <Field variant="auth" hint="Email reset code" placeholder="Enter the code from your email"
+              otp value={code} onChangeText={setCode} />
           )}
           {!forgot && !verify && (
-            <View style={{ alignSelf: "flex-start", marginLeft: -16 }}>
-              <Action
-                plain
-                icon={show ? EyeOff : Eye}
-                title={show ? "Hide password" : "Show password"}
-                onPress={() => setShow(!show)}
-              />
-            </View>
+            <PasswordField current={login} hint={reset ? "New password" : "Password"}
+              placeholder={login ? "Enter your password" : "At least 8 characters"}
+              value={password} onChangeText={setPassword} />
           )}
-          {(verify || reset) && (
+          {login && (
+            <Action plain small icon={KeyRound} title="Forgot password?"
+              style={{ alignSelf: "flex-end", marginTop: -8, paddingHorizontal: 0 }}
+              disabled={busy}
+              onPress={() => navigation.push("Access", { mode: "Forgot password", email: email.trim() })} />
+          )}
+          {verify && (
             <Field
               hint={
                 flow === "login"
@@ -355,27 +379,46 @@ export function Access({ route, navigation }: Props<"Access">) {
           )}
           {reset && (
             <Field
-              hint="Authenticator code (if enrolled)"
+              variant="auth"
+              hint="Authenticator code (if enabled)"
+              placeholder="Code from your authenticator"
               otp
               value={totp}
               onChangeText={setTotp}
             />
           )}
           {(flow === "login" || reset) && (
-            <Label muted>
-              Lost your authenticator? Contact the CloudSpace owner to verify
-              your identity and restore access. Never share passwords or codes.
+            <Label muted size={13}>
+              Lost your authenticator? Contact the ProjectCloud owner to restore access.
+              Never share passwords or codes.
             </Label>
           )}
           {!!error && <Label>{error}</Label>}
+          {login && unverifiedEmail && unverifiedEmail === email.trim() && (
+            <View style={{ gap: 2 }}>
+              <Label center muted size={14}>Verify your email to log in.</Label>
+              <Action
+                plain small
+                icon={ShieldCheck}
+                title="Enter or resend verification code"
+                disabled={busy}
+                onPress={() => navigation.push("Access", {
+                  mode: "Verify",
+                  email: unverifiedEmail,
+                  flow: "register",
+                })}
+              />
+            </View>
+          )}
           <Action
             primary
+            style={accountForm || reset ? { minHeight: 50, marginTop: login ? 0 : 6 } : undefined}
             icon={busy ? LoaderCircle : forgot ? Mail : reset ? KeyRound : verify ? ShieldCheck : register ? UserPlus : LogIn}
             title={
               busy
                 ? "Please wait"
                 : forgot
-                  ? "Send recovery email"
+                  ? "Send reset code"
                   : reset
                     ? "Save password"
                     : verify
@@ -385,6 +428,19 @@ export function Access({ route, navigation }: Props<"Access">) {
             disabled={busy || resending || (verify && !code.trim())}
             onPress={submit}
           />
+          {forgot && (
+            <Action plain small icon={ChevronLeft} title="Back to log in" disabled={busy}
+              onPress={() => navigation.canGoBack()
+                ? navigation.goBack()
+                : navigation.replace("Access", { mode: "Sign in" })} />
+          )}
+          {(register || login) && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center" }}>
+              <Label muted size={13}>{register ? "Already have an account?" : "New to ProjectCloud?"}</Label>
+              <Action plain small icon={register ? LogIn : UserPlus} title={register ? "Log in" : "Create an account"} disabled={busy}
+                onPress={() => navigation.replace("Access", { mode: register ? "Sign in" : "Register" })} />
+            </View>
+          )}
           {verify && flow === "register" && (
             <Action
               plain
@@ -392,31 +448,6 @@ export function Access({ route, navigation }: Props<"Access">) {
               title={resending ? "Sending..." : "Resend code"}
               disabled={busy || resending}
               onPress={resend}
-            />
-          )}
-          {mode === "Sign in" && (
-            <Action
-              plain
-              icon={ShieldCheck}
-              title="Enter or resend verification code"
-              disabled={!email.trim()}
-              onPress={() =>
-                navigation.push("Access", {
-                  mode: "Verify",
-                  email: email.trim(),
-                  flow: "register",
-                })
-              }
-            />
-          )}
-          {mode === "Sign in" && (
-            <Action
-              plain
-              icon={KeyRound}
-              title="Forgot password?"
-              onPress={() =>
-                navigation.push("Access", { mode: "Forgot password" })
-              }
             />
           )}
         </>

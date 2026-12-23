@@ -22,6 +22,14 @@ internal object TransferNotifications {
     private const val SUMMARY = "queue"
     private val lastUpdate = mutableMapOf<String, Long>()
     private val failures = mutableSetOf<String>()
+    private val notices = mutableMapOf<String, UploadNotice>()
+
+    @Synchronized
+    fun started(context: Context, account: String, slots: UploadSlots) {
+        if (notices[account]?.paused == false && lastUpdate.containsKey(account)) return
+        val id = slots.activeIds().firstOrNull() ?: return
+        uploads(context, Transfers.read(context, id), slots)
+    }
 
     private fun preferences(context: Context) =
         context.getSharedPreferences("transfer-notifications", Context.MODE_PRIVATE)
@@ -29,7 +37,10 @@ internal object TransferNotifications {
     @Synchronized
     fun setUploadsEnabled(context: Context, account: String, enabled: Boolean) {
         preferences(context).edit().putBoolean(account, enabled).apply()
-        if (!enabled) lastUpdate.remove(account)
+        if (!enabled) {
+            lastUpdate.remove(account)
+            notices.remove(account)
+        }
         // Retire per-file notifications left by earlier versions on upgrade.
         withManager(context) { manager ->
             manager.activeNotifications
@@ -46,16 +57,32 @@ internal object TransferNotifications {
         if (state == "failed") failures.add(account)
         val finished = slots.remaining == 0
         val now = SystemClock.elapsedRealtime()
+        val paused = finished && state == "paused"
+        val previous = notices[account]
         if (finished) {
             lastUpdate.remove(account)
-            if (state != "complete" && state != "failed") {
+            notices.remove(account)
+            if (!paused && state != "complete" && state != "failed") {
                 failures.remove(account)
                 cancel(context, SUMMARY, job, PROGRESS)
                 return
             }
         } else {
-            if (now - (lastUpdate[account] ?: -3000L) < 3000L) return
+            if (previous != null && previous.id == slots.activeIds().firstOrNull() &&
+                !previous.paused && now - (lastUpdate[account] ?: -1500L) < 1500L) return
             lastUpdate[account] = now
+        }
+        val notice = if ((!finished || paused) && preferences(context).getBoolean(account, true))
+            runCatching { Transfers.uploadNotice(context, account, slots, job.takeIf { paused }) }.getOrNull()
+        else null
+        if (notice != null) notices[account] = notice else notices.remove(account)
+        if (paused) {
+            post(context, SUMMARY, job, PROGRESS) { builder ->
+                builder.setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("Upload paused")
+                    .setShowWhen(false).setOngoing(false)
+                notice?.applyTo(context, builder)
+            }
+            return
         }
         val failed = finished && failures.remove(account)
         if (!finished && BackgroundTransfers.grant?.account == account) {
@@ -81,7 +108,9 @@ internal object TransferNotifications {
                 else "${slots.active} active · ${slots.queued} queued · ${slots.verifying} verifying"
             ).setShowWhen(false).setOngoing(!finished).setAutoCancel(finished)
                 .setPriority(Notification.PRIORITY_LOW)
-            if (!finished) builder.setProgress(0, 0, true)
+            if (!finished) {
+                if (notice != null) notice.applyTo(context, builder) else builder.setProgress(0, 0, true)
+            }
         }
     }
 
@@ -132,7 +161,7 @@ internal object TransferNotifications {
         "${job.getString("direction")}:${job.getString("account")}:$id:$channel"
 
     @Suppress("DEPRECATION")
-    fun foreground(context: Context, remaining: Int): Notification {
+    @Synchronized fun foreground(context: Context, remaining: Int): Notification {
         val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(NotificationChannel(PROGRESS, "Transfer progress", NotificationManager.IMPORTANCE_LOW))
@@ -142,11 +171,15 @@ internal object TransferNotifications {
             builder.setContentIntent(PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE))
         }
         val detailed = BackgroundTransfers.grant?.let { preferences(context).getBoolean(it.account, true) } == true
-        return builder.setSmallIcon(android.R.drawable.stat_sys_upload)
+        builder.setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle("Project Cloud transfers")
             .setContentText(if (detailed) "$remaining remaining" else "Transfer in progress")
             .setOnlyAlertOnce(true).setShowWhen(false).setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setOngoing(true).setPriority(Notification.PRIORITY_LOW).build()
+            .setOngoing(true).setPriority(Notification.PRIORITY_LOW)
+        if (detailed) BackgroundTransfers.grant?.account?.let { account ->
+            notices[account]?.takeUnless { it.paused }?.applyTo(context, builder)
+        }
+        return builder.build()
     }
 
     private fun cancel(context: Context, id: String, job: JSONObject, channel: String) =

@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <application>
+        <receiver android:name="app.cloudspace.storage.UploadActionReceiver" android:exported="false" />
         <activity android:name="${applicationId}.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

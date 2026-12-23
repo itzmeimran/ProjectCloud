@@ -2,10 +2,12 @@ import { useGalleryBackup } from "./src/services/galleryBackup";
 import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
 import { bindMediaSession } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { requestInitialPermissions } from "./src/services/devicePermissions";
 import { sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
-import { AppState, Linking, PermissionsAndroid, Platform, StatusBar, StyleSheet, View } from "react-native";
+import { AppState, Linking, StatusBar, StyleSheet, View } from "react-native";
 import { useFonts } from "expo-font";
+import { fontAssets, fonts as typography } from "./src/fonts";
 import * as Network from "expo-network";
 import { ConnectionBanner } from "./src/ConnectionBanner";
 import { BrandMark } from "./src/BrandMark";
@@ -16,6 +18,7 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Access } from "./src/access/Access";
 import { StartupSplash } from "./src/access/StartupSplash";
+import { SplashFinished } from "./src/access/LibraryIllustration";
 import { getProfilePhoto, photoUrlLifetime } from "./src/profile/profilePhoto";
 import { Workspace } from "./src/library/Workspace";
 import { LibraryTabs } from "./src/library/LibraryTabs";
@@ -34,7 +37,7 @@ import {
   useWorkspace,
   workspace,
 } from "./src/services/workspace";
-import { Action, brand, Label, layout, report, typeSize, useColors } from "./src/ui";
+import { Action, brand, Label, layout, report, sheetRouteOptions, typeSize, useColors } from "./src/ui";
 const Stack = createNativeStackNavigator<Routes>();
 function Shell() {
   useGalleryBackup();
@@ -47,12 +50,7 @@ function Shell() {
     error = useWorkspace((s) => s.failure),
     signed = useWorkspace((s) => s.signedIn),
     running = useWorkspace((s) => s.jobs.some((j) => j.status === "Running" || j.status === "Cancelling"));
-  const [fonts, fontError] = useFonts({
-    Jakarta500: require("./src/assets/Jakarta500.ttf"),
-    Jakarta600: require("./src/assets/Jakarta600.ttf"),
-    Jakarta700: require("./src/assets/Jakarta700.ttf"),
-    Jakarta800: require("./src/assets/Jakarta800.ttf"),
-  });
+  const [fonts, fontError] = useFonts(fontAssets);
   useEffect(() => {
     nativeMedia?.clearTemporary().catch(report);
     return observeSession(Network, backgroundTransfers());
@@ -87,13 +85,9 @@ function Shell() {
     setNavReady(false);
     setSplashFinished(false);
   }
-  const requestedNotifications = useRef(false);
   useEffect(() => {
-    if (Platform.OS !== "android" || Number(Platform.Version) < 33 ||
-        showingSplash || !ready || !signed || locked || !mediaAccount || requestedNotifications.current) return;
-    requestedNotifications.current = true;
-    void PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS).catch(report);
-  }, [showingSplash, ready, signed, locked, mediaAccount]);
+    if (!showingSplash && !locked) void requestInitialPermissions().catch(report);
+  }, [showingSplash, locked]);
   useEffect(() => {
     if (!mediaAccount || locked) return;
     let active = true;
@@ -250,7 +244,7 @@ function Shell() {
         }}
         screenOptions={{
           headerTintColor: c.ink,
-          headerTitleStyle: { fontFamily: "Jakarta800", fontSize: typeSize(18) },
+          headerTitleStyle: { fontFamily: typography.heading, fontSize: typeSize(18) },
           contentStyle: { backgroundColor: c.bg },
           animation: reduceMotion ? "none" : "ios_from_right",
         }}
@@ -267,14 +261,11 @@ function Shell() {
               name="Utility"
               component={Utility}
               options={({ route }) => ({
-                ...(route.params.page === "Edit profile" && {
-                  presentation: "transparentModal",
-                  contentStyle: { backgroundColor: "transparent" },
-                  animation: reduceMotion ? "none" : "slide_from_bottom",
-                }),
+                ...(route.params.page === "Edit profile" && sheetRouteOptions),
                 headerShown: ![
                   "Trash", "Request account deletion", "Change password", "Edit profile", "Storage",
-                  "Security", "Settings", "Automatic backup", "Notification preferences",
+                  "Security", "Settings", "Automatic backup", "Notification preferences", "Notifications", "Help and support",
+                  "Privacy policy", "Terms", "Offline files", "Connected devices",
                 ].includes(route.params.page),
                 title:
                   (
@@ -325,7 +316,7 @@ function Shell() {
         accessibilityElementsHidden={showingSplash}
         importantForAccessibility={showingSplash ? "no-hide-descendants" : "auto"}
       >
-        {navigation}
+        <SplashFinished.Provider value={!showingSplash}>{navigation}</SplashFinished.Provider>
         {!showingSplash && signed && mediaAccount && <IncomingUploads key={mediaAccount} account={mediaAccount} />}
       </View>
       {showingSplash && (

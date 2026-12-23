@@ -11,7 +11,7 @@ import android.util.Log
 import java.util.UUID
 
 /** One service for the queue, not one service per file. WorkManager retains
- * responsibility for network/charging constraints, retries and durable jobs. */
+ * responsibility for network constraints, retries and durable jobs. */
 internal object BackgroundTransfers {
     @Volatile var grant: TransferGrant? = null
         private set

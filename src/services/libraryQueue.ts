@@ -9,6 +9,7 @@ import type { BatchAction, BatchResult } from "../library/uploadProgress";
 import type { RecoveryMatch } from "../library/uploadRecovery";
 
 export interface UploadProgress {
+  notificationAction?: "pause" | "resume" | "cancel";
   uploadedAt?: number;
   verifying?: boolean;
   id: string;
@@ -36,7 +37,8 @@ export interface QueueStatus {
   version: string;
   account: string;
   verifying?: boolean;
-  waitingFor?: Transfer["waitingFor"];
+  queued?: boolean;
+  waitingFor?: Transfer["waitingFor"] | "charging";
   name?: string;
   kind?: Entry["kind"];
   parent?: string | null;
@@ -104,9 +106,10 @@ export async function setTransferConcurrency(account: string, limit: number) {
 
 export async function setTransferPolicy(account: string, prefs: Record<string, boolean>) {
   const native = optionalQueue();
-  const wifi = prefs["Wi-Fi only"] !== false;
+  const wifi = !!prefs["Wi-Fi only"];
   if (native?.setUploadPolicy) {
-    await native.setUploadPolicy(account, wifi, !wifi && !!prefs.Multipath, prefs["Only while charging"] !== false);
+    // Clear charging constraints on existing backups in older Android clients.
+    await native.setUploadPolicy(account, wifi, !wifi && prefs.Multipath !== false, false);
   } else await native?.setWifiOnly(account, wifi);
 }
 
@@ -205,7 +208,7 @@ export async function enqueue(
     intake = JSON.parse(await native.beginSelection(account, JSON.stringify(files.map(file => ({
       direction: "upload", account, wifi, selection, uploadBatch, parent: file.parent ?? null,
       name: file.name, kind: file.kind, source: file.uri, size: file.size,
-      requiresCharging: file.backupWhileCharging, backupVersion: file.backupVersion,
+      backupVersion: file.backupVersion,
     })))));
   }
   try {
@@ -232,7 +235,6 @@ export async function enqueue(
               uploadBatch,
               selection,
               ...(!copy ? { size: file.size } : {}),
-              requiresCharging: file.backupWhileCharging,
               backupVersion: file.backupVersion,
               ...(copy ? { copyFrom: file.id, ...(file.shared === "with" ? { copyOwner: file.owner } : {}) } : { source: file.uri }),
               parent,
@@ -369,8 +371,9 @@ function fromNative(job: Transfer, s: QueueStatus, restoring = false): Transfer 
       : s.state === "failed" && s.sourceUnavailable
       ? "Android couldn’t open the original file. Choose the originals above to recover failed uploads."
       : undefined,
-    speed: s.verifying || s.waitingFor ? 0 : s.speed,
-    waitingFor: s.state === "running" ? s.waitingFor : undefined,
+    speed: s.verifying || s.queued || s.waitingFor ? 0 : s.speed,
+    waitingFor: s.state !== "running" ? undefined :
+      s.queued || s.waitingFor === "charging" ? "queue" : s.waitingFor,
     transferredBytes: s.done,
     verifying: s.verifying,
     progress:

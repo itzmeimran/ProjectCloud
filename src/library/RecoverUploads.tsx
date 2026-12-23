@@ -1,10 +1,11 @@
+import { useConfirmation } from "../ConfirmationSheet";
 import React, { useEffect, useMemo, useState } from "react";
 import { AppState, View } from "react-native";
 import { requireOptionalNativeModule } from "expo-modules-core";
-import { FileCheck, FolderOpen, RotateCcw, Upload } from "lucide-react-native";
+import { FileCheck, FolderOpen, RotateCcw, Upload, X } from "lucide-react-native";
 import { useMediaAccount } from "../media/session";
 import { recoverOriginals, useWorkspace } from "../services/workspace";
-import { Action, Label, Sheet, confirm, report } from "../ui";
+import { Action, Label, Sheet, report } from "../ui";
 import { chooseDocuments } from "./chooseDocuments";
 import { pickFolder } from "./deviceFolder";
 import { Import } from "./Import";
@@ -18,6 +19,7 @@ const receiver = requireOptionalNativeModule<{
 }>("CloudStorage");
 
 export function RecoverUploads({ account, shared }: { account: string; shared?: Entry[] }) {
+  const { confirm, confirmation } = useConfirmation();
   const jobs = useWorkspace(s => s.jobs);
   const failed = jobs.filter(job => needsOriginal(job, account));
   const [selected, setSelected] = useState<Entry[]>();
@@ -40,7 +42,7 @@ export function RecoverUploads({ account, shared }: { account: string; shared?: 
   function recover() {
     const unverified = matches.filter(m => !m.job.hasDigest).length;
     const moved = matches.filter(m => !m.exact).length;
-    confirm(`Recover ${matches.length} failed uploads?`,
+    confirm("recover", `Recover ${matches.length} failed uploads?`,
       "Only failed jobs will be retried in their original destinations. Existing files will be skipped." +
       (moved ? ` ${moved} have a different location but a unique matching name and size.` : "") +
       (unverified ? ` For ${unverified} files there is no saved checksum. Confirm these are the unchanged originals.` : ""),
@@ -68,6 +70,7 @@ export function RecoverUploads({ account, shared }: { account: string; shared?: 
       </>}
       {!!busy && <Label muted>{busy}</Label>}
       {!!result && <Label>{result}</Label>}
+      {confirmation}
     </View>
   );
 }
@@ -120,7 +123,7 @@ export function IncomingUploads({ account }: { account: string }) {
           {overlaps ? <Label muted>This selection overlaps your upload history. To avoid duplicate uploads, only failed files can be recovered here.</Label>
             : <Action outline icon={Upload} title="Review as new upload" onPress={() => setAdding(true)} />}
         </>}
-        <Action plain title="Close" onPress={close} />
+        <Action plain icon={X} title="Close" onPress={close} />
       </>}
     </Sheet>
   );

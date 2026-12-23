@@ -1,11 +1,11 @@
 export type Kind =
   "folder" | "document" | "image" | "video" | "audio" | "other";
 export interface Entry {
-  backupWhileCharging?: boolean;
   backupVersion?: string;
   deletionPending?: boolean;
   owner?: string;
   sharingSummary?: string;
+  shareAccess?: { permission: string; inherited?: boolean; recipients?: number; expires?: string };
   mime?: string;
   children?: number;
   id: string;

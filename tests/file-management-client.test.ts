@@ -9,7 +9,8 @@ test("secure queue preserves accepted jobs and reports a later network failure",
   };
   const previous = loader._load;
   const requests: Record<string, unknown>[] = [];
-  let waitingFor: "network" | "wifi" | "storage" | undefined;
+  let waitingFor: "network" | "wifi" | "storage" | "charging" | undefined;
+  let queued = false;
   let verifying = false;
   let sourceUnavailable = false;
   const uploadedAt = 1700000000000;
@@ -48,6 +49,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
               total: 100,
               speed: 4,
               waitingFor,
+              queued,
               verifying,
               uploadedAt: verifying ? uploadedAt : undefined,
             },
@@ -94,7 +96,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     },
   );
   try {
-    const { enqueueCopies, enqueue, readQueue, readQueueBatch, restoreQueue } = createRequire(
+    const { enqueueCopies, enqueue, readQueue, readQueueBatch, restoreQueue, setTransferPolicy } = createRequire(
       __filename,
     )(
       "../src/services/libraryQueue",
@@ -125,6 +127,23 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     assert.equal(requests[1].selection, requests[0].selection);
     assert.equal(jobs.length, 1);
     assert.equal((await readQueue(jobs[0])).progress, 15);
+    const policy = mock.fn(async (..._args: unknown[]) => {});
+    Object.assign(native, { setUploadPolicy: policy });
+    await setTransferPolicy("isolated-account", { "Only while charging": true, "Wi-Fi only": true });
+    assert.deepEqual(policy.mock.calls[0].arguments, ["isolated-account", true, false, false]);
+    await setTransferPolicy("isolated-account", {});
+    assert.deepEqual(policy.mock.calls[1].arguments, ["isolated-account", false, true, false]);
+    await setTransferPolicy("isolated-account", { Multipath: false });
+    assert.deepEqual(policy.mock.calls[2].arguments, ["isolated-account", false, false, false]);
+    assert.equal(requests[0].requiresCharging, undefined);
+    queued = true;
+    waitingFor = "wifi";
+    const queuedJob = await readQueue(jobs[0]);
+    assert.equal(queuedJob.waitingFor, "queue");
+    assert.equal(queuedJob.speed, 0);
+    queued = false;
+    waitingFor = "charging";
+    assert.equal((await readQueue(jobs[0])).waitingFor, "queue");
     for (const reason of ["wifi", "network", "storage"] as const) {
       waitingFor = reason;
       const waiting = await readQueue(jobs[0]);
@@ -250,6 +269,14 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     await enqueue("isolated-account", false, "Upload", originals, async () => {});
     assert.deepEqual(requests.slice(4).map(row => row.intakeId), ids);
     assert.equal(finished, 1);
+    const backup = { ...originals[0], backupVersion: "gallery-item", backupWhileCharging: true };
+    await enqueue("isolated-account", true, "Upload", [backup], async job => {
+      assert.equal(job.waitingFor, "queue");
+    });
+    const request = requests[requests.length - 1];
+    assert.equal(request.backupVersion, "gallery-item");
+    assert.equal(request.requiresCharging, undefined);
+    assert.equal(request.wifi, true);
   } finally {
     mock.restoreAll();
   }

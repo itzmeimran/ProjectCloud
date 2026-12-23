@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { AppState, PermissionsAndroid, Platform } from "react-native";
+import { AppState, Platform } from "react-native";
+import { mediaPermissions } from "./devicePermissions";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { create } from "zustand";
 import { useRecoveredAccount } from "../media/session";
@@ -18,17 +19,9 @@ export const useBackupStatus = create(() => ({ account: "", message: "" }));
 export async function mediaAccess(videos: boolean, request = false) {
   if (Platform.OS !== "android" || !galleryStorage?.deviceMedia)
     throw Error("Device backup requires the updated Android app.");
-  const p = PermissionsAndroid.PERMISSIONS;
-  const permissions = Platform.Version < 33 ? [p.READ_EXTERNAL_STORAGE]
-    : videos ? [p.READ_MEDIA_IMAGES, p.READ_MEDIA_VIDEO] : [p.READ_MEDIA_IMAGES];
-  const selected = p.READ_MEDIA_VISUAL_USER_SELECTED;
-  if (request) await PermissionsAndroid.requestMultiple(Platform.Version >= 34 ? [...permissions, selected] : permissions);
-  const grants = await Promise.all(permissions.map(permission => PermissionsAndroid.check(permission)));
-  const partial = Platform.Version >= 34 && await PermissionsAndroid.check(selected);
-  const images = grants[0] || partial;
-  const video = videos && ((grants[1] ?? grants[0]) || partial);
-  if (!images && !video) throw Error("Allow photo and video access in Android settings to start backup.");
-  return { images, video, limited: !grants.every(Boolean) };
+  const access = await mediaPermissions(videos, request);
+  if (!access.images && !access.video) throw Error("Allow photo and video access in Android settings to start backup.");
+  return access;
 }
 
 async function* devicePages(account: string, camera: boolean, access: Awaited<ReturnType<typeof mediaAccess>>) {
@@ -140,7 +133,7 @@ export function useGalleryBackup() {
             if (known.has(key)) continue;
             known.add(key);
             batch.push({ ...makeEntry(item.name, video ? "video" : "image", null, item.size),
-              uri: item.uri, backupVersion: version, backupWhileCharging: prefs["Only while charging"] !== false });
+              uri: item.uri, backupVersion: version });
             if (batch.length >= 100) await flush();
           }
           await flush();

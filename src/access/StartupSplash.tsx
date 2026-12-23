@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { fonts } from "../fonts";
 import { Animated, Easing, Platform, StatusBar, StyleSheet, Text, View } from "react-native";
 import { LinearGradient as ShineGradient } from "expo-linear-gradient";
 import Svg, { Defs, LinearGradient, Path, Stop } from "react-native-svg";
@@ -136,7 +137,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   brandFont: {
-    fontFamily: "Jakarta700",
+    fontFamily: fonts.bold,
     fontWeight: "normal",
   },
   track: {

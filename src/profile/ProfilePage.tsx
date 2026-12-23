@@ -7,10 +7,11 @@ import { StorageRain } from "../library/StorageRain";
 import { Props } from "../routes";
 import { Action, brand, Label, layout, useColors } from "../ui";
 
-export function ProfilePageFrame({ navigation, children, compact = false }: {
+export function ProfilePageFrame({ navigation, children, compact = false, headerAction }: {
   navigation: Props<"Utility">["navigation"];
   children: ReactNode;
   compact?: boolean;
+  headerAction?: ReactNode;
 }) {
   const c = useColors();
   return (
@@ -20,8 +21,8 @@ export function ProfilePageFrame({ navigation, children, compact = false }: {
       <View style={[layout.row, { paddingHorizontal: 18, minHeight: 54 }, compact && { paddingHorizontal: 12, minHeight: 44, gap: 4 }]}>
         <Action iconOnly plain title="Back" icon={ChevronLeft} onPress={navigation.goBack} />
         <View style={{ flex: 1 }}><Label size={compact ? 14 : 16} strong>{brand}</Label></View>
-        <Action iconOnly plain title="Notifications" icon={Bell}
-          onPress={() => navigation.push("Utility", { page: "Notifications" })} />
+        {headerAction ?? <Action iconOnly plain title="Notifications" icon={Bell}
+          onPress={() => navigation.push("Utility", { page: "Notifications" })} />}
       </View>
       {children}
     </SafeAreaView>
@@ -35,7 +36,7 @@ export function ProfilePage({ title, navigation, children }: {
 }) {
   return (
     <ProfilePageFrame navigation={navigation}>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 12, paddingBottom: 8,
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 12, paddingBottom: 8,
         gap: 12, width: "100%", maxWidth: 800, alignSelf: "center" }}>
         <Label size={28} strong>{title}</Label>
         {children}

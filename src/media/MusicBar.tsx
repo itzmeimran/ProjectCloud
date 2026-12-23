@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, Platform, StyleSheet, Text, View } from "react-native";
 import { useVideoPlayer, type VideoPlayer } from "expo-video";
 import { Music2, Pause, Play, RotateCcw, Shuffle, SkipBack, SkipForward, X } from "lucide-react-native";
 import { create } from "zustand";
 import { playback } from "../library/media";
 import type { Entry } from "../library/model";
 import { useWorkspace, workspace } from "../services/workspace";
-import { fonts, useColors } from "../ui";
+import { ButtonSurface, fonts, useColors } from "../ui";
 import { useReducedMotion } from "../useMotionPreference";
 import { nativeMedia } from "./native";
 import { useLocalOriginal } from "./useLocalOriginal";
@@ -219,11 +219,11 @@ function Bar({ track }: { track: Track }) {
         { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }],
     }]}>
       {multiple ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Shuffle" accessibilityState={{ selected: playlist.shuffled }}
+        <ButtonSurface accessibilityRole="button" accessibilityLabel="Shuffle" accessibilityState={{ selected: playlist.shuffled }}
           style={[styles.art, { backgroundColor: playlist.shuffled ? c.accent : c.tint }]}
           onPress={() => useMusic.setState({ playlist: toggleShuffle(playlist) })}>
           <Shuffle size={19} color={playlist.shuffled ? c.card : c.accent} />
-        </Pressable>
+        </ButtonSurface>
       ) : <View style={[styles.art, { backgroundColor: c.tint }]}><Music2 size={22} color={c.accent} /></View>}
       <View style={styles.info}>
         <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 14 }}>
@@ -234,12 +234,12 @@ function Bar({ track }: { track: Track }) {
         </Text>
       </View>
       {multiple && (
-        <Pressable accessibilityRole="button" accessibilityLabel="Previous song" style={styles.control}
+        <ButtonSurface accessibilityRole="button" accessibilityLabel="Previous song" style={styles.control}
           disabled={playlist.index === 0} onPress={() => moveSong(-1)}>
           <SkipBack size={18} color={c.ink} fill={c.ink} opacity={playlist.index === 0 ? 0.3 : 1} />
-        </Pressable>
+        </ButtonSurface>
       )}
-      <Pressable accessibilityRole="button" accessibilityLabel={error ? "Retry audio" : playing ? "Pause" : "Play"}
+      <ButtonSurface accessibilityRole="button" accessibilityLabel={error ? "Retry audio" : playing ? "Pause" : "Play"}
         style={[styles.control, { backgroundColor: c.accent }]} onPress={() => {
           if (error) moveSong(0);
           else if (playing) player?.pause();
@@ -251,17 +251,17 @@ function Bar({ track }: { track: Track }) {
         }}>
         {status === "loading" ? <ActivityIndicator color={c.card} /> :
           <Icon size={20} color={c.card} fill={error ? "none" : c.card} />}
-      </Pressable>
+      </ButtonSurface>
       {multiple && (
-        <Pressable accessibilityRole="button" accessibilityLabel="Next song" style={styles.control}
+        <ButtonSurface accessibilityRole="button" accessibilityLabel="Next song" style={styles.control}
           disabled={playlist.index === playlist.order.length - 1} onPress={() => moveSong(1)}>
           <SkipForward size={18} color={c.ink} fill={c.ink} opacity={playlist.index === playlist.order.length - 1 ? 0.3 : 1} />
-        </Pressable>
+        </ButtonSurface>
       )}
-      <Pressable accessibilityRole="button" accessibilityLabel="Close music player" style={styles.control}
+      <ButtonSurface accessibilityRole="button" accessibilityLabel="Close music player" style={styles.control}
         onPress={() => { useMusic.setState({ closing: true }); player?.pause(); }}>
         <X color={c.muted} size={20} />
-      </Pressable>
+      </ButtonSurface>
       <View style={[styles.track, { backgroundColor: c.line }]}>
         <View style={{ height: 3, backgroundColor: c.accent, width: duration ? `${Math.min(100, 100 * time / duration)}%` : "0%" }} />
       </View>

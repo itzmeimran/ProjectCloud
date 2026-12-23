@@ -1,3 +1,4 @@
+import { useConfirmation } from "../ConfirmationSheet";
 import { supportsCloudPreview } from "../media/useRemoteOriginal";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { FileIcon } from "./FileIcon";
@@ -20,7 +21,7 @@ import {
 import { type Entry } from "./model";
 import { picture } from "./media";
 import { workspace, useWorkspace } from "../services/workspace";
-import { ButtonSurface, Action, fonts, typeSize, confirm, report, layout } from "../ui";
+import { ButtonSurface, Action, fonts, typeSize, report, layout } from "../ui";
 import { useReducedMotion } from "./StorageRain";
 import { Controls } from "./Controls";
 import type { Props } from "../routes";
@@ -38,6 +39,7 @@ export function Lightbox({
   sourceFailed: boolean;
   retrySource: () => void;
 }) {
+  const { confirm, confirmation } = useConfirmation();
   const account = useWorkspace((s) => s.mediaAccount);
   const [visible, setVisible] = useState(false);
   const [rotation, setRotation] = useState({ id: file.id, turns: 0 });
@@ -275,7 +277,7 @@ export function Lightbox({
                 title="Move to Trash"
                 icon={Trash2}
                 onPress={() =>
-                  confirm(
+                  confirm("trash",
                     "Move to Trash?",
                     "You can restore this photo from Trash for 30 days before it is permanently deleted.",
                     () =>
@@ -335,6 +337,7 @@ export function Lightbox({
           notify={notify}
         />
       )}
+      {confirmation}
     </View>
   );
 }

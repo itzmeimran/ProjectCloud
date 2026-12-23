@@ -1,16 +1,18 @@
+import { SettingsGroup, SettingsRow, SettingsStatus, SettingsToggle } from "./SettingsGroup";
 import { ProfilePage } from "./ProfilePage";
+import { SignOutOthers } from "./SignOutOthers";
 import type { Props } from "../routes";
-import { ShieldCheck, Lock, LogOut, UserRound, Clock, KeyRound, ChevronRight, type LucideIcon } from "lucide-react-native";
+import { ShieldCheck, ShieldAlert, Fingerprint, Lock, Monitor, Clock, KeyRound, Smartphone } from "lucide-react-native";
 import React, { useState } from "react";
-import { Platform, Switch, View } from "react-native";
+import { Platform, View } from "react-native";
 import { SvgXml } from "react-native-svg";
-import { Action, ButtonSurface, Label, Field, Sheet, useColors } from "../ui";
+import { Action, Label, Field, Sheet } from "../ui";
+import { PasswordField } from "../access/PasswordForm";
 import { api, checked, verifyFactor, withIdentity } from "../services/supabase";
 import { auth, useWorkspace, workspace } from "../services/workspace";
 
 export function Security({ navigation }: Pick<Props<"Utility">, "navigation">) {
-  const c = useColors();
-  const [panel, setPanel] = useState<"factor" | "delay" | "sessions" | null>(null);
+  const [panel, setPanel] = useState<"factor" | "delay" | null>(null);
   const twoFactor = useWorkspace(s => s.twoFactor);
   const email = useWorkspace(s => s.email);
   const lockMinutes = useWorkspace(s => s.lockMinutes);
@@ -78,67 +80,62 @@ export function Security({ navigation }: Pick<Props<"Utility">, "navigation">) {
     setCode("");
     setMessage("");
   }
-  function switchRow(title: string, value: boolean, change: (next: boolean) => void) {
-    return (
-      <View style={{ flexDirection: "row", alignItems: "center", minHeight: 53, gap: 10, borderBottomWidth: 1, borderColor: c.line }}>
-        <View style={{ flex: 1 }}><Label size={14}>{title}</Label></View>
-        <Switch accessibilityLabel={title} value={value} disabled={busy} onValueChange={change}
-          trackColor={{ false: c.line, true: c.accent }} thumbColor="#ffffff" ios_backgroundColor={c.line} />
-      </View>
-    );
-  }
-  function row(title: string, Icon: LucideIcon, press: () => void, detail?: string) {
-    return (
-      <ButtonSurface disabled={busy} onPress={press} style={{ flexDirection: "row", alignItems: "center", minHeight: 66,
-        paddingHorizontal: 10, gap: 12, borderBottomWidth: 1, borderColor: c.line }}>
-        <View style={{ width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: c.tint }}>
-          <Icon size={19} color={c.accent} />
-        </View>
-        <View style={{ flex: 1 }}><Label size={13} strong>{title}</Label>{detail && <Label size={12} muted>{detail}</Label>}</View>
-        <ChevronRight size={17} color={c.muted} />
-      </ButtonSurface>
-    );
-  }
   const delay = (minutes: number) => minutes === 0 ? "Immediately" : "After " + minutes + (minutes === 1 ? " minute" : " minutes");
   return (
     <ProfilePage title="Security and privacy" navigation={navigation}>
-      {switchRow("Two-factor authentication", twoFactor, () => {
-        setMessage("");
-        setPanel("factor");
-        if (!twoFactor) void run(enroll);
-      })}
-      {Platform.OS === "android" && switchRow("Biometric unlock", lockMinutes >= 0, enabled =>
-        void run(() => auth.configureLock(enabled ? 0 : -1)))}
-      <View>
-        {Platform.OS === "android" && lockMinutes >= 0 && row("Auto-lock delay", Lock, () => setPanel("delay"), delay(lockMinutes))}
-        {row("Connected devices", UserRound, () => navigation.push("Utility", { page: "Connected devices" }))}
-        {row("Login activity", Clock, () => navigation.push("Utility", { page: "Login activity" }))}
-        {row("Change password", KeyRound, () => navigation.push("Utility", { page: "Change password" }))}
-        {row("Sign out other sessions", LogOut, () => { setMessage(""); setPanel("sessions"); })}
+      <View style={{ gap: 22, paddingBottom: 28 }}>
+        <SettingsStatus
+          icon={twoFactor ? ShieldCheck : ShieldAlert}
+          tone={twoFactor ? "positive" : "attention"}
+          title={twoFactor ? "Two-factor authentication is on" : "Two-factor authentication is off"}
+          detail={twoFactor
+            ? "Your authenticator adds a second step when you log in."
+            : "Set up an authenticator to add a second step at login."}
+        />
+        <SettingsGroup title="Sign-in security">
+          <SettingsToggle title="Two-factor authentication" icon={Smartphone} value={twoFactor}
+            disabled={busy} onChange={enabled => {
+              setMessage("");
+              setPanel("factor");
+              if (enabled) void run(enroll);
+            }} />
+          <SettingsRow title="Change password" icon={KeyRound} disabled={busy}
+            onPress={() => navigation.push("Utility", { page: "Change password" })} />
+        </SettingsGroup>
+        {Platform.OS === "android" && (
+          <SettingsGroup title="This device">
+            <SettingsToggle title="App lock" detail="Use biometrics or your device screen lock."
+              icon={Fingerprint} value={lockMinutes >= 0} disabled={busy}
+              onChange={enabled => void run(() => auth.configureLock(enabled ? 0 : -1))} />
+            {lockMinutes >= 0 && <SettingsRow title="Auto-lock delay" icon={Lock}
+              detail={delay(lockMinutes)} disabled={busy} onPress={() => { setMessage(""); setPanel("delay"); }} />}
+          </SettingsGroup>
+        )}
+        <SettingsGroup title="Devices and activity">
+          <SettingsRow title="Connected devices" icon={Monitor} disabled={busy}
+            onPress={() => navigation.push("Utility", { page: "Connected devices" })} />
+          <SettingsRow title="Login activity" icon={Clock} disabled={busy}
+            onPress={() => navigation.push("Utility", { page: "Login activity" })} />
+        </SettingsGroup>
+        {!panel && !!message && <Label center muted size={13}>{message}</Label>}
+        <SignOutOthers disabled={busy} />
       </View>
-      {!panel && !!message && <Label muted>{message}</Label>}
-      {panel === "delay" && <Sheet title="Auto-lock delay" close={close}>
+      {panel === "delay" && <Sheet title="Auto-lock delay" close={close} dismissible={!busy}>
         {[0, 1, 5].map(n => <Action key={n} outline={lockMinutes !== n} disabled={busy} title={delay(n)} icon={Lock}
           onPress={() => run(async () => { await auth.configureLock(n); setPanel(null); })} />)}
         {!!message && <Label muted>{message}</Label>}
       </Sheet>}
-      {panel === "sessions" && <Sheet title="Sign out other sessions?" close={close}>
-        <Label muted>You’ll stay signed in on this device.</Label>
-        <Action disabled={busy} title="Sign out other sessions" icon={LogOut} onPress={() => run(async () => {
-          checked(await api.auth.signOut({ scope: "others" }));
-          setPanel(null);
-          setMessage("Other sessions signed out.");
-        })} />
-        {!!message && <Label muted>{message}</Label>}
-      </Sheet>}
-      {panel === "factor" && <Sheet title="Two-factor authentication" close={close}>
+      {panel === "factor" && <Sheet title="Two-factor authentication" close={close} dismissible={!busy}>
         {setup && <>
           <Label>Scan this code in your authenticator app or enter the setup key.</Label>
-          <SvgXml xml={setup.xml} width={190} height={190} />
-          <Label>{setup.secret}</Label>
+          <View style={{ alignSelf: "center", backgroundColor: "#fff", padding: 12, borderRadius: 14 }}>
+            <SvgXml xml={setup.xml} width={190} height={190} />
+          </View>
+          <Label center>{setup.secret}</Label>
         </>}
-        {twoFactor && <Field hint="Current password" secret value={password} onChangeText={setPassword} />}
-        {(setup || twoFactor) && <Field hint="Authenticator code" value={code} onChangeText={setCode} />}
+        {twoFactor && <PasswordField current hint="Current password" placeholder="Enter your current password"
+          value={password} onChangeText={setPassword} />}
+        {(setup || twoFactor) && <Field variant="auth" otp hint="Authenticator code" value={code} onChangeText={setCode} />}
         <Action disabled={busy || (!!setup || twoFactor) && (!code.trim() || twoFactor && !password)}
           icon={ShieldCheck} title={setup ? "Confirm setup" : twoFactor ? "Disable authenticator" : "Set up authenticator"}
           onPress={() => run(submit)} />

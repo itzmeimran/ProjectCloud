@@ -6,6 +6,7 @@ import { useOffline } from "./connection";
 import { watchScroll, type ScrollPage } from "./scrollPage";
 import { kindFromName, storageTotals, type Change, type Entry, type Kind } from "../library/model";
 import { galleryPool } from "../media/thumbnailPool";
+import { recipientCode } from "./recipientCode";
 
 type Item = {
   id: string;
@@ -41,7 +42,8 @@ function entry({
     parent: i.parent_id,
     deletionPending: deletion_pending,
     owner: i.owner_id,
-    sharingSummary: permission ? [received ? "Owner " + i.owner_id : recipient_count + " recipients", permission, inherited ? "Inherited" : "Direct", shared_at && new Date(shared_at).toLocaleDateString(), expires_at ? "Expires " + new Date(expires_at).toLocaleString() : "No expiry"].filter(Boolean).join(" · ") : undefined,
+    shareAccess: permission ? { permission, inherited, recipients: recipient_count, expires: expires_at } : undefined,
+    sharingSummary: permission ? [received ? "Owner " + recipientCode(i.owner_id) : recipient_count + (recipient_count === 1 ? " recipient" : " recipients"), permission, inherited ? "Inherited" : "Direct", shared_at && new Date(shared_at).toLocaleDateString(), expires_at ? "Expires " + new Date(expires_at).toLocaleString() : "No expiry"].filter(Boolean).join(" · ") : undefined,
     mime: i.mime_type ?? undefined,
     name: i.name,
     shared: received ? "with" : undefined,

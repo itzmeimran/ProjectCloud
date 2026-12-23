@@ -1,3 +1,4 @@
+import { useConfirmation } from "../ConfirmationSheet";
 import { invalidateLibrary, manage, useLibraryPage, usePath } from "../services/library";
 import { PageNavigation } from "./PageNavigation";
 import { api } from "../services/supabase";
@@ -34,7 +35,6 @@ import {
 import {
   MenuItem,
   Action,
-  confirm,
   Field,
   Label,
   report,
@@ -98,6 +98,7 @@ export function Controls({
   done: () => void;
   transfers: () => void;
 }) {
+  const { confirm, confirmation } = useConfirmation();
   const [mode, setMode] = useState<Mode>(initial),
     [busy, setBusy] = useState(false);
   const cached = useWorkspace((s) => s.files);
@@ -340,13 +341,14 @@ export function Controls({
       )}
       {mode === "actions" && first && (
         <>
-          <MenuItem title={multiple ? "Download files" : "Download"} icon={Download} onPress={() => download(false)} />
+          <MenuItem title={first.shared === "with" ? "Download" : multiple ? "Download files for offline use" : "Download for offline use"}
+            icon={Download} onPress={() => download(false)} />
           {multiple && <MenuItem title="Download ZIP" icon={FileArchive} onPress={() => download(true)} />}
         </>
       )}
       {mode === "actions" && first?.shared === "with" && (
         <>
-          <MenuItem title="Remove from my shared view" icon={Trash2} onPress={() => confirm("Hide shared item?", "This hides the item from your Shared tab. The owner keeps the original.", () => void run(async () => {
+          <MenuItem title="Remove from my shared view" icon={Trash2} onPress={() => confirm("hide", "Hide shared item?", "This hides the item from your Shared tab. The owner keeps the original.", () => void run(async () => {
             const {error} = await api.rpc("cloud_hide_shared",{resource:first.id});
             if (error) throw Error(error.message);
             invalidateLibrary();
@@ -410,19 +412,6 @@ export function Controls({
           {selected.length === 1 && (
             <>
               <MenuItem
-                title={
-                  first.offline
-                    ? "Remove offline copy"
-                    : "Make available offline"
-                }
-                icon={Download}
-                onPress={() =>
-                  run(() =>
-                    workspace.tag(first.id, { offline: !first.offline }),
-                  )
-                }
-              />
-              <MenuItem
                 title="Share and manage access"
                 icon={Share2}
                 onPress={() => setMode("share")}
@@ -457,7 +446,7 @@ export function Controls({
             title="Move to Trash"
             icon={Trash2}
             onPress={() =>
-              confirm(
+              confirm("trash",
                 "Move to trash?",
                 "You can restore these items from Trash for 30 days before they are permanently deleted.",
                 () => change({ type: "trash", ids }),
@@ -497,6 +486,7 @@ export function Controls({
           <PageNavigation page={destinations} />
         </>
       )}
+      {confirmation}
     </Sheet>
   );
 }

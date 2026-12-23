@@ -142,9 +142,10 @@ class CloudStorageModule : Module() {
         }.runOnQueue(transfers)
         AsyncFunction("setWifiOnly") { account: String, wifi: Boolean -> requireAccount(account); Transfers.setWifiOnly(context, account, wifi) }
             .runOnQueue(transfers)
-        AsyncFunction("setUploadPolicy") { account: String, wifi: Boolean, combine: Boolean, charging: Boolean ->
+        // Keep the old fourth argument for installed JS bundles.
+        AsyncFunction("setUploadPolicy") { account: String, wifi: Boolean, combine: Boolean, _: Boolean ->
             requireAccount(account)
-            Transfers.setWifiOnly(context, account, wifi, combine, charging)
+            Transfers.setWifiOnly(context, account, wifi, combine)
         }.runOnQueue(transfers)
         AsyncFunction("setUploadNotifications") { account: String, enabled: Boolean ->
             requireAccount(account)

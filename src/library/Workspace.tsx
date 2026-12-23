@@ -1,4 +1,24 @@
 import { useLibraryPage, usePath } from "../services/library";
+import { Heart as FavoriteIcon,
+  Inbox, Send, ArrowDownWideNarrow, ListChecks, ChevronLeft,
+  Bell,
+  Check,
+  Ellipsis,
+  ChevronDown,
+  Columns2,
+  List,
+  Share2,
+  Folder,
+  LayoutGrid,
+  Plus,
+  Search,
+  ListFilter,
+  X,
+} from "lucide-react-native";
+import { AnimatedEmptyState } from "../AnimatedEmptyState";
+import { LibraryFileCard } from "./LibraryFileCard";
+import { FilesEmptyState } from "./FilesEmptyState";
+import { RecipientCard } from "./RecipientCard";
 import { FileSkeleton } from "./FileSkeleton";
 import { PageNavigation } from "./PageNavigation";
 import { PhotoToolbar, type Album, type Collection } from "./PhotoToolbar";
@@ -40,23 +60,8 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
-import {
-  Inbox, Send, ArrowDownWideNarrow, ListChecks, ChevronLeft,
-  Bell,
-  Check,
-  Ellipsis,
-  ChevronDown,
-  Columns2,
-  List,
-  Share2,
-  Folder,
-  LayoutGrid,
-  Plus,
-  Search,
-  ListFilter,
-  X,
-} from "lucide-react-native";
-import { ButtonSurface,
+
+import { tapFeedback, ButtonSurface,
   Action,
   brand,
   fonts,
@@ -106,9 +111,15 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const { kind: filter, range, from, to, min, location } = criteria;
   const media = photo || filter === "image" || filter === "video";
   const folderView = !media && ((tab === "Files" && !route.params.search) || (tab === "Shared" && !!folder));
-  const fileMode = useWorkspace(s => selectedLayout(false, s.fileMode));
+  const fileMode = useWorkspace(s => selectedLayout(false, s.fileMode ?? (tab === "Files" ? "Compact list" : undefined)));
   const separateMedia = useWorkspace(s => !!s.prefs["Separate media layout"]);
-  const groupMedia = !folderView || separateMedia;
+  const folderControls = folderView || (tab === "Files" && !media);
+  const groupMedia = !folderControls || separateMedia;
+  const [useCards, setUseCards] = useState(true);
+  const sharedRoot = tab === "Shared" && !folder;
+  const [sharedCards, setSharedCards] = useState(true);
+  const showCards = tab === "Favorites" ? useCards : sharedRoot && sharedCards;
+  const filesList = tab === "Files" && fileMode === "List";
   const LayoutIcon = layoutIcons[fileMode];
   const mediaMode = useWorkspace(s => selectedLayout(true, s.photoMode ?? (photo ? undefined : "Tiles")));
   const count = Object.entries(criteria).filter(
@@ -271,6 +282,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const zoom = usePhotoZoom(photo && mini, mediaColumns(width, mediaMode));
   const columns = zoom.columns;
   const rows = useMemo(() => {
+    if (showCards) return folderRows(listing, "List");
     const mediaBlock = mediaMode === "Waterfall" ? 8 : columns;
     if (tab === "Files" && folderView) {
       return datedFolderRows(listing, fileMode, groupMedia ? mediaBlock : undefined);
@@ -284,15 +296,17 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         const date = photoOrdering === "Accessed" ? file.accessed : file.capturedAt;
         return date ? formatter.format(date) : "Date unavailable";
       } : undefined);
-  }, [listing, groupByDate, photoOrdering, group, mediaMode, columns, fileMode, groupMedia, tab, folderView]);
+  }, [listing, groupByDate, photoOrdering, group, mediaMode, columns, fileMode, groupMedia, tab, folderView, showCards]);
   const choosing = photo ? ids.length > 0 : selecting || (ids.length > 0 && !sheet);
+  const emptyFolder = tab === "Files" && !listing.length && !query.trim() && !count &&
+    !route.params.search && !page.busy && !page.error && !page.offline;
   const title =
     tab === "Home"
       ? "Your workspace"
       : tab === "Files"
         ? (path[path.length - 1]?.name ??
           (route.params.search ? "Search" : "All files"))
-        : tab;
+        : sharedRoot ? "Shared files" : tab;
   const header =
     tab === "Home" ? (
       <Home
@@ -345,12 +359,13 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
             )}
           </View>
           {tab === "Files" && !folder && !choosing && (
-            <Action plain small title="Shared files"
+            <Action plain small icon={Share2} title="Shared files"
               onPress={openShared} />
           )}
-          {tab === "Favorites" && (
+          {(tab === "Favorites" || sharedRoot) && (
             <Action
-              title="Search files"
+              outline
+              title={search ? "Close search" : sharedRoot ? "Search shared files" : "Search favorites"}
               icon={search ? X : Search}
               iconOnly
               onPress={() => {
@@ -434,8 +449,8 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
                 setGroup(period);
               }} />
           )}
-          {tab === "Shared" && mediaAccount && <Text selectable style={{color:c.ink, fontSize: typeSize(14)}}>My recipient code · {mediaAccount}</Text>}
-          {tab === "Shared" && (
+          {sharedRoot && mediaAccount && !choosing && !search && <RecipientCard account={mediaAccount} notify={notify} />}
+          {sharedRoot && !choosing && (
             <View
               style={[
                 layout.row,
@@ -463,7 +478,8 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               ))}
             </View>
           )}
-          {!choosing && folderView ? (
+          {!choosing && folderControls ? (
+            emptyFolder ? null :
             <View style={[layout.row, { gap: 8 }]}>
               <View style={{ flex: 1 }}>
                 {!page.busy && !page.error && <Label size={12} muted>{summary}</Label>}
@@ -478,7 +494,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
                 <Label size={12} strong>{fileMode}</Label>
                 <ChevronDown size={14} color={c.muted} />
               </ButtonSurface>
-              <Action small plain title="Select" style={{ paddingHorizontal: 2 }} onPress={() => setSelecting(true)} />
+              {listing.length > 0 && <Action small plain icon={ListChecks} title="Select" style={{ paddingHorizontal: 2 }} onPress={() => setSelecting(true)} />}
             </View>
           ) : !choosing && !photo ? (
             <View
@@ -487,7 +503,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
                 {
                   gap: 4,
                   flexWrap: "wrap",
-                  borderBottomWidth: 1,
+                  borderBottomWidth: tab === "Favorites" || sharedRoot ? 0 : 1,
                   borderColor: c.line,
                   paddingBottom: 4,
                 },
@@ -656,18 +672,42 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
             tab === "Home" ? undefined : page.busy ? (
-              photo ? <Label muted>Loading photos…</Label> : <FileSkeleton mode={fileMode} />
+              photo ? <Label muted>Loading photos…</Label> : <FileSkeleton mode={showCards ? "List" : fileMode} />
             ) : page.error ? undefined : page.offline ? (
               <Label muted>Connect to the internet to load this view.</Label>
+            ) : tab === "Files" ? (
+              <FilesEmptyState query={query} filtered={count > 0} folder={!!folder} searching={!!route.params.search}
+                clear={() => { setQuery(""); update(empty); }}
+                add={() => setSheet("add")} />
+            ) : tab === "Shared" ? (
+              query.trim() ? (
+                <AnimatedEmptyState icon={Search} title="No shared files found" detail="Try another file or folder name.">
+                  <Action small plain icon={X} title="Clear search" onPress={() => setQuery("")} />
+                </AnimatedEmptyState>
+              ) : folder ? (
+                <AnimatedEmptyState icon={Folder} title="This folder is empty" detail="Files added to this shared folder will appear here." />
+              ) : shareTab === "With me" ? (
+                <AnimatedEmptyState icon={Inbox} title="Nothing shared with you yet" detail="Send your recipient code to someone so they can share files with you." />
+              ) : (
+                <AnimatedEmptyState icon={Send} title="No files shared yet" detail="Choose a file or folder and tap Share to give someone access.">
+                  <Action small outline icon={Folder} title="Browse files" onPress={() => navigation.push("Workspace", { tab: "Files" })} />
+                </AnimatedEmptyState>
+              )
+            ) : tab === "Favorites" ? (
+              query.trim() ? (
+                <AnimatedEmptyState icon={Search} title="No matching favorites" detail="Try a different file or folder name.">
+                  <Action small plain icon={X} title="Clear search" onPress={() => setQuery("")} />
+                </AnimatedEmptyState>
+              ) : (
+                <AnimatedEmptyState icon={FavoriteIcon} title="No favorites yet" detail="Tap the heart on a file or folder to keep it here.">
+                  <Action small outline icon={Folder} title="Browse files" onPress={() => navigation.push("Workspace", { tab: "Files" })} />
+                </AnimatedEmptyState>
+              )
             ) : (
               <Label muted>
                 {query
                   ? "No files match your search."
-                  : tab === "Favorites"
-                    ? "Star files or folders to find them here."
-                    : tab === "Files"
-                      ? "This folder is empty."
-                      : "No files in this collection."}
+                  : "No files in this collection."}
               </Label>
             )
           }
@@ -679,9 +719,23 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
                 marginTop: photo ? (mini ? 16 : 14) : index ? 14 : 2,
                 marginBottom: photo ? (mini ? 4 : 12) : 8,
               }}>
-                <Label strong size={photo ? (mini ? 14 : 18) : 16}>{row.label}</Label>
+                <Label strong muted={filesList} size={photo ? (mini ? 14 : 18) : filesList ? 13 : 16}>{row.label}</Label>
               </View>
             ) : null;
+            if (showCards || (filesList && !row.media)) {
+              const file = row.items[0];
+              return (
+                <>
+                  {heading}
+                  <LibraryFileCard
+                    sharing={sharedRoot || file.shared === "with" ? () => { setIds([file.id]); setSheet("share"); } : undefined}
+                    file={file} choosing={choosing} selected={ids.includes(file.id)}
+                    open={() => open(file)} notify={notify}
+                    select={() => { setSelecting(true); toggle(file.id); }}
+                    actions={() => { setIds([file.id]); setSheet("actions"); }} />
+                </>
+              );
+            }
             if (row.media) return (
               <View style={{ marginBottom: last || !mini ? 6 : compactGap, marginTop: first && index > 0 && !heading ? 6 : 0 }}>
                 {heading}
@@ -714,7 +768,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         />
         </View>
       )}
-      {!queue && tab !== "Profile" && !choosing && (
+      {!queue && tab !== "Profile" && !choosing && !emptyFolder && (
         <View
           style={{
             position: "absolute",
@@ -813,25 +867,32 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         >
           {panel === "view" ? (
             <>
-              {!media && (
+              {(tab === "Favorites" || sharedRoot) && (
+                <View style={[layout.row, { justifyContent: "space-between", paddingVertical: 8 }]}>
+                  <Label strong size={14}>File cards</Label>
+                  <Switch accessibilityLabel="File cards" value={showCards}
+                    onValueChange={value => { tapFeedback(); if (sharedRoot) setSharedCards(value); else setUseCards(value); }} />
+                </View>
+              )}
+              {!showCards && !media && (
                 <>
-                  {!folderView && <Label strong size={14}>Folders and files</Label>}
+                  {!folderControls && <Label strong size={14}>Folders and files</Label>}
                   <Options items={fileLayouts} selected={fileMode} choose={v => {
                     workspace.preferences({ fileMode: storedMode[v as typeof fileMode] }).catch(report);
                     show(null);
                   }} />
-                  {folderView ? (
+                  {folderControls ? (
                     <View style={[layout.row, { paddingVertical: 8 }]}>
                       <View style={{ flex: 1 }}><Label size={14} strong>Separate photo and video layout</Label></View>
                       <Switch accessibilityLabel="Separate photo and video layout" value={separateMedia}
-                        onValueChange={value => workspace.preferences({
+                        onValueChange={value => { tapFeedback(); workspace.preferences({
                           prefs: { ...useWorkspace.getState().prefs, "Separate media layout": value },
-                        }).catch(report)} />
+                        }).catch(report); }} />
                     </View>
                   ) : <Label strong size={14}>Photos and videos</Label>}
                 </>
               )}
-              {groupMedia && <Options items={mediaLayouts} selected={mediaMode} choose={v => {
+              {!showCards && groupMedia && <Options items={mediaLayouts} selected={mediaMode} choose={v => {
                 workspace.preferences({ photoMode: storedMode[v as typeof mediaMode] }).catch(report);
                 show(null);
               }} />}

@@ -1,21 +1,23 @@
 import React from "react";
-import { Linking, Platform, StyleSheet, Switch, Text, View } from "react-native";
-import { Check, Images, Settings } from "lucide-react-native";
+import { AppState, Linking, Platform, View } from "react-native";
+import { Camera, CloudUpload, Images, Network, Sparkles, Video, Wifi } from "lucide-react-native";
+import { NotificationPreferences } from "./NotificationPreferences";
+import { ThemePicker } from "./ThemePicker";
+import { SettingsGroup, SettingsRow, SettingsStatus, SettingsToggle } from "./SettingsGroup";
+import { mediaPermissions } from "../services/devicePermissions";
 import type { Props } from "../routes";
 import { mediaAccess, useBackupStatus } from "../services/galleryBackup";
 import { useWorkspace, workspace } from "../services/workspace";
-import { Action, brand, ButtonSurface, fonts, Label, report, typeSize, useColors } from "../ui";
+import { Label, report } from "../ui";
 import { ProfilePage } from "./ProfilePage";
 
 export function ProfilePreferences({ page, navigation }: {
   page: "Settings" | "Automatic backup" | "Notification preferences";
   navigation: Props<"Utility">["navigation"];
 }) {
-  const c = useColors();
   const appearance = page === "Settings";
   const theme = useWorkspace(s => s.theme);
   const prefs = useWorkspace(s => s.prefs);
-  const outline = [styles.button, { backgroundColor: c.card, borderColor: c.line }];
   const account = useWorkspace(s => s.mediaAccount);
   const folders = useWorkspace(s => s.galleryFolders);
   const status = useBackupStatus(s => s.account === account ? s.message : "");
@@ -23,6 +25,21 @@ export function ProfilePreferences({ page, navigation }: {
   const enabled = !!prefs["Automatic backup"];
   const videos = prefs["Include videos"] ?? !legacy;
   const [saving, setSaving] = React.useState(false);
+  const [access, setAccess] = React.useState<"full" | "limited" | "denied">();
+  const wifiOnly = !!prefs["Wi-Fi only"];
+  const combined = !wifiOnly && prefs.Multipath !== false;
+  React.useEffect(() => {
+    if (page !== "Automatic backup" || legacy || Platform.OS !== "android") return;
+    let active = true;
+    const refresh = () => {
+      mediaPermissions(videos).then(result => {
+        if (active) setAccess(!result.limited ? "full" : result.images || result.video ? "limited" : "denied");
+      }).catch(report);
+    };
+    refresh();
+    const listener = AppState.addEventListener("change", state => { if (state === "active") refresh(); });
+    return () => { active = false; listener.remove(); };
+  }, [page, legacy, videos, saving]);
 
   async function updatePreference(key: string, next: boolean) {
     if (saving) return;
@@ -30,13 +47,17 @@ export function ProfilePreferences({ page, navigation }: {
     try {
       const updated = { ...prefs, [key]: next };
       if (key === "Wi-Fi only" && next) updated.Multipath = false;
+      if (key === "Multipath" && next) updated["Wi-Fi only"] = false;
       if (key === "Camera only" || key === "Device media" || (key === "Automatic backup" && next && !legacy)) {
         updated["Device media"] = true;
         updated["Include videos"] = videos;
       }
       if (updated["Automatic backup"] && updated["Device media"] &&
           (key === "Automatic backup" || key === "Device media" || key === "Include videos" && next || legacy)) {
-        await mediaAccess(updated["Include videos"] !== false, true);
+        const includeVideos = updated["Include videos"] !== false;
+        const current = await mediaPermissions(includeVideos);
+        await mediaAccess(includeVideos, (!current.images && !current.video) ||
+          (key === "Include videos" && !current.video));
       }
       const state = useWorkspace.getState();
       if (!account || state.mediaAccount !== account || state.locked || state.prefs !== prefs) return;
@@ -46,71 +67,58 @@ export function ProfilePreferences({ page, navigation }: {
     }
   }
 
-  function toggle(title: string, key: string, fallback = false) {
-    const value = prefs[key] ?? fallback;
-    return <View style={[styles.toggle, { borderColor: c.line }]}>
-      <View style={{ flex: 1 }}><Label size={14}>{title}</Label></View>
-      <Switch disabled={saving} accessibilityLabel={title} value={value} trackColor={{ false: c.line, true: c.accent }}
-        thumbColor="#ffffff" ios_backgroundColor={c.line}
-        onValueChange={next => updatePreference(key, next).catch(report)} />
-    </View>;
+  function setting(key: string, value: boolean) {
+    return { value, disabled: saving, onChange: (next: boolean) => updatePreference(key, next).catch(report) };
   }
+
   if (page === "Notification preferences") {
     return (
       <ProfilePage title={page} navigation={navigation}>
-        {toggle("Upload notifications", "Upload notifications", true)}
-        {toggle("Sharing notifications", "Sharing notifications")}
-        {toggle("Storage alerts", "Storage alerts")}
-        {Platform.OS === "android" && <ButtonSurface style={outline} onPress={() => Linking.openSettings().catch(report)}>
-          <Label size={14} strong>Open Android app settings</Label>
-        </ButtonSurface>}
+        <NotificationPreferences prefs={prefs} saving={saving} update={updatePreference} />
       </ProfilePage>
     );
   }
   return (
     <ProfilePage title={appearance ? "Appearance" : "Backup"} navigation={navigation}>
       {appearance ? <>
-        <View style={{ marginVertical: 12 }}><Label muted size={14}>Choose how {brand} looks on this device.</Label></View>
-        <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
-          {(["Light", "Dark", "System"] as const).map(option => {
-            const selected = option === theme;
-            return <ButtonSurface key={option} accessibilityRole="radio" accessibilityState={{ checked: selected }}
-              onPress={() => workspace.preferences({ theme: option }).catch(report)}
-              style={[styles.choice, { backgroundColor: selected ? c.tint : "transparent" }]}>
-              <Text style={{ flex: 1, fontFamily: fonts.medium, fontSize: typeSize(14), color: selected ? c.accent : c.ink }}>{option}</Text>
-              {selected && <Check size={17} color={c.accent} />}
-            </ButtonSurface>;
-          })}
+        <ThemePicker value={theme} onChange={next => {
+          if (next !== theme) workspace.preferences({ theme: next }).catch(report);
+        }} />
+        <View style={{ marginTop: 12 }}>
+          <SettingsGroup title="Motion">
+            <SettingsToggle icon={Sparkles} title="Animated background"
+              detail="Show subtle motion behind your content."
+              {...setting("Animated background", prefs["Animated background"] !== false)} />
+          </SettingsGroup>
         </View>
-        {toggle("Animated background", "Animated background", true)}
       </> : <>
-        <Label muted size={14}>{legacy
-          ? "Backing up selected folders only · " + folders.map(f => f.name).join(", ")
-          : prefs["Camera only"] ? "Only media in DCIM/Camera will be backed up."
-          : "Back up accessible photos and videos from all device folders, including screenshots, downloads and messaging apps."}</Label>
-        {toggle("Automatic backup", "Automatic backup")}
-        {legacy && <Action title="Switch to all device folders" icon={Images} outline disabled={saving}
-          onPress={() => updatePreference("Device media", true).catch(report)} />}
-        {toggle("Camera folder only", "Camera only")}
-        {toggle("Back up videos", "Include videos", videos)}
-        {toggle("Only while charging", "Only while charging", true)}
-        {enabled && !!status && <Label muted size={13}>{status}</Label>}
-        {!legacy && Platform.OS === "android" && <Action title="Manage photo and video access" icon={Settings}
-          outline onPress={() => Linking.openSettings().catch(report)} />}
-        <Label muted size={13}>Changes to backup sources affect future scans. Manage existing uploads in the queue.</Label>
-        <View style={{ marginTop: 18 }}><Label strong>Transfer network</Label></View>
-        {toggle("Wi-Fi only", "Wi-Fi only", true)}
-        {prefs["Wi-Fi only"] === false && toggle("Use Wi-Fi and mobile data together", "Multipath")}
-        <Label muted size={13}>{prefs["Wi-Fi only"] !== false
-          ? "Turn off Wi-Fi only to allow mobile data and enable multipath uploads."
-          : "Multipath can use mobile data even on Wi-Fi. Data charges may apply. Speed depends on both connections and device support."}</Label>
+        {enabled && <SettingsStatus icon={CloudUpload}
+          title={access === "denied" ? "Backup needs access" : "Automatic backup is on"}
+          tone={access === "denied" || access === "limited" ? "attention" : "positive"}
+          detail={access === "denied" ? "Allow media access to resume backups." : status || "Check Transfers for upload progress."} />}
+        <SettingsGroup>
+          <SettingsToggle icon={CloudUpload} title="Automatic backup"
+            detail={legacy ? folders.map(f => f.name).join(", ") : "Save new " + (videos ? "photos and videos" : "photos") + " to your cloud."}
+            {...setting("Automatic backup", enabled)} />
+          {legacy && <SettingsRow title="Switch to all device folders" icon={Images} disabled={saving}
+            onPress={() => updatePreference("Device media", true).catch(report)} />}
+          {!legacy && <SettingsToggle icon={Camera} title="Camera folder only"
+            detail={prefs["Camera only"] ? "Only DCIM/Camera" : "All accessible folders, including screenshots"}
+            {...setting("Camera only", !!prefs["Camera only"])} />}
+          <SettingsToggle icon={Video} title="Back up videos" {...setting("Include videos", videos)} />
+          {!legacy && access && access !== "full" && <SettingsRow title="Photo and video access" icon={Images}
+            detail={access === "limited" ? "Limited access · Change in settings" : "Not allowed · Open settings"}
+            onPress={() => Linking.openSettings().catch(report)} />}
+        </SettingsGroup>
+        <Label muted size={12}>Changes apply to future scans. Manage queued uploads in Transfers.</Label>
+        <SettingsGroup title="Transfer network">
+          <SettingsToggle icon={Network} title="Use Wi-Fi and mobile data together" {...setting("Multipath", combined)} />
+          <SettingsToggle icon={Wifi} title="Wi-Fi only" {...setting("Wi-Fi only", wifiOnly)} />
+        </SettingsGroup>
+        <Label muted size={13}>{wifiOnly ? "Transfers wait for Wi-Fi."
+          : combined ? "On supported devices, uploads can use mobile data even while connected to Wi-Fi. Data charges may apply."
+          : "Transfers can use mobile data when Wi-Fi is unavailable. Data charges may apply."}</Label>
       </>}
     </ProfilePage>
   );
 }
-
-const styles = StyleSheet.create({
-  toggle: { flexDirection: "row", gap: 10, alignItems: "center", minHeight: 53, borderBottomWidth: 1 },
-  choice: { paddingHorizontal: 12, minHeight: 46, borderRadius: 9, flexDirection: "row", alignItems: "center" },
-  button: { borderWidth: 1, borderRadius: 12, minHeight: 45, alignItems: "center", justifyContent: "center" },
-});

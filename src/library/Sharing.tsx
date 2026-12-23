@@ -1,3 +1,4 @@
+import { useConfirmation } from "../ConfirmationSheet";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Check,
@@ -10,8 +11,9 @@ import {
 } from "lucide-react-native";
 import { Clipboard, Share } from "react-native";
 import { contactPattern, sharedDetail } from "../services/sharing";
+import { recipientCode, shortCode } from "../services/recipientCode";
 import type { Entry } from "./model";
-import { Action, confirm, Field, Label, Row } from "../ui";
+import { Action, Field, Label, Row } from "../ui";
 import { chooseDocuments } from "./chooseDocuments";
 import { workspace } from "../services/workspace";
 import { api } from "../services/supabase";
@@ -28,6 +30,7 @@ type Grant = {
 };
 
 export function Sharing({ file }: { file: Entry }) {
+  const { confirm, confirmation } = useConfirmation();
   const [detail, setDetail] =
     useState<Awaited<ReturnType<typeof sharedDetail>>>();
   const [code, setCode] = useState("");
@@ -40,7 +43,7 @@ export function Sharing({ file }: { file: Entry }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [loaded, setLoaded] = useState(false);
-  const reload = useCallback(async () => {
+  const fetchGrants = useCallback(async () => {
     const { data, error } = await api
       .from("cloud_shares")
       .select("recipient_id,permission,created_at,expires_at,editor_actions")
@@ -48,21 +51,31 @@ export function Sharing({ file }: { file: Entry }) {
       .eq("owner_id", file.owner)
       .order("created_at");
     if (error) throw Error(error.message);
-    setGrants(data);
-    setLoaded(true);
+    return data;
   }, [file.id, file.owner]);
+  async function reload() {
+    setGrants(await fetchGrants());
+    setLoaded(true);
+  }
   useEffect(() => {
-    if (file.shared !== "with") reload().catch((e) => setMessage(e.message));
+    let active = true;
+    if (file.shared !== "with") fetchGrants().then(data => {
+      if (!active) return;
+      setGrants(data);
+      setLoaded(true);
+    }).catch((e) => { if (active) setMessage(e.message); });
     else
       sharedDetail(file.id)
         .then(async result => {
           const {data,error} = await api.rpc("cloud_editor_actions",{resource:file.id});
           if(error) throw Error(error.message);
+          if (!active) return;
           setActions(data ?? []);
           setDetail(result);
         })
-        .catch((e) => setMessage(e.message));
-  }, [file.id, file.shared, reload]);
+        .catch((e) => { if (active) setMessage(e.message); });
+    return () => { active = false; };
+  }, [file.id, file.shared, fetchGrants]);
   async function run(fn: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -78,11 +91,12 @@ export function Sharing({ file }: { file: Entry }) {
     }
   }
   async function find() {
-    if (!contactPattern.test(code.trim()))
+    const short = shortCode(code);
+    if (!short && !contactPattern.test(code.trim()))
       throw Error("Enter the full recipient code from their Shared tab.");
-    const { data, error } = await api.rpc("cloud_find_recipient", {
-      contact: code.trim(),
-    });
+    const { data, error } = short
+      ? await api.rpc("cloud_find_recipient_code", { code: short })
+      : await api.rpc("cloud_find_recipient", { contact: code.trim() });
     if (error) throw Error(error.message);
     if (!data)
       throw Error(
@@ -114,7 +128,7 @@ export function Sharing({ file }: { file: Entry }) {
     setMessage("Access saved.");
   }
   function revoke(id: string | null) {
-    confirm(
+    confirm("revoke",
       "Remove access?",
       id
         ? "Remove this direct grant? Other folder grants can still apply."
@@ -149,7 +163,7 @@ export function Sharing({ file }: { file: Entry }) {
     return (
       <>
         <Label strong>{file.name}</Label>
-        <Label>Owner · {file.owner}</Label>
+        {file.owner && <Label>Owner · {recipientCode(file.owner)}</Label>}
         <Label>
           {detail
             ? [
@@ -171,7 +185,7 @@ export function Sharing({ file }: { file: Entry }) {
     <>
       <Row
         title={file.name}
-        detail={"Owner · " + file.owner}
+        detail={file.owner ? "Owner · " + recipientCode(file.owner) : "Owner"}
         icon={file.kind === "folder" ? Folder : File}
         onPress={() => {}}
       />
@@ -185,7 +199,7 @@ export function Sharing({ file }: { file: Entry }) {
       {selected.map((id) => (
         <Row
           key={id}
-          title={id}
+          title={recipientCode(id)}
           detail="Selected · Tap to remove"
           icon={Check}
           onPress={() => setSelected(selected.filter((v) => v !== id))}
@@ -233,7 +247,7 @@ export function Sharing({ file }: { file: Entry }) {
       {grants.map((g) => (
         <React.Fragment key={g.recipient_id}>
           <Row
-            title={g.recipient_id}
+            title={recipientCode(g.recipient_id)}
             detail={
               g.permission +
               " · Shared " +
@@ -274,6 +288,7 @@ export function Sharing({ file }: { file: Entry }) {
       />
       {busy || (!message && !loaded) ? <Label>Loading…</Label> : null}
       {message ? <Label>{message}</Label> : null}
+      {confirmation}
     </>
   );
 }

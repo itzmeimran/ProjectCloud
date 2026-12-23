@@ -1,9 +1,9 @@
+import { useConfirmation } from "../ConfirmationSheet";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   View,
   FlatList,
   useWindowDimensions,
-  ScrollView,
   Text,
   Animated,
   Easing,
@@ -12,22 +12,24 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused } from "@react-navigation/native";
 import {
-  ArrowUpDown, Ellipsis, Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
-  Upload,
+  Ellipsis, Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
+  Upload, Download,
   Clock,
   WifiOff,
   Check,
   ChevronRight,
+  Plus,
   ChevronDown,
   Pause,
   AlertCircle,
 } from "lucide-react-native";
+import { EmptyTransfers, TransferActions, TransferCard, TransferTabs, type TransferTab } from "./TransferControls";
 import { FileIcon } from "./FileIcon";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { observeUploadProgress } from "../services/libraryQueue";
 import { sent, TransferMeter } from "./transferMeter";
 import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../services/workspace";
-import { ButtonSurface, Label, Action, confirm, layout, fonts, typeSize, Sheet, report, useColors } from "../ui";
+import { ButtonSurface, Label, Action, layout, fonts, typeSize, Sheet, report, useColors } from "../ui";
 import { chooseDocuments } from "./chooseDocuments";
 import { Import } from "./Import";
 import { RecoverUploads } from "./RecoverUploads";
@@ -253,13 +255,11 @@ function Progress({
         ? "#74dcb7"
         : "#06764f"
       : active
-        ? dark
-          ? "#7dd3fc"
-          : "#066990"
+        ? c.accent
         : status === "Paused"
-          ? "#a47213"
+          ? (dark ? "#FBC373" : "#905B07")
           : c.danger;
-  const pct = percent;
+  const pct = Math.max(0, Math.min(100, percent));
   const running = jobs.filter((job) => job.status === "Running");
   // Queued files have no network activity of their own. Show what blocks the active slots.
   const admitted = running.filter(job => job.waitingFor !== "queue");
@@ -270,14 +270,13 @@ function Progress({
     : undefined;
   const verifying = active && running.every(job => job.verifying);
   const transferring = active && !verifying && !waiting;
-  const waitingForConnection = waiting && running.some(job => job.waitingFor === "network" || job.waitingFor === "wifi");
-  const WaitIcon = reason === "queue" || reason === "limit" ? Clock : reason === "storage" ? RotateCcw : WifiOff;
+  const WaitIcon = reason === "network" || reason === "wifi" ? WifiOff : reason === "storage" ? RotateCcw : Clock;
   const Icon = verifying
     ? Check
     : waiting
     ? WaitIcon
     : active
-      ? Upload
+      ? (label === "uploaded" ? Upload : Download)
       : status === "Complete"
         ? Check
         : status === "Paused"
@@ -286,65 +285,25 @@ function Progress({
   const activity = label === "uploaded" ? "Uploading" : "Downloading";
   const bar = <Meter active={transferring} percent={total > 0 ? Math.min(100, (100 * done) / total) : pct} color={color} reduce={reduce} />;
   const amount = <Label muted size={12}>{bytes(done)} of {bytes(total)} {label}</Label>;
-  const state = waiting ?? (active ? activity : status);
-  if (dashboard) {
-    const title = verifying ? "Verifying upload" : transferring && total > 0 && !remaining ? "Finalizing upload" : state;
-    return (
-      <View style={{ gap: 6 }}>
-        <View style={[layout.row, { gap: 6 }]}>
-          <Icon size={14} color={color} />
-          <Text style={{ flex: 1, fontSize: typeSize(12), fontFamily: fonts.bold, color }}>{title}</Text>
-          <Label strong size={12}>{pct}%</Label>
-        </View>
-        {bar}
-        <View style={[layout.row, { flexWrap: "wrap", justifyContent: "space-between" }]}>
-          {amount}
-          {transferring && remaining > 0 && speed > 0 && <Label muted size={12}>{timeLeft(remaining, speed)}</Label>}
-        </View>
-      </View>
-    );
-  }
+  const finalizing = transferring && total > 0 && !remaining;
+  const title = verifying ? "Verifying upload" : finalizing ? "Finalizing transfer" : waiting ?? (active ? activity : status);
+  const timing = transferring && !finalizing && speed > 0
+    ? [!dashboard && bytes(Math.round(speed)) + "/s", remaining > 0 && timeLeft(remaining, speed)].filter(Boolean).join(" · ")
+    : undefined;
   return (
-    <View style={{ gap: 6 }}>
-      {detail && (
-        <View style={[layout.row, { gap: 6 }]}>
-          <Icon size={14} color={color} />
-          <Text style={{ flexShrink: 1, fontSize: typeSize(12), fontFamily: fonts.bold, color }}>
-            {verifying ? "Upload sent" : state}
-          </Text>
-          <View style={{ flex: 1 }}>
-            <Label muted size={11} lines={1}>
-              {detail}
-            </Label>
-          </View>
-        </View>
-      )}
+    <View style={{ gap: dashboard ? 6 : 8 }}>
       <View style={[layout.row, { gap: 6 }]}>
-        <View style={{ flex: 1 }}>{amount}</View>
-        <Label strong size={12}>
-          {pct}%
-        </Label>
+        <Icon size={14} color={color} />
+        <Text style={{ flex: 1, fontSize: typeSize(12), fontFamily: fonts.bold, color }}>{title}</Text>
+        {detail && <View style={{ flexShrink: 1 }}><Label muted size={11}>{detail}</Label></View>}
+        <Label strong size={12}>{pct}%</Label>
       </View>
       {bar}
-      {waiting && !verifying && !detail && (
-        <View style={[layout.row, { gap: 6 }]}>
-          <WaitIcon size={14} color={color} />
-          <View style={{ flex: 1 }}><Label muted size={12}>{waiting}</Label></View>
-        </View>
-      )}
-      {(verifying || transferring || waitingForConnection) && (
-        <View style={{ alignItems: "flex-end" }}>
-          <Label muted size={12}>
-            {verifying
-              ? "Verifying in the background. Files appear when ready."
-              : waitingForConnection ? "Waiting for connection"
-              : remaining === 0 && total > 0 ? "Finalizing transfer…"
-              : speed > 0 ? `${bytes(Math.round(speed))}/s${label === "uploaded" ? " avg · 10s" : ""} · ${timeLeft(remaining, speed)}`
-              : live && reading && !reading.measuring ? "Waiting for upload progress…"
-              : "Calculating speed…"}
-          </Label>
-        </View>
-      )}
+      <View style={[layout.row, { flexWrap: "wrap", justifyContent: "space-between", gap: 5 }]}>
+        {amount}
+        {!!timing && <Label muted size={12}>{timing}</Label>}
+      </View>
+      {verifying && !dashboard && <Label muted size={12}>Files appear when verification finishes.</Label>}
     </View>
   );
 }
@@ -365,8 +324,15 @@ export function LatestUpload({ open }: { open: () => void }) {
       <View style={layout.row}>
         <View style={{ flex: 1 }}><Label strong size={14} lines={1}>{job.file.name}</Label></View>
         {count > 1 && (
-          <View style={{ borderRadius: 8, backgroundColor: c.tint, paddingHorizontal: 8, paddingVertical: 4 }}>
-            <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: c.accent }}>+{count - 1} more</Text>
+          <View style={{
+            flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2,
+            borderRadius: 8, backgroundColor: c.tint, paddingHorizontal: 8, paddingVertical: 4,
+          }}>
+            <Plus size={11} strokeWidth={3} color={c.accent} />
+            <Text style={{
+              fontFamily: fonts.bold, fontSize: 11, lineHeight: 14, color: c.accent,
+              includeFontPadding: false, textAlignVertical: "center",
+            }}>{count - 1} more</Text>
           </View>
         )}
         <ChevronRight size={16} color={c.accent} />
@@ -388,7 +354,6 @@ function UploadTime({ uploadedAt }: { uploadedAt?: number }) {
   return <Label muted size={12}>{label}</Label>;
 }
 
-const tabs = ["Active", "Uploaded", "Downloaded", "Failed"] as const;
 function tabFor(job: Transfer) {
   if (job.direction === "Upload" && (job.status === "Complete" || (job.status === "Running" && job.verifying))) return "Uploaded";
   if (job.status === "Complete") return "Downloaded";
@@ -397,6 +362,7 @@ function tabFor(job: Transfer) {
 }
 
 export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) => void }) {
+  const { confirm, confirmation } = useConfirmation();
   const c = useColors(),
     jobs = useWorkspace((s) => s.jobs),
     account = useWorkspace((s) => s.mediaAccount),
@@ -404,15 +370,15 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
     reduce = useReducedMotion();
   const [expanded, set] = useState<string[]>([]),
     [pending, choose] = useState<Entry[]>([]);
-  const card = {
-    padding: 16,
-    gap: 10,
-    backgroundColor: c.card,
-    borderColor: c.line,
-    borderRadius: 14,
-    borderWidth: 1,
-  };
-  const [tab, setTab] = useState<(typeof tabs)[number]>("Active");
+  const [tab, setTab] = useState<TransferTab>("Active");
+  function pickFiles() {
+    void chooseDocuments().then(entries => choose(entries ?? [])).catch(report);
+  }
+  function cancelTransfer(job: Transfer) {
+    confirm("cancelTransfer", "Cancel " + job.direction.toLowerCase() + "?",
+      "Stop transferring “" + job.file.name + "”? The original file will stay in place.",
+      () => void workspace.cancel(job.id).catch(report));
+  }
   const [busy, setBusy] = useState<BatchAction>();
   const batches = tab === "Active" ? uploadBatches(jobs) : [];
   function manage(rows: Transfer[], action: BatchAction) {
@@ -422,7 +388,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
     };
     if (action !== "cancel") return run();
     const paused = rows.filter(job => job.status === "Paused").length;
-    confirm(`Cancel ${rows.length} uploads?`,
+    confirm("cancelUploads", `Cancel ${rows.length} uploads?`,
       (paused ? `This includes ${paused} paused. ` : "") +
       "Original files and completed uploads will stay intact. To upload cancelled files later, select them again.", run);
   }
@@ -437,7 +403,9 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
     [visible, expanded, tab, columns]);
   const detail = detailId ? visible.find(job => job.id === detailId) : undefined;
   const overall = uploadProgress(jobs);
-  const showProgress = tab === "Active" && overall.total > 0 && (overall.active || !visible.length);
+  const showProgress = tab === "Active" && overall.active &&
+    (overall.total > 1 || batches.length > 0 || !visible.some(job => job.direction === "Upload"));
+  const empty = !visible.length && !showProgress;
   function historyFile(job: Transfer) {
     const file = files.find(f => f.id === job.file.id) ?? job.file;
     const local = job.direction === "Upload" && /^(content|file):\/\//.test(job.file.uri ?? "");
@@ -454,54 +422,36 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
     const f = historyFile(j);
     const time = transferTime(j);
     return (
-      <View style={{ gap: 10, paddingBottom: 10 }}>
-        <View style={layout.row}>
+      <View style={{ gap: 12 }}>
+        <View style={[layout.row, { gap: 10 }]}>
           {account && (j.file.kind === "image" || j.file.kind === "video") && !j.file.trashed && !j.file.deletionPending ? (
-            <View style={{ width: 64, height: 64, borderRadius: 8, overflow: "hidden", backgroundColor: c.tint }}>
+            <View style={{ width: 44, height: 44, borderRadius: 11, overflow: "hidden", backgroundColor: c.tint }}>
               <GalleryThumbnail file={f ?? j.file} owner={account} edge={128} square allowVideoGeneration={false}
-                icon={<FileIcon file={j.file} size={44} />} />
+                icon={<FileIcon file={j.file} size={36} />} />
             </View>
           ) : <FileIcon file={j.file} size={40} />}
-          <View style={{ flex: 1 }}><Label strong>{j.file.name}</Label></View>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Label strong size={14} lines={tab === "Active" ? 2 : undefined}>{j.file.name}</Label>
+            {tab === "Active" && <Label muted size={12} lines={1}>
+              {files.find(file => file.id === j.file.parent)?.name ?? j.group?.name ?? "All files"}
+            </Label>}
+          </View>
+          <TransferActions job={j} disabled={!!busy}
+            onToggle={() => void workspace.control(j.id, j.status === "Running" ? "pause" : "resume").catch(report)}
+            onCancel={() => cancelTransfer(j)} />
         </View>
         {tab === "Active" ? <Progress
           jobs={[j]}
           single
           reduce={reduce}
-          detail={
-            files.find((f) => f.id === j.file.parent)?.name ??
-            j.group?.name ??
-            "All files"
-          }
         /> : tab === "Uploaded" ? (
-          j.alreadyBackedUp ? <Label muted>Already in CloudSpace</Label> : <UploadTime uploadedAt={time} />
+          j.verifying ? <Label muted size={12}>Verifying upload</Label> : j.alreadyBackedUp ? <Label muted>Already in ProjectCloud</Label> : <UploadTime uploadedAt={time} />
         ) : (
           <Label muted>{j.status === "Complete" ? "Downloaded" : j.direction + " · " + j.status}</Label>
         )}
         {tab !== "Active" && <Label muted size={12}>{[formatSize(j.file.size), time ? new Date(time).toLocaleString() : ""].filter(Boolean).join(" · ")}</Label>}
         {j.status === "Failed" && !!j.error && <Label muted>{j.error}</Label>}
-        <View
-          style={[
-            layout.row,
-            { flexWrap: "wrap", gap: 2, marginLeft: j.status === "Complete" ? -10 : 0 },
-          ]}
-        >
-          {((j.status === "Running" && !j.verifying) || j.status === "Paused") && (
-            <>
-              <Action
-                small
-                outline
-                icon={j.status === "Running" ? Pause : Play}
-                title={j.status === "Running" ? "Pause" : "Resume"}
-                onPress={() => workspace.control(j.id, j.status === "Running" ? "pause" : "resume").catch(report)}
-              />
-            </>
-          )}
-          {!(j.status === "Running" && j.verifying) && ["Running", "Paused", "Failed"].includes(j.status) && (
-            <Action small plain icon={X} title="Cancel"
-              onPress={() => workspace.cancel(j.id).catch(report)}
-            />
-          )}
+        {(f || j.status === "Failed") && <View style={[layout.row, { flexWrap: "wrap", gap: 8 }]}>
           {f && (
             <Action
               small
@@ -512,210 +462,167 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
             />
           )}
           {j.status === "Failed" && (
-            <Action
-              small
-              plain
-              icon={RotateCcw}
-              title="Retry"
-              onPress={() =>
-                workspace.control(j.id, "retry").catch(report)
-              }
-            />
+            <>
+              <Action small icon={RotateCcw} title="Retry" onPress={() => workspace.control(j.id, "retry").catch(report)} />
+              <Action small plain danger icon={X} title="Cancel" onPress={() => workspace.cancel(j.id).catch(report)} />
+            </>
           )}
-        </View>
+        </View>}
       </View>
     );
   }
   return (
     <>
       <FlatList
-      key={tab}
-      data={data}
-      initialNumToRender={5}
-      maxToRenderPerBatch={5}
-      windowSize={5}
-      contentContainerStyle={{ paddingHorizontal: 22, paddingVertical: 12, gap: 12 }}
-      ListHeaderComponent={
-        <View style={{ gap: 12 }}>
-          <View style={layout.row}>
-            <ArrowUpDown size={24} color={c.ink} />
-            <Label size={28} strong>
-              Transfer
-            </Label>
-          </View>
-          <ScrollView
-            horizontal
-            style={{ flexGrow: 0 }}
-            contentContainerStyle={[layout.row, { flexGrow: 1, gap: 4 }]}
-          >
-            {tabs.map((value) => (
-              <ButtonSurface
-                key={value}
-                accessibilityLabel={value}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: tab === value }}
-                onPress={() => { showDetail(undefined); setTab(value); }}
-                style={{
-                  flexGrow: 1,
-                  minHeight: 44,
-                  paddingHorizontal: 3,
-                  justifyContent: "center",
-                  borderBottomWidth: 2,
-                  borderColor: tab === value ? c.accent : c.line,
-                }}
-              >
-                <Label size={12} lines={1} center strong={tab === value}>
-                  {value}
-                </Label>
-              </ButtonSurface>
-            ))}
-          </ScrollView>
-          {tab === "Failed" && account && <RecoverUploads key={account} account={account} />}
-          {showProgress && (
-            <View style={card}>
-              <Label strong>{overall.active ? "Overall progress" : "Last upload batch"}</Label>
-              <Text accessibilityLiveRegion="polite" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: typeSize(18) }}>
-                {overall.completed} of {overall.total} {overall.total === 1 ? "file" : "files"} completed
-              </Text>
-              {!!overall.details && <Label muted size={13}>{overall.details}</Label>}
-              <Progress jobs={overall.batch} reduce={reduce} />
-              {batches.map(({ key, rows, running, paused }) => (
-                <View key={key} style={{ gap: 6 }}>
-                  <Label strong size={13} lines={1}>
-                    {rows[0].file.backupVersion ? "Automatic backup" : "Upload batch"} · {rows.length} files
-                  </Label>
-                  {batches.length > 1 && <Label muted size={12} lines={1}>
-                    {rows[0].file.name}{rows.length > 1 ? ` and ${rows.length - 1} more` : ""}
-                  </Label>}
-                  <View style={[layout.row, { flexWrap: "wrap", gap: 6 }]}>
-                    {!!running.length && <Action small outline icon={Pause} title={`Pause (${running.length})`}
-                      disabled={!!busy} onPress={() => manage(running, "pause")} />}
-                    {!!paused.length && <Action small outline icon={Play} title={`Resume (${paused.length})`}
-                      disabled={!!busy} onPress={() => manage(paused, "resume")} />}
-                    <Action small plain danger icon={X} title={`Cancel (${rows.length})`}
-                      disabled={!!busy} onPress={() => manage(rows, "cancel")} />
+        key={tab}
+        data={data}
+        initialNumToRender={5}
+        maxToRenderPerBatch={5}
+        windowSize={5}
+        contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 12, paddingBottom: 80, gap: 12,
+          width: "100%", maxWidth: 800, alignSelf: "center" }}
+        ListHeaderComponent={
+          <View style={{ gap: 14 }}>
+            <View style={[layout.row, { minHeight: 44 }]}>
+              <View style={{ flex: 1 }}><Label size={28} strong>Transfers</Label></View>
+              {tab === "Active" && !empty && (
+                <Action small icon={FilePlus2} title="Add files" onPress={pickFiles} />
+              )}
+            </View>
+            <TransferTabs selected={tab} onChange={value => { showDetail(undefined); setTab(value); }} />
+            {tab === "Failed" && account && <RecoverUploads key={account} account={account} />}
+            {showProgress && (
+              <TransferCard>
+                <View style={layout.row}>
+                  <View style={{ flex: 1 }}><Label strong size={16}>Upload progress</Label></View>
+                  <Text accessibilityLiveRegion="polite" style={{ color: c.accent, fontFamily: fonts.bold, fontSize: typeSize(13) }}>
+                    {overall.completed} of {overall.total} done
+                  </Text>
+                </View>
+                {!!overall.details && <Label muted size={13}>{overall.details}</Label>}
+                <Progress jobs={overall.batch} reduce={reduce} />
+                {batches.map(({ key, rows, running, paused }) => (
+                  <View key={key} style={{ gap: 8, borderTopWidth: 1, borderColor: c.line, paddingTop: 12 }}>
+                    <Label strong size={13} lines={1}>
+                      {rows[0].file.backupVersion ? "Automatic backup" : "Upload batch"} · {rows.length} {rows.length === 1 ? "file" : "files"}
+                    </Label>
+                    {batches.length > 1 && <Label muted size={12} lines={1}>
+                      {rows[0].file.name}{rows.length > 1 ? ` and ${rows.length - 1} more` : ""}
+                    </Label>}
+                    <View style={[layout.row, { flexWrap: "wrap", gap: 6 }]}>
+                      {!!running.length && <Action small outline icon={Pause} title={`Pause (${running.length})`}
+                        disabled={!!busy} onPress={() => manage(running, "pause")} />}
+                      {!!paused.length && <Action small outline icon={Play} title={`Resume (${paused.length})`}
+                        disabled={!!busy} onPress={() => manage(paused, "resume")} />}
+                      <Action small plain danger icon={X} title={`Cancel (${rows.length})`}
+                        disabled={!!busy} onPress={() => manage(rows, "cancel")} />
+                    </View>
                   </View>
-                </View>
-              ))}
-              {!!busy && <Label muted size={12}>Updating uploads…</Label>}
-            </View>
-          )}
-          {!visible.length && !showProgress && (
-            <View
-              style={[card, { alignItems: "center", paddingVertical: 33, gap: 6 }]}
-            >
-              <ArrowUpDown size={28} color={c.accent} />
-              <Label strong>No {tab.toLowerCase()} transfers</Label>
-
-            </View>
-          )}
-        </View>
-      }
-      renderItem={({ item: row }) => {
-        if ("day" in row) return (
-          <View style={[layout.row, { justifyContent: "space-between", paddingTop: 6 }]}>
-            <Label strong size={15}>{row.day}</Label>
-            <Label muted size={12}>{row.count} {row.count === 1 ? "file" : "files"}</Label>
+                ))}
+                {!!busy && <Label muted size={12}>Updating uploads…</Label>}
+              </TransferCard>
+            )}
+            {empty && <EmptyTransfers tab={tab} choose={pickFiles} />}
+            {empty && tab === "Active" && overall.total > 0 && (
+              <Label muted center size={12}>Last upload batch · {overall.completed} of {overall.total} completed</Label>
+            )}
           </View>
-        );
-        if ("media" in row) {
-          const entries = row.media.map(job => ({ ...job.file }));
-          const jobFor = (file: Entry) => row.media[entries.indexOf(file)];
-          return <MediaRow items={entries} columns={columns} captionIncludesName
-            open={file => visit(jobFor(file))}
-            longPress={file => showDetail(jobFor(file).id)}
-            caption={file => {
-              const job = jobFor(file);
-              return (
-                <ButtonSurface onPress={() => showDetail(job.id)} accessibilityLabel={"Details for " + file.name}>
-                  <Label center strong lines={1} size={11}>{file.name}</Label>
-                  {tab === "Failed" && <Label center muted size={11}>{job.status}</Label>}
-                  {job.verifying && <Label center muted size={11}>Verifying</Label>}
-                </ButtonSurface>
-              );
-            }} />;
         }
-        if ("job" in row) {
-          const job = row.job;
-          if (tab === "Active") return <View style={card}>{item(job)}</View>;
-          const file = job.file;
-          const meta = [file.kind === "folder" ? "Folder" : formatSize(file.size),
-            tab === "Failed" ? job.direction + " · " + job.status : job.verifying ? "Verifying" : undefined];
-          return (
-            <View style={[card, layout.row, { padding: 10, paddingRight: 4, gap: 4 }]}>
-              <ButtonSurface onPress={() => visit(job)} onLongPress={() => showDetail(job.id)}
-                style={[layout.row, { flex: 1, minHeight: 44 }]}>
-                <FileIcon file={file} size={36} />
-                <View style={{ flex: 1, gap: 3 }}>
-                  <Label strong lines={1} size={13}>{file.name}</Label>
-                  <Label muted size={11}>{meta.filter(Boolean).join(" · ")}</Label>
-                </View>
-              </ButtonSurface>
-              <ButtonSurface accessibilityLabel={"Details for " + file.name} onPress={() => showDetail(job.id)}
-                style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-                <Ellipsis size={17} color={c.muted} />
-              </ButtonSurface>
+        renderItem={({ item: row }) => {
+          if ("day" in row) return (
+            <View style={[layout.row, { justifyContent: "space-between", paddingTop: 6 }]}>
+              <Label strong size={15}>{row.day}</Label>
+              <Label muted size={12}>{row.count} {row.count === 1 ? "file" : "files"}</Label>
             </View>
           );
-        }
-        const { id, rows } = row;
-        const folder = rows[0].group!;
-        const children = rows.filter((j) => j.file.kind !== "folder"),
-          show = expanded.includes(id),
-          Chevron = show ? ChevronDown : ChevronRight;
-        return (
-          <View key={id} style={card}>
-            <ButtonSurface
-              accessibilityRole="button"
-              accessibilityState={{ expanded: show }}
-              onPress={() =>
-                set(
-                  show ? expanded.filter((x) => x !== id) : [...expanded, id],
-                )
-              }
-              style={[layout.row, { minHeight: 44, gap: 8 }]}
-            >
-              <FileIcon file={{ kind: "folder", name: folder.name }} size={36} />
-              <View style={{ flex: 1 }}>
-                <Label strong size={14} lines={1}>{folder.name}</Label>
-                <Label muted size={11}>{children.length} {children.length === 1 ? "file" : "files"}</Label>
-              </View>
-              <Chevron size={16} color={c.muted} />
-            </ButtonSurface>
-            {tab === "Active" && <Progress
-              jobs={children.length ? children : rows}
-              reduce={reduce}
-              detail={
-                children.filter((j) => j.status === "Complete" || j.verifying).length +
-                " of " +
-                children.length +
-                " files sent"
-              }
-            />}
-          </View>
-        );
-      }}
-      ListFooterComponent={tab === "Active" ? (
-        <>
-          <Action
-            outline
-            icon={FilePlus2}
-            title={jobs.length ? "Add files" : "Choose files"}
-            onPress={() =>
-              chooseDocuments()
-                .then((entries) => choose(entries ?? []))
-                .catch(report)
-            }
-          />
-          {!!pending.length && (
-            <Sheet title="Upload destination" close={() => choose([])}>
-              <Import cancel={() => choose([])} entries={pending} parent={null} finish={() => { choose([]); setTab("Active"); }} />
-            </Sheet>
-          )}
-        </>
-      ) : undefined}
+          if ("media" in row) {
+            const entries = row.media.map(job => ({ ...job.file }));
+            const jobFor = (file: Entry) => row.media[entries.indexOf(file)];
+            return <MediaRow items={entries} columns={columns} captionIncludesName
+              open={file => visit(jobFor(file))}
+              longPress={file => showDetail(jobFor(file).id)}
+              caption={file => {
+                const job = jobFor(file);
+                return (
+                  <ButtonSurface onPress={() => showDetail(job.id)} accessibilityLabel={"Details for " + file.name}>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3 }}>
+                      <View style={{ flexShrink: 1 }}><Label center strong lines={1} size={11}>{file.name}</Label></View>
+                      <ChevronRight size={13} color={c.muted} />
+                    </View>
+                    {tab === "Failed" && <Label center muted size={11}>{job.status}</Label>}
+                    {job.verifying && <Label center muted size={11}>Verifying</Label>}
+                  </ButtonSurface>
+                );
+              }} />;
+          }
+          if ("job" in row) {
+            const job = row.job;
+            if (tab === "Active") return <TransferCard>{item(job)}</TransferCard>;
+            const file = job.file;
+            const meta = [file.kind === "folder" ? "Folder" : formatSize(file.size),
+              tab === "Failed" ? job.direction + " · " + job.status : job.verifying ? "Verifying" : undefined];
+            return (
+              <TransferCard style={[layout.row, { padding: 10, paddingRight: 4, gap: 4 }]}>
+                <ButtonSurface onPress={() => visit(job)} onLongPress={() => showDetail(job.id)}
+                  style={[layout.row, { flex: 1, minHeight: 44 }]}>
+                  <FileIcon file={file} size={36} />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Label strong lines={1} size={13}>{file.name}</Label>
+                    <Label muted size={11}>{meta.filter(Boolean).join(" · ")}</Label>
+                  </View>
+                </ButtonSurface>
+                <ButtonSurface accessibilityLabel={"Details for " + file.name} onPress={() => showDetail(job.id)}
+                  style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+                  <Ellipsis size={17} color={c.muted} />
+                </ButtonSurface>
+              </TransferCard>
+            );
+          }
+          const { id, rows } = row;
+          const folder = rows[0].group!;
+          const children = rows.filter((j) => j.file.kind !== "folder"),
+            show = expanded.includes(id),
+            Chevron = show ? ChevronDown : ChevronRight;
+          return (
+            <TransferCard key={id}>
+              <ButtonSurface
+                accessibilityRole="button"
+                accessibilityState={{ expanded: show }}
+                onPress={() =>
+                  set(
+                    show ? expanded.filter((x) => x !== id) : [...expanded, id],
+                  )
+                }
+                style={[layout.row, { minHeight: 44, gap: 8 }]}
+              >
+                <FileIcon file={{ kind: "folder", name: folder.name }} size={36} />
+                <View style={{ flex: 1 }}>
+                  <Label strong size={14} lines={1}>{folder.name}</Label>
+                  <Label muted size={11}>{children.length} {children.length === 1 ? "file" : "files"}</Label>
+                </View>
+                <Chevron size={16} color={c.muted} />
+              </ButtonSurface>
+              {tab === "Active" && <Progress
+                jobs={children.length ? children : rows}
+                reduce={reduce}
+                detail={
+                  children.filter((j) => j.status === "Complete" || j.verifying).length +
+                  " of " +
+                  children.length +
+                  " files sent"
+                }
+              />}
+            </TransferCard>
+          );
+        }}
       />
+      {!!pending.length && (
+        <Sheet title="Upload destination" close={() => choose([])}>
+          <Import cancel={() => choose([])} entries={pending} parent={null} finish={() => { choose([]); setTab("Active"); }} />
+        </Sheet>
+      )}
       {detail && <Sheet title="Transfer details" close={() => showDetail(undefined)} dense>{item(detail)}</Sheet>}
+      {confirmation}
     </>
   );
 }

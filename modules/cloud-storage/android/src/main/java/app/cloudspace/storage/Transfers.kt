@@ -100,13 +100,12 @@ object Transfers {
 
     fun multipath(c: Context, account: String) = policies(c).getBoolean("combine:$account", false)
 
-    @Synchronized fun setWifiOnly(c: Context, account: String, wifi: Boolean, combine: Boolean = false,
-                                 charging: Boolean? = null) {
+    @Synchronized fun setWifiOnly(c: Context, account: String, wifi: Boolean, combine: Boolean = false) {
         val prefs = policies(c)
         val dual = combine && !wifi
         val changed = dual != multipath(c, account)
         val editor = prefs.edit().putBoolean(account, wifi).putBoolean("combine:$account", dual)
-        if (charging != null) editor.putBoolean("charging:$account", charging)
+        editor.remove("charging:$account")
         editor.apply()
         for (dir in File(c.noBackupFilesDir, "transfers").listFiles().orEmpty()) {
             val job = runCatching { read(c, dir.name) }.getOrNull() ?: continue
@@ -116,10 +115,11 @@ object Transfers {
             // Waiting uploads have no WorkRequest. Apply policy when admitted
             // instead of rewriting thousands of records under the queue lock.
             if (job.optBoolean("queued")) continue
-            val updateCharging = charging != null && job.has("backupVersion") && job.optBoolean("requiresCharging") != charging
+            // Replace legacy WorkRequests even when the Wi-Fi policy hasn't changed.
+            val clearCharging = job.optBoolean("requiresCharging")
             val restart = changed && state == "running" && !job.optBoolean("queued") && job.optString("direction") == "upload"
-            if (job.getBoolean("wifi") == wifi && !updateCharging && !restart) continue
-            if (updateCharging) job.put("requiresCharging", charging)
+            if (job.getBoolean("wifi") == wifi && !clearCharging && !restart) continue
+            job.remove("requiresCharging")
             job.put("wifi", wifi)
             if (state == "running") job.put("generation", job.getInt("generation") + 1)
             save(c, dir.name, job)
@@ -208,6 +208,32 @@ object Transfers {
     private fun startTransfers(c: Context, account: String) {
         val slots = uploads(c, account)
         if (slots.localRemaining > 0) BackgroundTransfers.start(c, account, slots, session)
+        if (slots.active > 0) TransferNotifications.started(c, account, slots)
+    }
+
+    // Called under the transfer monitor, never from the service main thread.
+    internal fun uploadNotice(c: Context, account: String, slots: UploadSlots, paused: JSONObject? = null): UploadNotice? {
+        val id = slots.activeIds().firstOrNull() ?: paused?.getString("version") ?: return null
+        val job = JSONObject(describeStatus(c, read(c, id), id))
+        if (job.optString("account") != account || job.optString("direction") != "upload" ||
+            job.optBoolean("verifying") || job.optString("state") !in listOf("running", "paused")) return null
+        return UploadNotice(account, id, job.getInt("generation"), job.optString("name", "Upload"),
+            job.optLong("done"), job.optLong("total"), slots.remaining, job.optString("state") == "paused",
+            job.optString("waitingFor"))
+    }
+
+    @Synchronized fun notificationCommand(c: Context, account: UUID, id: String, generation: Int, action: String) {
+        if (session?.accessTokenFor(account) == null && BackgroundTransfers.grant?.account != account.toString()) return
+        val job = read(c, id)
+        if (job.optString("account") != account.toString() || job.optString("direction") != "upload" ||
+            job.optInt("generation") != generation || job.optBoolean("verifying") ||
+            job.optString("state") !in listOf("running", "paused")) return
+        command(c, id, action)
+        val updated = read(c, id)
+        onUploadProgress?.invoke(mapOf("id" to id, "account" to account.toString(),
+            "generation" to updated.getInt("generation"), "notificationAction" to action,
+            "done" to updated.optLong("done").toDouble(), "total" to updated.optLong("total").toDouble(),
+            "speed" to 0.0))
     }
 
     // Save admission before scheduling so list() can restore it after a crash.
@@ -220,8 +246,7 @@ object Transfers {
             check(job.getString("account") == account && job.optBoolean("queued"))
             val prefs = policies(c)
             job.put("wifi", prefs.getBoolean(account, job.getBoolean("wifi")))
-            if (job.has("backupVersion")) job.put("requiresCharging",
-                prefs.getBoolean("charging:$account", job.optBoolean("requiresCharging")))
+            job.remove("requiresCharging")
             job.put("queued", false).put("waitingSession", false)
             job.remove("rearmed")
             save(c, id, job)
@@ -288,7 +313,6 @@ object Transfers {
             id else UUID.fromString(input.getString("version")).toString()
         val job = JSONObject().put("account",account).put("direction",direction).put("version",version)
             .put("wifi",policies(c).getBoolean(account, input.optBoolean("wifi"))).put("state","running").put("generation",1)
-            .put("requiresCharging", input.optBoolean("requiresCharging"))
         if (input.has("backupVersion")) job.put("backupVersion", input.getString("backupVersion"))
         job
             .put("next",1).put("done",0).put("total",0)
@@ -356,8 +380,6 @@ object Transfers {
                 error("Unlock the original account to continue.")
             }
             job.put("wifi", policies(c).getBoolean(account, job.getBoolean("wifi")))
-            if (job.has("backupVersion")) job.put("requiresCharging",
-                policies(c).getBoolean("charging:$account", job.optBoolean("requiresCharging")))
             save(c,id,job)
             if (job.getString("state") == "failed") return id
             if (direction == "upload") {
@@ -418,8 +440,6 @@ object Transfers {
             val manager = c.getSystemService(ConnectivityManager::class.java)
             val network = manager?.getNetworkCapabilities(manager.activeNetwork)
             when {
-                job.optBoolean("requiresCharging") && c.getSystemService(android.os.BatteryManager::class.java)?.isCharging != true ->
-                    job.put("waitingFor", "charging")
                 network == null || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
                     !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ->
                     job.put("waitingFor", "network")
@@ -514,14 +534,14 @@ object Transfers {
         val state = job.getString("state")
         val upload = job.getString("direction") == "upload"
         save(c,id,job)
-        if (upload) TransferNotifications.uploads(c, job, uploads(c, job.getString("account")))
-        else TransferNotifications.clear(c, id, job)
+        if (!upload) TransferNotifications.clear(c, id, job)
         if (!job.optBoolean("queued")) schedule(c,id,job,ExistingWorkPolicy.REPLACE)
         if (upload) {
             val account = job.getString("account")
             fillUploadSlots(c, account)
         }
         if (state == "running") startTransfers(c, job.getString("account"))
+        if (upload) TransferNotifications.uploads(c, job, uploads(c, job.getString("account")))
     }
 
     @Synchronized internal fun checkpoint(c: Context, id: String, job: JSONObject): Boolean {
@@ -569,8 +589,7 @@ object Transfers {
             NetworkType.UNMETERED else NetworkType.CONNECTED
         val work = OneTimeWorkRequestBuilder<PartWorker>()
             .setInputData(workDataOf("id" to id, "generation" to job.getInt("generation"), "direction" to job.getString("direction")))
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(network)
-                .setRequiresCharging(job.optBoolean("requiresCharging") && job.getString("state")=="running").build())
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
             .setInitialDelay(delay,TimeUnit.SECONDS)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,10,TimeUnit.SECONDS).build()
         WorkManager.getInstance(c).enqueueUniqueWork("cloud-storage-"+id,policy,work).result.get()

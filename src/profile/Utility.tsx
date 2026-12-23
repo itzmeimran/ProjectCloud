@@ -2,6 +2,7 @@ import { RequestAccountDeletion } from "./RequestAccountDeletion";
 import { ChangePassword } from "./ChangePassword";
 import { EditProfile } from "./EditProfile";
 import { ProfilePreferences } from "./ProfilePreferences";
+import { PolicyScreen } from "./PolicyScreen";
 import { FileSkeleton } from "../library/FileSkeleton";
 import { openMusic } from "../media/MusicBar";
 import { recordAccess, useLibraryPage, useStorageFiles } from "../services/library";
@@ -11,9 +12,13 @@ import { Notifications } from "./Notifications";
 import { Security } from "./Security";
 
 import { StorageScreen } from "./StorageScreen";
+import { possibleDuplicates } from "../library/storageInsights";
 import { TrashScreen } from "./TrashScreen";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
+import { HelpScreen } from "./HelpScreen";
+import { ConnectedDevices } from "./ConnectedDevices";
+import { OfflineFilesScreen } from "./OfflineFilesScreen";
 import { useIsFocused } from "@react-navigation/native";
 import { useShallow } from "zustand/react/shallow";
 
@@ -26,7 +31,6 @@ import { usePageScroll } from "../library/usePageScroll";
 import {
   CreditCard,
   Check,
-  ChevronRight,
   Monitor,
 } from "lucide-react-native";
 
@@ -51,8 +55,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
     c = useColors(),
     state = useWorkspace(useShallow(s => ({
       files: s.files, consumed: s.consumed, plan: s.plan, language: s.language,
-    }))),
-    [help, setHelp] = useState("");
+    })));
 
   const remote = page === "Recent" || page === "Recent uploads";
   const focused = useIsFocused();
@@ -73,7 +76,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
   const card = [layout.card, { backgroundColor: c.card }];
 
   const inventory = useStorageFiles(focused && (page === "Duplicates" || page === "Storage"));
-  const live = useMemo(() => page === "Duplicates" || page === "Offline files"
+  const live = useMemo(() => page === "Duplicates"
     ? activeFiles(inventory?.files ?? state.files) : [], [inventory?.files, state.files, page]);
   const used = state.consumed;
 
@@ -97,25 +100,24 @@ export function Utility({ route, navigation }: Props<"Utility">) {
   if (page === "Storage") return <StorageScreen navigation={navigation} inventory={inventory} open={open} />;
   if (page === "Trash") return <TrashScreen navigation={navigation} />;
 
-  if (page === "Notifications") return <Notifications />;
+  if (page === "Notifications") return <Notifications navigation={navigation} />;
+  if (page === "Help and support") return <HelpScreen navigation={navigation} />;
+  if (page === "Connected devices") return <ConnectedDevices navigation={navigation} />;
+  if (page === "Offline files") return <OfflineFilesScreen navigation={navigation} open={file => open(file, true)} />;
+  if (page === "Privacy policy" || page === "Terms") return <PolicyScreen page={page} navigation={navigation} />;
   if (page === "Transfers") return <UploadQueue open={open} />;
 
-  if (remote || page === "Offline files" || page === "Duplicates") {
-    const names = new Set<string>();
-    const data = remote ? library.entries : page === "Offline files"
-      ? live.filter(file => file.offline)
-      : live.filter(file => {
-          const key = file.name + "|" + file.size;
-          const duplicate = names.has(key);
-          names.add(key);
-          return duplicate && file.kind !== "folder";
-        });
+  if (remote || page === "Duplicates") {
+    const data = remote ? library.entries : possibleDuplicates(live);
 
     return (
       <FlatList
         style={{ backgroundColor: c.bg }}
         contentContainerStyle={[layout.body, { gap: 6, width: "100%", maxWidth: 800, alignSelf: "center" }]}
         data={browseRows(data, columns)}
+        ListHeaderComponent={page === "Duplicates" && data.length > 0
+          ? <Label muted size={13}>These files match another file by name and size. Check the contents before removing a copy.</Label>
+          : undefined}
         refreshing={remote && (library.busy || library.refreshing)}
         onRefresh={remote ? library.refresh : undefined}
         {...scrollProps}
@@ -148,7 +150,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
   return (
     <Page>
-      {(page === "Connected devices" || page === "Login activity") && (
+      {page === "Login activity" && (
         <View style={card}>
           <Label strong>Current session</Label>
 
@@ -199,52 +201,6 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           </View>
         ))}
 
-      {page === "Help and support" &&
-        [
-          [
-            "How do I upload files?",
-
-            "Tap the plus button, then choose files. Follow progress in Transfer.",
-          ],
-
-          [
-            "How do I recover a file?",
-
-            "Open Profile, then Trash and choose Restore.",
-          ],
-
-          [
-            "How does sharing work?",
-
-            "Open a file menu to share its demo details.",
-          ],
-        ].map(([q, a]) => (
-          <Row
-            key={q}
-
-            title={q}
-
-            detail={help === q ? a : undefined}
-
-            icon={ChevronRight}
-
-            onPress={() => setHelp(help === q ? "" : q)}
-          />
-        ))}
-
-      {page === "Privacy policy" && (
-        <Label>
-          Workspace settings and file metadata are saved on this device. Media
-          previews use local device files.
-        </Label>
-      )}
-
-      {page === "Terms" && (
-        <Label>
-          Transfers, sharing and plans are demonstrations. No subscription or
-          payment is processed.
-        </Label>
-      )}
     </Page>
   );
 }

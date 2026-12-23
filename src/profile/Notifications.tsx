@@ -1,18 +1,27 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, AppState, SectionList, View } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
-import { MailCheck } from "lucide-react-native";
-import { activitySections, startOfWeekWindow, type Activity } from "../services/activity";
+import { Bell, BellOff, CircleCheck, RotateCcw, Settings, WifiOff } from "lucide-react-native";
+import { activityDay, activitySections, startOfWeekWindow, unreadSections, visibleAlerts, type Activity } from "../services/activity";
+import { AnimatedEmptyState } from "../AnimatedEmptyState";
+import type { Props } from "../routes";
+import { ProfilePageFrame } from "./ProfilePage";
+import { NotificationRow, NotificationToolbar } from "./NotificationRow";
 import { useOffline } from "../services/connection";
 import { markInboxRead, readInbox } from "../services/inbox";
 import { useWorkspace, workspace } from "../services/workspace";
 import { Action, Label, layout, report, useColors } from "../ui";
 
-const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
-
-export function Notifications() {
+export function Notifications({ navigation }: Pick<Props<"Utility">, "navigation">) {
   const account = useWorkspace(s => s.mediaAccount);
-  return <Inbox key={account} account={account} />;
+  return (
+    <ProfilePageFrame navigation={navigation} headerAction={
+      <Action plain iconOnly title="Notification preferences" icon={Settings}
+        onPress={() => navigation.push("Utility", { page: "Notification preferences" })} />
+    }>
+      <Inbox key={account} account={account} />
+    </ProfilePageFrame>
+  );
 }
 
 function Inbox({ account }: { account?: string }) {
@@ -20,10 +29,12 @@ function Inbox({ account }: { account?: string }) {
   const focused = useIsFocused();
   const offline = useOffline();
   const notices = useWorkspace(s => s.notices);
+  const prefs = useWorkspace(s => s.prefs);
   const legacy = useMemo(() => notices.some(n => n.createdAt === undefined), [notices]);
   const jobs = useWorkspace(s => legacy ? s.jobs : undefined);
   const [cloud, setCloud] = useState<Activity[]>([]);
   const [saving, setSaving] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [refresh, reload] = useState(0);
   const start = startOfWeekWindow(new Date());
   const request = useMemo(() => account && focused && !offline ? { account, start, refresh } : undefined,
@@ -57,16 +68,21 @@ function Inbox({ account }: { account?: string }) {
     return () => controller.abort();
   }, [request]);
 
-  const sections = useMemo(() => activitySections([...notices, ...cloud], jobs ?? [], new Date(), start),
-    [notices, cloud, jobs, start]);
-  const unread = sections.some(section => section.data.some(n => !n.read));
-  async function markRead() {
-    if (saving || account !== useWorkspace.getState().mediaAccount) return;
+  const sections = useMemo(() => activitySections([...notices, ...visibleAlerts(cloud, prefs)], jobs ?? [], new Date(), start),
+    [notices, cloud, jobs, start, prefs]);
+  const unread = useMemo(() => unreadSections(sections), [sections]);
+  const unreadItems = useMemo(() => unread.flatMap(section => section.data), [unread]);
+  const cloudIds = useMemo(() => new Set(cloud.map(item => item.id)), [cloud]);
+  const blocked = saving || pending;
+  const canMarkAll = unreadItems.length > 0 && !failed && !(offline && unreadItems.some(n => cloudIds.has(n.id)));
+  async function markRead(items: Activity[]) {
+    if (blocked || account !== useWorkspace.getState().mediaAccount) return;
     setSaving(true);
     try {
-      await workspace.markRead();
-      if (account && !offline) {
-        const ids = cloud.filter(n => !n.read).map(n => n.id);
+      const local = new Set(items.filter(n => !cloudIds.has(n.id)).map(n => n.id));
+      if (local.size) await workspace.markRead(local);
+      const ids = items.filter(n => cloudIds.has(n.id)).map(n => n.id);
+      if (ids.length && account && !offline && account === useWorkspace.getState().mediaAccount) {
         await markInboxRead(account, ids);
         const marked = new Set(ids);
         setCloud(rows => rows.map(n => marked.has(n.id) ? { ...n, read: true } : n));
@@ -77,45 +93,50 @@ function Inbox({ account }: { account?: string }) {
 
   return (
     <SectionList
-      style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 800, alignSelf: "center", paddingHorizontal: 22, paddingBottom: 24 }}
-      sections={sections}
+      style={{ flex: 1 }}
+      contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 800, alignSelf: "center", paddingHorizontal: 22, paddingTop: 12, paddingBottom: 40 }}
+      sections={unreadOnly ? unread : sections}
       keyExtractor={notice => notice.id}
       stickySectionHeadersEnabled={false}
       refreshing={pending && refresh > 0}
-      onRefresh={() => reload(n => n + 1)}
+      onRefresh={saving || offline ? undefined : () => reload(n => n + 1)}
       ListHeaderComponent={
-        failed && !offline ? <Action small plain title="Couldn’t load cloud alerts. Retry" onPress={() => reload(n => n + 1)} />
-        : unread && !(offline && cloud.some(n => !n.read)) ? <View style={{ alignItems: "flex-end" }}>
-          <Action small plain icon={MailCheck} title="Mark all read" disabled={saving || pending} onPress={markRead} />
-        </View> : undefined
+        <View style={{ gap: 12 }}>
+          <Label strong size={28}>Notifications</Label>
+          <NotificationToolbar unreadOnly={unreadOnly} select={setUnreadOnly} count={unreadItems.length}
+            markAll={canMarkAll ? () => void markRead(unreadItems) : undefined} busy={blocked} />
+          {offline && !!sections.length && <Label muted size={13}>Offline · Cloud notifications may be out of date.</Label>}
+          {failed && !!sections.length && (
+            <Action small plain icon={RotateCcw} title="Couldn’t refresh cloud alerts. Retry" onPress={() => reload(n => n + 1)} />
+          )}
+        </View>
       }
-      ListEmptyComponent={pending ? <ActivityIndicator style={{ marginTop: 56 }} color={c.accent} />
-        : failed && !offline ? undefined : (
-          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}>
-            <Label muted center>No activities in the last 7 days</Label>
-          </View>
-        )}
+      ListEmptyComponent={
+        pending ? <ActivityIndicator style={{ marginTop: 56 }} color={c.accent} /> :
+        failed ? (
+          <AnimatedEmptyState icon={BellOff} title="Couldn’t load notifications" detail="Try refreshing your cloud alerts.">
+            <Action outline icon={RotateCcw} title="Retry" onPress={() => reload(n => n + 1)} />
+          </AnimatedEmptyState>
+        ) : offline ? (
+          <AnimatedEmptyState icon={WifiOff} title="You’re offline" detail="Reconnect to check for new cloud notifications." />
+        ) : unreadOnly ? (
+          <AnimatedEmptyState icon={CircleCheck} title="You’re all caught up" detail="No unread notifications in the last 7 days." />
+        ) : (
+          <AnimatedEmptyState icon={Bell} title="No recent notifications"
+            detail="Transfers, sharing updates and storage alerts from the last 7 days appear here." />
+        )
+      }
       renderSectionHeader={({ section }) => (
-        <View style={{ paddingTop: 14, paddingBottom: 10 }}>
-          <Label strong size={15}>{section.title}</Label>
+        <View style={[layout.row, { paddingTop: 20, paddingBottom: 9 }]}>
+          <View style={{ flex: 1 }}><Label strong size={16}>{activityDay(section.data[0].createdAt, new Date())}</Label></View>
+          <Label muted size={12}>{section.data.length}</Label>
         </View>
       )}
-      renderItem={({ item, index, section }) => {
-        const last = index === section.data.length - 1;
-        return (
-          <View style={[layout.row, {
-            backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderTopWidth: index ? 0 : 1,
-            borderTopLeftRadius: index ? 0 : 12, borderTopRightRadius: index ? 0 : 12,
-            borderBottomLeftRadius: last ? 12 : 0, borderBottomRightRadius: last ? 12 : 0,
-            paddingHorizontal: 12, paddingVertical: 14, gap: 9,
-          }]}>
-            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: item.read ? "transparent" : c.accent }} />
-            <View style={{ flex: 1 }}><Label size={13} strong={!item.read}>{item.text}</Label></View>
-            <Label muted size={11}>{clock.format(item.createdAt)}</Label>
-          </View>
-        );
-      }}
+      renderItem={({ item, index, section }) => (
+        <NotificationRow item={item} first={index === 0} last={index === section.data.length - 1}
+          markRead={!item.read && !blocked && !(offline && cloudIds.has(item.id))
+            ? () => void markRead([item]) : undefined} />
+      )}
     />
   );
 }

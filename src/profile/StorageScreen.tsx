@@ -1,138 +1,58 @@
-import { ProfilePage } from "./ProfilePage";
-import { FileSkeleton } from "../library/FileSkeleton";
-import { useIsFocused } from "@react-navigation/native";
 import React, { useMemo, useState } from "react";
-import { StyleSheet, View } from "react-native";
-import { ChevronRight, Copy, Ellipsis, Trash2 } from "lucide-react-native";
-import { FileIcon } from "../library/FileIcon";
-import { fileType } from "../library/fileFormat";
-import { MediaRow } from "../library/MediaRow";
-import { browseRows } from "../library/browseLayouts";
-import { StorageCard } from "../library/Home";
+import { View } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
+import { RotateCcw } from "lucide-react-native";
 import { Controls } from "../library/Controls";
-import { activeFiles, Entry, formatSize } from "../library/model";
+import { FileSkeleton } from "../library/FileSkeleton";
+import { StorageCard } from "../library/StorageCard";
+import { storageInsights } from "../library/storageInsights";
+import type { Entry } from "../library/model";
 import { invalidateLibrary, useLibraryPage } from "../services/library";
 import type { Props } from "../routes";
-import { Action, ButtonSurface, Label, layout, useColors } from "../ui";
-
-const colors = {
-  Video: "#6955cd", Archive: "#6b7890", Photo: "#147cac",
-  PDF: "#bc516d", Audio: "#a4640d", Trash: "#557295",
-  Presentation: "#ba6c28", Spreadsheet: "#28846d",
-  Document: "#4179be", Other: "#707891",
-} as const;
+import { Action, Label } from "../ui";
+import { ProfilePage } from "./ProfilePage";
+import { SettingsGroup } from "./SettingsGroup";
+import { CleanupSuggestions, StorageBreakdown, StorageFileRow } from "./StorageDetails";
 
 export function StorageScreen({ navigation, inventory, open }: {
   navigation: Props<"Utility">["navigation"];
   inventory?: { files: Entry[]; error?: string };
   open: (file: Entry) => void;
 }) {
-  const c = useColors();
   const [selected, setSelected] = useState<Entry>();
   const focused = useIsFocused();
   const largest = useLibraryPage({ scope: "uploads", ordering: "Size" }, focused, false, 5);
-  const groups = useMemo(() => {
-    const files = inventory?.files ?? [];
-    const live = new Set(activeFiles(files));
-    const totals = new Map<keyof typeof colors, number>();
-    for (const file of files) {
-      if (file.kind === "folder") continue;
-      const type = live.has(file) ? fileType(file) : "Trash";
-      totals.set(type, (totals.get(type) ?? 0) + file.size);
-    }
-    return [...totals].sort((a, b) => b[1] - a[1]);
-  }, [inventory?.files]);
-  const sum = groups.reduce((total, [, bytes]) => total + bytes, 0);
-  const panel = [styles.panel, { backgroundColor: c.card, borderColor: c.line }];
+  const files = inventory?.error ? undefined : inventory?.files;
+  const insights = useMemo(() => files && storageInsights(files), [files]);
   const go = (page: Props<"Utility">["route"]["params"]["page"]) => navigation.push("Utility", { page });
   return (
     <ProfilePage title="Storage" navigation={navigation}>
-        <StorageCard inventory={inventory?.error ? undefined : inventory?.files} loading={!inventory} />
-        <View style={styles.section}>
-          <Label size={18} strong>Storage breakdown</Label>
-          <View style={[panel, styles.breakdown]}>
-            {groups.map(([type, bytes]) => (
-              <View key={type} style={{ gap: 4 }}>
-                <View style={layout.row}>
-                  <View style={{ flex: 1 }}><Label size={14}>{type}</Label></View>
-                  <Label size={12} muted>{formatSize(bytes)}</Label>
-                </View>
-                <View style={[styles.track, { backgroundColor: c.line }]}>
-                  <View style={{ height: "100%", borderRadius: 4, backgroundColor: colors[type],
-                    width: sum ? `${bytes / sum * 100}%` : "0%", minWidth: bytes ? 2 : 0 }} />
-                </View>
-              </View>
-            ))}
-            {!groups.length && <Label muted>{inventory?.error ?? (inventory ? "No files in storage." : "Loading storage details…")}</Label>}
-            {inventory?.error && <ButtonSurface onPress={invalidateLibrary}><Label strong>Retry</Label></ButtonSurface>}
-          </View>
-        </View>
-        <View style={styles.section}>
-          <Label size={18} strong>Free up space</Label>
-          <View>
-            {(["Duplicates", "Trash"] as const).map((page, index) => {
-              const Icon = index ? Trash2 : Copy;
-              return <ButtonSurface key={page} onPress={() => go(page)} style={[styles.row, { borderColor: c.line, borderTopWidth: index ? 1 : 0 }]}>
-                <View style={[styles.icon, { backgroundColor: c.tint }]}><Icon size={18} color={c.accent} /></View>
-                <View style={{ flex: 1 }}><Label strong size={13}>Review {page.toLowerCase()}</Label></View>
-                <ChevronRight size={17} color={c.muted} />
-              </ButtonSurface>;
-            })}
-          </View>
-        </View>
-        <View style={styles.section}>
-          <Label size={18} strong>Largest files</Label>
-          <View style={panel}>
-            {browseRows(largest.entries.slice(0, 5), 3).map((row, index) => {
-              const file = row.items[0];
-              if (row.media) return (
-                <View key={file.id} style={{ padding: 8 }}>
-                  <MediaRow items={row.items} columns={3} open={open} longPress={setSelected}
-                    caption={item => (
-                      <View>
-                        <Label strong size={12} lines={1}>{item.name}</Label>
-                        <View style={[layout.row, { gap: 0, justifyContent: "space-between" }]}>
-                          <Label size={11} muted>{formatSize(item.size)}</Label>
-                          <Action small plain iconOnly title={"Actions for " + item.name} icon={Ellipsis} onPress={() => setSelected(item)} />
-                        </View>
-                      </View>
-                    )} />
-                </View>
-              );
-              const type = fileType(file);
-              return <View key={file.id} style={[styles.row, { borderColor: c.line, borderTopWidth: index ? 1 : 0 }]}>
-                <ButtonSurface onPress={() => open(file)} style={[layout.row, { flex: 1 }]}>
-                  <FileIcon file={file} size={40} />
-                  <View style={{ flex: 1, gap: 3 }}>
-                    <Label size={14} strong lines={1}>{file.name}</Label>
-                    <Label size={11} muted>{type} · {formatSize(file.size)} · {new Date(file.modified).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</Label>
-                  </View>
-                </ButtonSurface>
-                <Action plain iconOnly title={"Actions for " + file.name} icon={Ellipsis} onPress={() => setSelected(file)} />
-              </View>;
-            })}
-            {!largest.entries.length && <View style={styles.breakdown}>
+      <View style={{ gap: 22, paddingBottom: 28 }}>
+        <StorageCard inventory={files} loading={!inventory} label="Plans" storage={() => go("Storage plans")} />
+        {insights?.groups.length ? <StorageBreakdown insights={insights} /> : (
+          <SettingsGroup title="Storage breakdown">
+            <View style={{ padding: 16, gap: 8 }}>
+              {!inventory ? <FileSkeleton rows={2} /> : <Label muted>{inventory.error ?? "No files in storage yet."}</Label>}
+              {!!inventory?.error && <Action plain icon={RotateCcw} title="Retry" onPress={invalidateLibrary} />}
+            </View>
+          </SettingsGroup>
+        )}
+        <CleanupSuggestions insights={insights} open={go} />
+        <SettingsGroup title="Largest files">
+          {largest.entries.slice(0, 5).map(file => (
+            <StorageFileRow key={file.id} file={file} open={open} actions={setSelected} />
+          ))}
+          {!largest.entries.length && (
+            <View style={{ padding: 16, gap: 8 }}>
               {largest.busy && !largest.error ? <FileSkeleton rows={3} /> :
-                <Label muted>{largest.error || "No files in storage."}</Label>}
-              {!!largest.error && <ButtonSurface onPress={largest.refresh}><Label strong>Retry</Label></ButtonSurface>}
-            </View>}
-          </View>
-          <ButtonSurface onPress={() => go("Storage plans")} style={[panel, styles.compare]}>
-            <Label size={15} strong>Compare storage plans</Label>
-          </ButtonSurface>
-        </View>
+                <Label muted>{largest.error || "No files in storage yet."}</Label>}
+              {!!largest.error && <Action plain icon={RotateCcw} title="Retry" onPress={largest.refresh} />}
+            </View>
+          )}
+        </SettingsGroup>
+      </View>
       {selected && <Controls initial="actions" ids={[selected.id]} items={[selected]} parent={selected.parent}
         close={() => setSelected(undefined)} done={() => setSelected(undefined)} transfers={() => go("Transfers")} />}
     </ProfilePage>
   );
 }
-
-const styles = StyleSheet.create({
-  section: { marginTop: 12, gap: 10 },
-  panel: { borderRadius: 15, borderWidth: 1, overflow: "hidden" },
-  breakdown: { padding: 16, gap: 13 },
-  track: { height: 6, borderRadius: 4, overflow: "hidden" },
-  row: { paddingHorizontal: 10, paddingVertical: 8, minHeight: 60, flexDirection: "row", alignItems: "center", gap: 10 },
-  icon: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  compare: { alignItems: "center", justifyContent: "center", minHeight: 44 },
-});

@@ -1,5 +1,6 @@
+import { ButtonSurface } from "../ui";
 import React, { useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, StatusBar, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StatusBar, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useIsFocused } from "@react-navigation/native";
 import { useEvent } from "expo";
@@ -8,10 +9,10 @@ import { Ellipsis, Pause, Play, RotateCcw, RotateCw, X } from "lucide-react-nati
 
 function roundButton(label: string, onPress: () => void, icon: ReactNode, large = false) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+    <ButtonSurface accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
       style={({ pressed }) => [styles.button, large && styles.large, pressed && { opacity: 0.6 }]}>
       {icon}
-    </Pressable>
+    </ButtonSurface>
   );
 }
 
@@ -32,10 +33,10 @@ export function VideoMessage({ header, message, retry, loading = false }: {
   if (loading) return (
     <SafeAreaView style={styles.screen}>
       <StatusBar hidden />
-      <Pressable accessibilityLabel="Toggle video controls" style={StyleSheet.absoluteFill}
+      <ButtonSurface accessibilityLabel="Toggle video controls" style={StyleSheet.absoluteFill}
         onPress={() => setVisible(value => !value)}>
         <ActivityIndicator size="large" style={StyleSheet.absoluteFill} color="white" accessibilityLabel="Buffering" />
-      </Pressable>
+      </ButtonSurface>
       {visible && header}
     </SafeAreaView>
   );
@@ -92,7 +93,7 @@ export function VideoControls({ player, header, buffering }: {
     <View style={styles.screen}>
       <StatusBar hidden />
       <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="contain" />
-      <Pressable accessibilityRole="button" accessibilityLabel={visible ? "Hide controls" : "Show controls"}
+      <ButtonSurface accessibilityRole="button" accessibilityLabel={visible ? "Hide controls" : "Show controls"}
         style={StyleSheet.absoluteFill} onPress={() => setVisible(value => !value)} />
       {visible && (
         <SafeAreaView pointerEvents="box-none" style={styles.overlay}>

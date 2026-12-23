@@ -1,3 +1,4 @@
+import { useConfirmation } from "../ConfirmationSheet";
 import { useSharedPreview } from "../media/useSharedPreview";
 import { useRemoteOriginal } from "../media/useRemoteOriginal";
 import { useLocalOriginal } from "../media/useLocalOriginal";
@@ -22,12 +23,13 @@ import {
   Trash2,
 } from "lucide-react-native";
 import { Props } from "../routes";
-import { Action, confirm, Label, layout, Page, report, useColors } from "../ui";
+import { Action, Label, layout, Page, report, useColors } from "../ui";
 import { activeFiles, formatSize, isPdf } from "./model";
 import { Controls } from "./Controls";
 import { PdfPreview } from "./PdfPreview";
 import { useWorkspace, workspace } from "../services/workspace";
 export function Preview({ route, navigation }: Props<"Preview">) {
+  const { confirm, confirmation } = useConfirmation();
   const c = useColors(),
     files = useWorkspace((s) => s.files),
     live = activeFiles(files),
@@ -238,7 +240,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
               icon={Trash2}
               title="Move to Trash"
               onPress={() =>
-                confirm(
+                confirm("trash",
                   "Move to trash?",
                   "You can restore this file from Trash for 30 days before it is permanently deleted.",
                   () =>
@@ -268,6 +270,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
           })
         }
       />
+      {confirmation}
     </SafeAreaView>
   );
 }

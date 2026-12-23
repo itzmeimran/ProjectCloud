@@ -6,7 +6,7 @@ import { fonts, useColors } from "../ui";
 import { fileType, formatBadge } from "./fileFormat";
 import type { Entry } from "./model";
 
-const formats = {
+export const fileTypeStyles = {
   PDF: [FileText, "#d7444c"],
   Video: [Film, "#6454d9"],
   Audio: [Music2, "#6454d9"],
@@ -33,7 +33,7 @@ export function FileIcon({ file, size = 56 }: {
     );
   }
 
-  const [Glyph, color] = formats[fileType(file)];
+  const [Glyph, color] = fileTypeStyles[fileType(file)];
   const badge = formatBadge(file);
   const dark = c.card !== "#ffffff";
   const compact = size < 44;

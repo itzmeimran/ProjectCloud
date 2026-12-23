@@ -66,14 +66,18 @@ class DocumentActivity : Activity() {
     Button(this).apply {
       text = title
       isAllCaps = false
+      setButtonIcon(icon, leading)
+      setOnClickListener { click() }
+    }
+
+  private fun Button.setButtonIcon(icon: Int, leading: Boolean = true) {
       val glyph = requireNotNull(context.getDrawable(icon)).mutate()
       val size = (18 * resources.displayMetrics.density).toInt()
       glyph.setBounds(0, 0, size, size)
       glyph.setTintList(textColors)
       compoundDrawablePadding = (6 * resources.displayMetrics.density).toInt()
       setCompoundDrawablesRelative(if (leading) glyph else null, null, if (leading) null else glyph, null)
-      setOnClickListener { click() }
-    }
+  }
 
   override fun dispatchTouchEvent(event:MotionEvent):Boolean {
     detector.onTouchEvent(event)
@@ -106,6 +110,8 @@ class DocumentActivity : Activity() {
       .setNegativeButton("Cancel",null).create()
     dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     dialog.show()
+    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setButtonIcon(android.R.drawable.ic_menu_close_clear_cancel)
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setButtonIcon(android.R.drawable.ic_menu_view)
   }
   private fun display(index:Int,password:String?=null) {
     if(isDestroyed || isFinishing)return

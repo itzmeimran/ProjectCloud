@@ -161,7 +161,7 @@ function SortOptions({ recent, sort, group, close, apply }: {
           <Choice title="Group by" options={groups.map(id => ({ id, label: id }))} value={period}
             change={value => setPeriod(value as Group)} />
         )}
-        <Action primary title="Apply" onPress={() => {
+        <Action primary icon={Check} title="Apply" onPress={() => {
           apply(order === "Recently opened" ? undefined : order as PhotoSort, period);
           close();
         }} />

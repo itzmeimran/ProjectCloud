@@ -22,7 +22,6 @@ export type Appearance = "System" | "Light" | "Dark";
 export const tickMs = 3000;
 export const networkWaitLabels = {
   queue: "Queued",
-  charging: "Waiting for charging",
   wifi: "Waiting for unmetered Wi-Fi",
   network: "Waiting for a connection",
   match: "Waiting for an identical upload to finish",
@@ -83,7 +82,7 @@ function initial(): Snapshot {
     available: 0,
     galleryFolders: [],
     concurrency: 2,
-    prefs: { "Upload notifications": true, "Wi-Fi only": true },
+    prefs: { "Upload notifications": true, "Wi-Fi only": false, Multipath: true },
     language: "English",
     plan: 100,
     files: [],
@@ -308,7 +307,7 @@ export interface WorkspaceService {
   control(id: string, action: "pause" | "resume" | "retry"): Promise<void>;
   controlUploads(jobs: Transfer[], action: BatchAction): Promise<void>;
   cancel(id: string): Promise<void>;
-  markRead(): Promise<void>;
+  markRead(ids: ReadonlySet<string>): Promise<void>;
   share(file: Entry): Promise<string>;
   tag(
     id: string,
@@ -375,7 +374,19 @@ function publishCompletedThumbnail(account: string, job: Transfer) {
 
 export function observeSentUploads(account: string) {
   return observeUploadProgress(sample => {
-    if (!sample.verifying || sample.account !== owner || sample.account !== account) return;
+    if (sample.account !== owner || sample.account !== account) return;
+    if (sample.notificationAction) {
+      // A paused job isn't polled. Wake it up when Android resumes or cancels it.
+      const status = ({ pause: "Paused", resume: "Running", cancel: "Cancelling" } as const)[sample.notificationAction];
+      void commit(state => ({
+        jobs: state.jobs.map(job => job.id === sample.id && job.direction === "Upload" &&
+          (job.status === "Running" || job.status === "Paused") && (job.generation ?? 1) < sample.generation
+          ? { ...job, status, generation: sample.generation, speed: 0, waitingFor: undefined, batchPaused: false }
+          : job),
+      })).catch(() => { /* The native queue remains authoritative on restore. */ });
+      return;
+    }
+    if (!sample.verifying) return;
     void commit(state => ({
       jobs: state.jobs.map(job => job.id === sample.id && job.direction === "Upload" &&
         job.status === "Running" && !job.verifying && (job.generation ?? 1) === sample.generation
@@ -503,7 +514,7 @@ export const workspace: WorkspaceService = {
       modesReadAt = Date.now();
     }
     const prefs = values.prefs;
-    if (prefs && ["Wi-Fi only", "Multipath", "Only while charging"].some(key => prefs[key] !== useWorkspace.getState().prefs[key])) {
+    if (prefs && ["Wi-Fi only", "Multipath"].some(key => prefs[key] !== useWorkspace.getState().prefs[key])) {
       await setTransferPolicy(account, prefs);
     }
     if (values.prefs && values.prefs["Upload notifications"] !== useWorkspace.getState().prefs["Upload notifications"]) {
@@ -621,8 +632,8 @@ export const workspace: WorkspaceService = {
         : j),
     }));
   },
-  markRead: () =>
-    commit((s) => ({ notices: s.notices.map((n) => ({ ...n, read: true })) })),
+  markRead: ids =>
+    commit(s => ({ notices: s.notices.map(n => !n.read && ids.has(n.id) ? { ...n, read: true } : n) })),
   tag: async (id, values) => {
     if (values.accessed) return library.recordAccess(id);
     throw Error("This action requires the secure storage or sharing service.");

@@ -2,16 +2,16 @@ import React, { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Alert, Image, Platform, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
-import { Pencil } from "lucide-react-native";
+import * as ImagePicker from "expo-image-picker";
+import { FolderOpen, Images, Image as PhotoIcon, Save, Hourglass } from "lucide-react-native";
 import type { Props } from "../routes";
-import { Action, ButtonSurface, Field, Label, Sheet, useColors } from "../ui";
+import { Action, Field, Label, Row, Sheet } from "../ui";
 import { api, checked, withIdentity } from "../services/supabase";
 import { useWorkspace, workspace } from "../services/workspace";
-import { Avatar } from "./Avatar";
+import { EditableAvatar } from "./Avatar";
 import { maxPhotoBytes, photoTypes, type PhotoType, uploadProfilePhoto } from "./profilePhoto";
 
 export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">) {
-  const c = useColors();
   const profile = useWorkspace(useShallow(({ name, email, mediaAccount, cloudAvatar, avatar, twoFactor }) =>
     ({ name, email, mediaAccount, cloudAvatar, avatar, twoFactor })));
   const [name, setName] = useState(profile.name);
@@ -20,6 +20,7 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
   const [code, setCode] = useState("");
   const [draft, setDraft] = useState<{ uri: string; type: PhotoType }>();
   const [busy, setBusy] = useState(false);
+  const [showSources, setShowSources] = useState(false);
   const [error, setError] = useState("");
   const changingEmail = email.trim() !== profile.email;
   React.useEffect(
@@ -29,22 +30,31 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
     },
     [draft],
   );
-  async function choosePhoto() {
+  async function choosePhoto(source: "files" | "photos" | "gallery") {
+    if (busy) return;
     setBusy(true);
     let candidate: string | undefined;
     try {
       const types = [...new Set(Object.values(photoTypes))].filter(type => type !== undefined);
-      const result = await DocumentPicker.getDocumentAsync({
-        type: types,
-        base64: false,
-        copyToCacheDirectory: true,
-      });
+      const result = source === "files"
+        ? await DocumentPicker.getDocumentAsync({
+            type: types,
+            base64: false,
+            copyToCacheDirectory: true,
+          })
+        : await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ["images"],
+            legacy: Platform.OS === "android" && source === "gallery",
+            quality: 1,
+          });
       if (result.canceled) return;
       const file = result.assets[0];
       candidate = file.uri;
+      const filename = "name" in file ? file.name : file.fileName;
+      const size = "name" in file ? file.size : file.fileSize;
       const type = types.find(type => type === file.mimeType) ??
-        photoTypes[file.name.split(".").pop()?.toLowerCase() ?? ""];
-      if (!type || (file.size ?? 0) > maxPhotoBytes)
+        photoTypes[(filename || file.uri).split(".").pop()?.toLowerCase() ?? ""];
+      if (!type || (size ?? 0) > maxPhotoBytes)
         throw Error("Choose a JPG, PNG or WebP up to 10 MB.");
       await Image.getSize(file.uri);
       setDraft({ uri: file.uri, type });
@@ -55,6 +65,7 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
     } finally {
       if (Platform.OS === "web" && candidate?.startsWith("blob:"))
         URL.revokeObjectURL(candidate);
+      setShowSources(false);
       setBusy(false);
     }
   }
@@ -107,33 +118,12 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
         "Follow the confirmation instructions sent to your email addresses.",
       );
   }
-  const photoAccent = c.card === "#ffffff" ? "#2563eb" : "#93b4ff";
   return (
     <Sheet dense inline title="Edit profile" close={navigation.goBack}>
       <View style={{ gap: 18 }}>
         <View style={{ alignItems: "center", gap: 12 }}>
-          <ButtonSurface
-            accessibilityLabel="Change profile photo"
-            accessibilityState={{ disabled: busy }}
-            disabled={busy}
-            onPress={choosePhoto}
-            style={{ borderWidth: 1, borderColor: photoAccent, borderRadius: 56 }}
-          >
-            <Avatar
-              name={name}
-              uri={draft?.uri ?? profile.cloudAvatar ?? profile.avatar}
-              size={108}
-              tint={c.card === "#ffffff" ? "#eaf1ff" : c.tint}
-              ink={photoAccent}
-            />
-            <View style={{
-              position: "absolute", right: 0, bottom: 0, width: 33, height: 33,
-              borderRadius: 17, borderWidth: 2, borderColor: c.card, backgroundColor: photoAccent,
-              alignItems: "center", justifyContent: "center",
-            }}>
-              <Pencil size={15} color={c.card} />
-            </View>
-          </ButtonSurface>
+          <EditableAvatar name={name} uri={draft?.uri ?? profile.cloudAvatar ?? profile.avatar}
+            size={108} label="Change profile photo" disabled={busy} onPress={() => setShowSources(true)} />
           <Label muted size={13} center>JPG, PNG or WebP up to 10 MB</Label>
         </View>
         <View style={{ gap: 12 }}>
@@ -146,10 +136,20 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
           </>}
         </View>
         {!!error && <Label>{error}</Label>}
-        <Action primary style={{ borderRadius: 11 }} title={busy ? "Please wait…" : "Save changes"} onPress={saveProfile}
+        <Action primary icon={busy ? Hourglass : Save} style={{ borderRadius: 11 }} title={busy ? "Please wait…" : "Save changes"} onPress={saveProfile}
           disabled={busy || !name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim()) ||
             (changingEmail && (!current || (profile.twoFactor && !code.trim())))} />
       </View>
+      {showSources && (
+        <Sheet dense title="Choose profile photo" close={() => setShowSources(false)}>
+          <Row title="Files" detail="Browse folders and downloads" icon={FolderOpen}
+            onPress={() => choosePhoto("files")} />
+          <Row title="Photos" detail="Choose from your photo library" icon={PhotoIcon}
+            onPress={() => choosePhoto("photos")} />
+          <Row title="Gallery" detail="Browse albums on your device" icon={Images}
+            onPress={() => choosePhoto("gallery")} />
+        </Sheet>
+      )}
     </Sheet>
   );
 }
