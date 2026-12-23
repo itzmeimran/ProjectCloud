@@ -9,10 +9,20 @@ import { useReducedMotion } from "../useMotionPreference";
 import { EditableAvatar } from "./Avatar";
 
 export function ProfileHeader({ onEdit }: { onEdit: () => void }) {
-  const c = useColors();
   const name = useWorkspace(s => s.name);
   const email = useWorkspace(s => s.email);
   const avatar = useWorkspace(s => s.cloudAvatar ?? s.avatar);
+  return (
+    <View style={{ alignItems: "center", gap: 4 }}>
+      <ProfileAvatar name={name} uri={avatar} label="Edit profile" onPress={onEdit} />
+      <Label strong center size={24} lines={2}>{name}</Label>
+      {!!email && <Label muted center size={14} lines={2}>{email}</Label>}
+    </View>
+  );
+}
+
+export function ProfileAvatar(props: Omit<React.ComponentProps<typeof EditableAvatar>, "size">) {
+  const c = useColors();
   const animated = useWorkspace(s => s.prefs["Animated background"] !== false);
   const reduce = useReducedMotion();
   const focused = useIsFocused();
@@ -28,15 +38,11 @@ export function ProfileHeader({ onEdit }: { onEdit: () => void }) {
   }, [animated, reduce, focused, pulse]);
 
   return (
-    <View style={{ alignItems: "center", gap: 4 }}>
-      <View style={{ height: 110, alignItems: "center", justifyContent: "center" }}>
-        <Animated.View pointerEvents="none" style={{ position: "absolute", width: 102, height: 102,
-          borderRadius: 51, backgroundColor: c.accent, opacity: 0.12,
-          transform: [{ scale: pulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 1.07, 1] }) }] }} />
-        <EditableAvatar name={name} uri={avatar} size={84} label="Edit profile" onPress={onEdit} />
-      </View>
-      <Label strong center size={24} lines={2}>{name}</Label>
-      {!!email && <Label muted center size={14} lines={2}>{email}</Label>}
+    <View style={{ width: 110, height: 110, alignItems: "center", justifyContent: "center" }}>
+      <Animated.View pointerEvents="none" style={{ position: "absolute", width: 102, height: 102,
+        borderRadius: 51, backgroundColor: c.accent, opacity: 0.12,
+        transform: [{ scale: pulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 1.07, 1] }) }] }} />
+      <EditableAvatar {...props} size={84} />
     </View>
   );
 }

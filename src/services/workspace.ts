@@ -750,6 +750,7 @@ async function verifyAccount(ticket: number) {
       }
     }
     if (ticket !== validation) return;
+    const newAccountSession = owner !== user.id;
     const changedUsage = owner === user.id && useWorkspace.getState().consumed !== row.committed_bytes;
     suspended = undefined;
     owner = user.id;
@@ -774,6 +775,7 @@ async function verifyAccount(ticket: number) {
       signedIn: true,
     });
     // A slow preferences read must not stall the verified account or its queue.
+    if (newAccountSession) void api.rpc("cloud_record_login").then(() => {}, () => {});
     void syncModes(owner).catch(() => { /* Retry on the next account check. */ });
     if (changedUsage) library.refreshLibrary();
   } catch {

@@ -31,7 +31,6 @@ import { usePageScroll } from "../library/usePageScroll";
 import {
   CreditCard,
   Check,
-  Monitor,
 } from "lucide-react-native";
 
 import {
@@ -71,7 +70,6 @@ export function Utility({ route, navigation }: Props<"Utility">) {
   const prefs = (values: Parameters<typeof workspace.preferences>[0]) =>
     workspace.preferences(values).catch(report);
 
-  const go = (next: typeof page) => navigation.push("Utility", { page: next });
 
   const card = [layout.card, { backgroundColor: c.card }];
 
@@ -102,7 +100,8 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
   if (page === "Notifications") return <Notifications navigation={navigation} />;
   if (page === "Help and support") return <HelpScreen navigation={navigation} />;
-  if (page === "Connected devices") return <ConnectedDevices navigation={navigation} />;
+  if (page === "Connected devices" || page === "Login activity")
+    return <ConnectedDevices key={page} navigation={navigation} history={page === "Login activity"} />;
   if (page === "Offline files") return <OfflineFilesScreen navigation={navigation} open={file => open(file, true)} />;
   if (page === "Privacy policy" || page === "Terms") return <PolicyScreen page={page} navigation={navigation} />;
   if (page === "Transfers") return <UploadQueue open={open} />;
@@ -150,16 +149,6 @@ export function Utility({ route, navigation }: Props<"Utility">) {
 
   return (
     <Page>
-      {page === "Login activity" && (
-        <View style={card}>
-          <Label strong>Current session</Label>
-
-          <Label muted>This device · Signed in</Label>
-
-          <Action icon={Monitor} title="Manage sessions" onPress={() => go("Security")} />
-        </View>
-      )}
-
       {page === "Language" &&
         ["English", "English (UK)", "English (India)"].map((l) => (
           <Row

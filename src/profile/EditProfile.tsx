@@ -1,14 +1,16 @@
 import React, { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Alert, Image, Platform, View } from "react-native";
+import { Image, Keyboard, Platform, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
-import { FolderOpen, Images, Image as PhotoIcon, Save, Hourglass } from "lucide-react-native";
+import { Check, FolderOpen, Images, Image as PhotoIcon, Save, Hourglass, MailCheck, Undo2 } from "lucide-react-native";
 import type { Props } from "../routes";
-import { Action, Field, Label, Row, Sheet } from "../ui";
+import { Action, Field, Label, Sheet } from "../ui";
+import { PasswordField } from "../access/PasswordForm";
 import { api, checked, withIdentity } from "../services/supabase";
 import { useWorkspace, workspace } from "../services/workspace";
-import { EditableAvatar } from "./Avatar";
+import { ProfileAvatar } from "./ProfileHeader";
+import { SettingsGroup, SettingsRow, SettingsStatus } from "./SettingsGroup";
 import { maxPhotoBytes, photoTypes, type PhotoType, uploadProfilePhoto } from "./profilePhoto";
 
 export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">) {
@@ -22,7 +24,10 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
   const [busy, setBusy] = useState(false);
   const [showSources, setShowSources] = useState(false);
   const [error, setError] = useState("");
-  const changingEmail = email.trim() !== profile.email;
+  const [sent, setSent] = useState(false);
+  const changingEmail = email.trim() !== (profile.email ?? "");
+  const hasChanges = changingEmail || name.trim() !== profile.name || !!draft;
+  const validEmail = /^\S+@\S+\.\S+$/.test(email.trim());
   React.useEffect(
     () => () => {
       if (Platform.OS === "web" && draft?.uri.startsWith("blob:"))
@@ -71,7 +76,8 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
   }
   async function saveProfile() {
     const account = profile.mediaAccount;
-    if (!account || busy) return;
+    if (!account || busy || !hasChanges) return;
+    Keyboard.dismiss();
     setBusy(true);
     setError("");
     try {
@@ -81,7 +87,7 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
           throw Error("The active account changed.");
       };
       requireAccount();
-      if (email.trim() !== profile.email) {
+      if (changingEmail) {
         await withIdentity(profile.email!, current, code, async (client) => {
           checked(await client.auth.updateUser({ email: email.trim() }));
         });
@@ -111,43 +117,59 @@ export function EditProfile({ navigation }: Pick<Props<"Utility">, "navigation">
     } finally {
       setBusy(false);
     }
-    if (navigation.isFocused()) navigation.goBack();
-    if (email.trim() !== profile.email)
-      Alert.alert(
-        "Check your email",
-        "Follow the confirmation instructions sent to your email addresses.",
-      );
+    if (changingEmail) {
+      setCurrent("");
+      setCode("");
+      setSent(true);
+    } else if (navigation.isFocused()) navigation.goBack();
   }
-  return (
+  if (sent) return (
     <Sheet dense inline title="Edit profile" close={navigation.goBack}>
       <View style={{ gap: 18 }}>
-        <View style={{ alignItems: "center", gap: 12 }}>
-          <EditableAvatar name={name} uri={draft?.uri ?? profile.cloudAvatar ?? profile.avatar}
-            size={108} label="Change profile photo" disabled={busy} onPress={() => setShowSources(true)} />
-          <Label muted size={13} center>JPG, PNG or WebP up to 10 MB</Label>
+        <SettingsStatus icon={MailCheck} tone="positive" title="Check your email"
+          detail="Follow the confirmation instructions sent to your email addresses to finish the change." />
+        <Action primary icon={Check} title="Done" onPress={navigation.goBack} />
+      </View>
+    </Sheet>
+  );
+  return (
+    <Sheet dense inline title="Edit profile" dismissible={!busy} close={navigation.goBack}>
+      <View style={{ gap: 18, paddingHorizontal: 6 }}>
+        <View style={{ alignItems: "center", gap: 4 }}>
+          <ProfileAvatar name={name || profile.name} uri={draft?.uri ?? profile.cloudAvatar ?? profile.avatar}
+            label="Change profile photo" disabled={busy} onPress={() => { Keyboard.dismiss(); setShowSources(true); }} />
+          {draft ? <Action small plain icon={Undo2} title="Undo photo change" disabled={busy} onPress={() => setDraft(undefined)} />
+            : <Label muted size={13} center>Tap the photo to change it</Label>}
         </View>
-        <View style={{ gap: 12 }}>
-          <Field hint="Name" value={name} onChangeText={text => setName(text.slice(0, 50))} />
-          <Field hint="Email address" email value={email} onChangeText={setEmail} />
+        <View pointerEvents={busy ? "none" : "auto"} style={{ gap: 14 }}>
+          <Field variant="auth" hint="Display name" placeholder="Your name" autoComplete="name"
+            value={name} onChangeText={text => setName(text.slice(0, 50))} />
+          <Field variant="auth" hint="Email address" placeholder="Your email address" autoComplete="email"
+            email value={email} onChangeText={setEmail} />
           {changingEmail && <>
-            <Field hint="Current password" secret value={current} onChangeText={setCurrent} />
-            {profile.twoFactor && <Field hint="Authenticator code" otp value={code} onChangeText={setCode} />}
-            <Label muted size={13}>Confirm your new address using the verification email.</Label>
+            <Label muted size={13}>{validEmail ? "Confirm your identity to change your email address." : "Enter a valid email address."}</Label>
+            <PasswordField current hint="Current password" placeholder="Enter your current password" value={current} onChangeText={setCurrent} />
+            {profile.twoFactor && <Field variant="auth" hint="Authenticator code" placeholder="Enter your code" otp value={code} onChangeText={setCode} />}
           </>}
         </View>
-        {!!error && <Label>{error}</Label>}
-        <Action primary icon={busy ? Hourglass : Save} style={{ borderRadius: 11 }} title={busy ? "Please wait…" : "Save changes"} onPress={saveProfile}
-          disabled={busy || !name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim()) ||
+        {!!error && <View accessibilityLiveRegion="polite"><Label size={14} center>{error}</Label></View>}
+        <Action primary icon={busy ? Hourglass : Save} style={{ minHeight: 50 }} title={busy ? "Please wait…" : "Save changes"} onPress={saveProfile}
+          disabled={busy || !hasChanges || !name.trim() || !validEmail ||
             (changingEmail && (!current || (profile.twoFactor && !code.trim())))} />
       </View>
       {showSources && (
-        <Sheet dense title="Choose profile photo" close={() => setShowSources(false)}>
-          <Row title="Files" detail="Browse folders and downloads" icon={FolderOpen}
-            onPress={() => choosePhoto("files")} />
-          <Row title="Photos" detail="Choose from your photo library" icon={PhotoIcon}
-            onPress={() => choosePhoto("photos")} />
-          <Row title="Gallery" detail="Browse albums on your device" icon={Images}
-            onPress={() => choosePhoto("gallery")} />
+        <Sheet dense title="Choose profile photo" dismissible={!busy} close={() => setShowSources(false)}>
+          <View style={{ gap: 14, paddingTop: 10 }}>
+            <Label muted size={13}>JPG, PNG or WebP up to 10 MB</Label>
+            <SettingsGroup>
+              <SettingsRow title="Files" detail="Browse folders and downloads" icon={FolderOpen}
+                disabled={busy} onPress={() => choosePhoto("files")} />
+              <SettingsRow title="Photos" detail="Choose from your photo library" icon={PhotoIcon}
+                disabled={busy} onPress={() => choosePhoto("photos")} />
+              <SettingsRow title="Gallery" detail="Browse albums on your device" icon={Images}
+                disabled={busy} onPress={() => choosePhoto("gallery")} />
+            </SettingsGroup>
+          </View>
         </Sheet>
       )}
     </Sheet>

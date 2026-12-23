@@ -265,7 +265,7 @@ function Shell() {
                 headerShown: ![
                   "Trash", "Request account deletion", "Change password", "Edit profile", "Storage",
                   "Security", "Settings", "Automatic backup", "Notification preferences", "Notifications", "Help and support",
-                  "Privacy policy", "Terms", "Offline files", "Connected devices",
+                  "Privacy policy", "Terms", "Offline files", "Connected devices", "Login activity",
                 ].includes(route.params.page),
                 title:
                   (

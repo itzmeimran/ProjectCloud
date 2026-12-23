@@ -11,7 +11,7 @@ import { ExpandableRow, SettingsGroup } from "./SettingsGroup";
 
 const policies: Record<"Privacy policy" | "Terms", [LucideIcon, string, string][]> = {
   "Privacy policy": [
-    [UserRound, "Your account", `${brand} uses your email address, profile details and sign-in information to identify your account, protect access and display your profile. Supabase provides authentication and database services.`],
+    [UserRound, "Your account", `${brand} uses your email address, profile details and sign-in information to identify your account, protect access and display your profile. Login activity keeps up to 50 recorded sign-ins per account, including the session identifier, device platform and sign-in time. Supabase provides authentication and database services.`],
     [HardDrive, "Files and storage", "Uploaded files, names, sizes, dates and folder information are stored in the cloud so you can browse, preview and retrieve them. The app also keeps settings, transfer records, cached previews and offline files on your device."],
     [Smartphone, "Device permissions", "On first launch, Android may ask for notifications and access to photos and videos. Notifications can show transfer progress on your lock screen. You can decline either permission or change it later in Android settings. For other documents, you choose files or folders through the system picker."],
     [CloudUpload, "Automatic backup", "Granting media access does not start backup. When you enable it, the app checks accessible folders and uploads new media according to your Backup settings. This may include screenshots and images from messaging apps. You can restrict backup to the camera folder, exclude videos or turn backup off."],
