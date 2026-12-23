@@ -1,8 +1,8 @@
 import React from "react";
 import { Text, View } from "react-native";
 import { BrandMark } from "./BrandMark";
-import { Bell, ChevronLeft } from "lucide-react-native";
-import { Action, brand, fonts, layout, typeSize, useColors } from "./ui";
+import { Bell, ArrowLeft } from "lucide-react-native";
+import { Action, ButtonSurface, brand, fonts, layout, typeSize, useColors } from "./ui";
 
 export function BrandTitle() {
   const colors = useColors();
@@ -23,10 +23,19 @@ export function BrandHeader({ back, notifications, children, trailing }: {
   children?: React.ReactNode;
   trailing?: React.ReactNode;
 }) {
+  const colors = useColors();
   return (
-    <View style={[layout.row, { minHeight: 56, paddingHorizontal: back ? 12 : 20, gap: 6 }]}>
-      {back && <Action plain iconOnly title="Back" icon={ChevronLeft} onPress={back} />}
+    <View style={[layout.row, { minHeight: 56, paddingLeft: 20, paddingRight: 14, gap: 2 }]}>
       <View style={{ flex: 1 }}><BrandTitle /></View>
+      {back && (
+        <ButtonSurface accessibilityLabel="Back" onPress={back}
+          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+          <View style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center",
+            justifyContent: "center", backgroundColor: colors.tint }}>
+            <ArrowLeft size={17} color={colors.ink} strokeWidth={2} />
+          </View>
+        </ButtonSurface>
+      )}
       {children}
       {trailing ?? (notifications && <Action plain iconOnly title="Notifications" icon={Bell} onPress={notifications} />)}
     </View>
