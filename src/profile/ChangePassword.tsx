@@ -1,10 +1,9 @@
 import React, { useState } from "react";
-import { Alert } from "react-native";
 import { KeyRound } from "lucide-react-native";
 import type { Props } from "../routes";
 import { checked, withIdentity } from "../services/supabase";
 import { useWorkspace } from "../services/workspace";
-import { Action, Field, Label, Page, report } from "../ui";
+import { Action, Field, Label, Page, notify, report } from "../ui";
 import { ProfilePageFrame } from "./ProfilePage";
 import { PasswordField, PasswordHeader } from "../access/PasswordForm";
 
@@ -31,7 +30,7 @@ export function ChangePassword({ navigation }: Pick<Props<"Utility">, "navigatio
       setPassword("");
       setRepeat("");
       if (navigation.isFocused()) navigation.goBack();
-      Alert.alert("Password updated");
+      notify("Password updated");
     } catch (error) {
       report(error);
     } finally {

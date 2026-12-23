@@ -1,3 +1,5 @@
+import { FeedbackHost } from "./src/FeedbackHost";
+import { VideoHost } from "./src/media/FloatingVideo";
 import { useGalleryBackup } from "./src/services/galleryBackup";
 import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
 import { bindMediaSession } from "./src/media/session";
@@ -226,7 +228,11 @@ function Shell() {
           const params = workspaceRoute?.params;
           return (
             <View style={[styles.app, { backgroundColor: c.bg }]}>
-              <View style={styles.app}>{children}</View>
+              <View style={styles.app}>
+                {children}
+                {signed && <VideoHost key={mediaAccount} hidden={!!modal}
+                  expand={id => navigation.navigate("Preview", { id, kind: "video" })} />}
+              </View>
               {showTabs && (
                 <SafeAreaView edges={["left", "right", "bottom"]} pointerEvents={modal ? "none" : "auto"}>
                   <MusicBar />
@@ -289,6 +295,12 @@ function Shell() {
               component={Preview}
               options={({ route }) => ({
                 title: "File preview",
+                ...((route.params.kind === "image" || route.params.kind === "video") && {
+                  presentation: "transparentModal" as const,
+                  contentStyle: { backgroundColor: "transparent" },
+                  gestureEnabled: false,
+                  animation: "none" as const,
+                }),
                 headerShown: route.params.kind !== "image" && route.params.kind !== "video",
               })}
             />
@@ -340,6 +352,7 @@ function AppFrame() {
       <ConnectionBanner />
       <Shell />
       <MusicSession />
+      <FeedbackHost />
     </View>
   );
 }

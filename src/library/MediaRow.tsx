@@ -1,6 +1,8 @@
+import { SelectionMark } from "./GallerySelection";
+import { ThumbnailAnchor } from "../media/ThumbnailZoom";
 import React from "react";
 import { Animated, StyleSheet, View, type GestureResponderEvent } from "react-native";
-import { Check, Heart, Play } from "lucide-react-native";
+import { Heart, Play } from "lucide-react-native";
 import { FileIcon } from "./FileIcon";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { useWorkspace } from "../services/workspace";
@@ -73,11 +75,11 @@ export function MediaRow({
                 </View>
               )} />
           ) : icon}
+          {(file.kind === "image" || file.kind === "video") && <ThumbnailAnchor id={file.id} />}
           {compact && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: 1, borderColor: c.line }]} />}
-          {checked && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.accent + "59" }]} />}
-          {(checked || file.favorite) && (
-            <View pointerEvents="none" style={[styles.badge, { backgroundColor: checked ? c.accent : "#ffffffec" }]}>
-              {checked ? <Check size={14} strokeWidth={3} color="white" /> : <Heart size={12} color="#c82147" fill="#c82147" />}
+          {checked ? <SelectionMark /> : file.favorite && (
+            <View pointerEvents="none" style={[styles.badge, { backgroundColor: "#ffffffec" }]}>
+              <Heart size={12} color="#c82147" fill="#c82147" />
             </View>
           )}
         </ButtonSurface>

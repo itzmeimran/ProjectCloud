@@ -86,7 +86,7 @@ export function OfflineFilesScreen({ navigation, open }: Pick<Props<"Utility">, 
           </AnimatedEmptyState>
         ) : (
           <AnimatedEmptyState icon={WifiOff} title="No offline files yet"
-            detail="In Files, open a file’s three-dot menu and choose Download for offline use.">
+            detail="In Files, open a file’s three-dot menu and choose Download.">
             <Action small outline icon={Folder} title="Browse files" onPress={() => navigation.push("Workspace", { tab: "Files" })} />
           </AnimatedEmptyState>
         )}

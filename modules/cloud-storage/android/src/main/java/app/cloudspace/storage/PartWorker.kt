@@ -134,6 +134,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             }
             if (uploading && job.optBoolean("waitingSession") &&
                 !Transfers.checkpoint(c, id, job.put("waitingSession", false))) return Result.success()
+            job.remove("retryAt")
             job.remove("storageLimit")
             if (job.remove("storageRetry") != null && !Transfers.checkpoint(c,id,job)) return Result.success()
             Transfers.notifyProgress(c, id, generation, job.getLong("done"))
@@ -176,6 +177,8 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                     Transfers.next(c,id,saved.put("storageLimit",true),900L)
                     return Result.success()
                 }
+                if (runAttemptCount < 8)
+                    saved.put("retryAt", System.currentTimeMillis() + 10000L * (1L shl runAttemptCount))
                 Transfers.checkpoint(c,id,saved)
             }
             if (runAttemptCount<8 || job.getString("state")!="running") return Result.retry()

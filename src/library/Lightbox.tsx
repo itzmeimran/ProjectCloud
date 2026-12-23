@@ -1,17 +1,15 @@
+import { toggleFavorites } from "./favoriteSelection";
+import { MediaOverlay, MediaVisibility } from "../media/MediaChrome";
 import { useConfirmation } from "../ConfirmationSheet";
 import { supportsCloudPreview } from "../media/useRemoteOriginal";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
-import { FileIcon } from "./FileIcon";
 import { ImageStage } from "../media/ImageStage";
+import { MediaSlide } from "../media/MediaPager";
 import { manage } from "../services/library";
-import React, { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, View, Text, ScrollView, StatusBar } from "react-native";
+import React, { useState } from "react";
+import { ActivityIndicator, View, Text } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  X,
-  Ellipsis,
-  ChevronLeft,
-  ChevronRight,
   RotateCcw,
   Download,
   Share2,
@@ -21,302 +19,153 @@ import {
 import { type Entry } from "./model";
 import { picture } from "./media";
 import { workspace, useWorkspace } from "../services/workspace";
-import { ButtonSurface, Action, fonts, typeSize, report, layout } from "../ui";
-import { useReducedMotion } from "./StorageRain";
+import { ButtonSurface, Action, notify, report, layout } from "../ui";
 import { Controls } from "./Controls";
 import type { Props } from "../routes";
-const surface = "#222733";
 export function Lightbox({
   file,
   photos,
   navigation,
   sourceFailed,
   retrySource,
+  dismiss,
+  menu,
+  open,
 }: {
   file: Entry;
   photos: Entry[];
   navigation: Props<"Preview">["navigation"];
   sourceFailed: boolean;
   retrySource: () => void;
+  dismiss: () => void;
+  menu: "share" | "actions" | "info" | null;
+  open: (value: "share" | "actions" | null) => void;
 }) {
   const { confirm, confirmation } = useConfirmation();
   const account = useWorkspace((s) => s.mediaAccount);
-  const [visible, setVisible] = useState(false);
+  const [, setVisible] = React.useContext(MediaVisibility);
   const [rotation, setRotation] = useState({ id: file.id, turns: 0 });
   const turns = rotation.id === file.id ? rotation.turns : 0;
   const toggle = () => setVisible((v) => !v);
   const insets = useSafeAreaInsets();
-  const reduceMotion = useReducedMotion();
   const source = picture(file);
   const cloudPhoto = !!file.owner && !file.trashed && !file.deletionPending;
   const index = photos.findIndex((p) => p.id === file.id);
-  const [menu, open] = useState<"actions" | "share" | null>(null),
-    [toast, notify] = useState(""),
-    [width, measure] = useState(0);
-  const strip = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  useEffect(() => {
-    if (toast) {
-      const timer = setTimeout(() => notify(""), 1800);
-      return () => clearTimeout(timer);
-    }
-  }, [toast]);
-  useEffect(() => {
-    if (!width || !visible) return;
-    strip.current?.scrollTo({
-      x: Math.max(0, index * 50 + 22 - width / 2),
-      animated: !reduceMotion,
-    });
-  }, [index, width, visible, reduceMotion]);
-  function go(i: number) {
-    const next = photos[(i + photos.length) % photos.length];
-    if (next.id !== file.id) useWorkspace.setState({ preview: next });
-    if (next.id === file.id) return;
-    navigation.setParams({ id: next.id });
-    if (next.shared !== "with")
-      workspace.tag(next.id, { accessed: Date.now() }).catch(report);
-  }
   function queue() {
     navigation.navigate("Utility", { page: "Transfers" });
   }
   const ids = [file.id];
   return (
     <View style={{ flex: 1, backgroundColor: "#090a0c" }}>
-      <StatusBar hidden />
-      {source ? (
-        <ImageStage
-          key={file.id}
-          source={source}
-          turns={turns}
-          placeholder={account && file.owner && (
-            <GalleryThumbnail owner={account} file={photos[index] ?? file} edge={512} square contain icon={null} />
-          )}
-          name={file.name}
-          step={(n) => go(index + n)}
-          toggle={toggle}
-          reduceMotion={reduceMotion}
-          retrySource={file.uri?.includes(".privateMedia/") ? retrySource : undefined}
-        />
-      ) : (
-        <ButtonSurface
-          style={{ flex: 1, justifyContent: "center" }}
-          onPress={toggle}
-          accessibilityLabel="Toggle photo controls"
+      <MediaSlide>
+        {source ? (
+          <ImageStage
+            key={JSON.stringify([file.id, source, turns])}
+            source={source}
+            turns={turns}
+            placeholder={account && file.owner && (
+              <GalleryThumbnail owner={account} file={photos[index] ?? file} edge={512} square contain icon={null} />
+            )}
+            name={file.name}
+            toggle={toggle}
+            dismiss={dismiss}
+            retrySource={file.uri?.includes(".privateMedia/") ? retrySource : undefined}
+          />
+        ) : (
+          <ButtonSurface
+            style={{ flex: 1, justifyContent: "center" }}
+            onPress={toggle}
+            accessibilityLabel="Toggle photo controls"
+          >
+            {cloudPhoto && supportsCloudPreview && account && !sourceFailed ? (
+              <>
+                <GalleryThumbnail owner={account} file={file} edge={512} square contain icon={null} />
+                <ActivityIndicator style={{ position: "absolute", alignSelf: "center" }} accessibilityLabel="Loading photo" size="large" color="white" />
+              </>
+            ) : (
+              <View style={{ alignItems: "center", gap: 12, paddingHorizontal: 20 }}>
+                <Text style={{ color: "white", textAlign: "center" }}>
+                  {cloudPhoto && !supportsCloudPreview
+                    ? "Cloud photos need the ProjectCloud Android app. In Expo Go, try Swipe preview in Photos."
+                    : "Could not load this image."}
+                </Text>
+                {sourceFailed && <Action overlay icon={RotateCcw} title="Retry" onPress={retrySource} />}
+              </View>
+            )}
+          </ButtonSurface>
+        )}
+      </MediaSlide>
+      <MediaOverlay>
+        <View
+          style={{
+            position: "absolute",
+            bottom: 0,
+            left: 0,
+            right: 0,
+            paddingBottom: insets.bottom,
+            height: insets.bottom + (file.previewOnly ? 0 : 56),
+            justifyContent: "center",
+            backgroundColor: "rgba(10,12,16,0.78)",
+          }}
         >
-          {cloudPhoto && supportsCloudPreview && account && !sourceFailed ? (
-            <ActivityIndicator accessibilityLabel="Loading photo" size="large" color="white" />
-          ) : (
-            <View style={{ alignItems: "center", gap: 12, paddingHorizontal: 20 }}>
-              <Text style={{ color: "white", textAlign: "center" }}>
-                {cloudPhoto && !supportsCloudPreview
-                  ? "Open this photo in the CloudSpace Android development build or APK."
-                  : "Could not load this image."}
-              </Text>
-              {sourceFailed && <Action overlay icon={RotateCcw} title="Retry" onPress={retrySource} />}
-            </View>
-          )}
-        </ButtonSurface>
-      )}
-      {visible && (
-        <>
-          <View
+          {!file.previewOnly && <View
             style={[
               layout.row,
-              {
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                justifyContent: "space-between",
-                paddingHorizontal: 12,
-                paddingTop: insets.top,
-                backgroundColor: "rgba(10,12,16,0.78)",
-              },
+              { justifyContent: "space-around", paddingBottom: 4 },
             ]}
           >
             <Action
               overlay
+              plain
               iconOnly
-              title="Close photo"
-              icon={X}
-              onPress={() => navigation.goBack()}
+              title="Download"
+              icon={Download}
+              onPress={() =>
+                workspace
+                  .transfer("Download", [file])
+                  .then(queue)
+                  .catch(report)
+              }
             />
             <Action
               overlay
+              plain
               iconOnly
-              title="More actions"
-              icon={Ellipsis}
-              onPress={() => open("actions")}
+              title="Share"
+              icon={Share2}
+              onPress={() => open("share")}
             />
-          </View>
-          <View
-            style={{
-              position: "absolute",
-              bottom: 0,
-              left: 0,
-              right: 0,
-              paddingBottom: insets.bottom,
-              paddingTop: 6,
-              backgroundColor: "rgba(10,12,16,0.78)",
-            }}
-          >
-            {photos.length > 1 && (
-              <View
-                style={[
-                  layout.row,
-                  { gap: 8, paddingHorizontal: 12, height: 52 },
-                ]}
-              >
-                <Action
-                  overlay
-                  iconOnly
-                  title="Previous image"
-                  icon={ChevronLeft}
-                  onPress={() => go(index - 1)}
-                />
-                <ScrollView
-                  ref={strip}
-                  horizontal
-                  onLayout={(e) => measure(e.nativeEvent.layout.width)}
-                  showsHorizontalScrollIndicator={false}
-                  style={{ flex: 1 }}
-                  contentContainerStyle={{ gap: 6 }}
-                >
-                  {photos.map((p, i) => (
-                    <ButtonSurface
-                      key={p.id}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: index === i }}
-                      accessibilityLabel={"Preview " + p.name}
-                      onPress={() => go(i)}
-                      style={{
-                        height: 44,
-                        width: 44,
-                        backgroundColor: surface,
-                        overflow: "hidden",
-                        borderRadius: 6,
-                        borderWidth: 2,
-                        borderColor: i === index ? "#c8ceff" : "transparent",
-                      }}
-                    >
-                      {account && (
-                        <GalleryThumbnail
-                          owner={account}
-                          file={p}
-                          edge={128}
-                          icon={<FileIcon file={p} size={28} />}
-                        />
-                      )}
-                    </ButtonSurface>
-                  ))}
-                </ScrollView>
-                <Action
-                  overlay
-                  iconOnly
-                  title="Next image"
-                  icon={ChevronRight}
-                  onPress={() => go(index + 1)}
-                />
-              </View>
-            )}
-            <View
-              style={[
-                layout.row,
-                { justifyContent: "space-around", paddingBottom: 4 },
-              ]}
-            >
-              <Action
-                overlay
-                plain
-                iconOnly
-                title="Download"
-                icon={Download}
-                onPress={() =>
-                  workspace
-                    .transfer("Download", [file])
-                    .then(queue)
-                    .catch(report)
-                }
-              />
-              <Action
-                overlay
-                plain
-                iconOnly
-                title="Share"
-                icon={Share2}
-                onPress={() => open("share")}
-              />
-              <Action
-                overlay
-                plain
-                iconOnly
-                title={file.favorite ? "Remove favorite" : "Add to favorites"}
-                selected={file.favorite}
-                icon={Heart}
-                onPress={() =>
-                  manage({ type: "favorite", ids }, [file])
-                    .then(() => {
-                      useWorkspace.setState({
-                        preview: {
-                          ...(useWorkspace.getState().preview ?? file),
-                          favorite: !file.favorite,
-                        },
-                      });
-                      notify(
-                        file.favorite
-                          ? "Removed from favorites"
-                          : "Added to favorites",
-                      );
-                    })
-                    .catch(report)
-                }
-              />
-              <Action
-                overlay
-                plain
-                iconOnly
-                title="Move to Trash"
-                icon={Trash2}
-                onPress={() =>
-                  confirm("trash",
-                    "Move to Trash?",
-                    "You can restore this photo from Trash for 30 days before it is permanently deleted.",
-                    () =>
-                      manage({ type: "trash", ids }, [file])
-                        .then(() => navigation.goBack())
-                        .catch(report),
-                  )
-                }
-              />
-            </View>
-          </View>
-        </>
-      )}
-      {!!toast && (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 18,
-            right: 18,
-            bottom: 72,
-            backgroundColor: "#20293b",
-            padding: 13,
-            borderRadius: 12,
-          }}
-        >
-          <Text
-            accessibilityLiveRegion="polite"
-            style={{
-              textAlign: "center",
-              fontFamily: fonts.bold,
-              fontSize: typeSize(13),
-              color: "white",
-            }}
-          >
-            {toast}
-          </Text>
+            <Action
+              overlay
+              plain
+              iconOnly
+              title={file.favorite ? "Remove favorite" : "Add to favorites"}
+              selected={file.favorite}
+              icon={Heart}
+              onPress={() =>
+                toggleFavorites([file]).then(message => { if (message) notify(message); }).catch(report)
+              }
+            />
+            <Action
+              overlay
+              plain
+              iconOnly
+              title="Move to Trash"
+              icon={Trash2}
+              onPress={() =>
+                confirm("trash",
+                  "Move to Trash?",
+                  "You can restore this photo from Trash for 30 days before it is permanently deleted.",
+                  () =>
+                    manage({ type: "trash", ids }, [file])
+                      .then(() => navigation.goBack())
+                      .catch(report),
+                )
+              }
+            />
+          </View>}
         </View>
-      )}
+      </MediaOverlay>
       {menu && (
         <Controls
           rotatePhoto={() => setRotation({ id: file.id, turns: (turns + 1) % 4 })}

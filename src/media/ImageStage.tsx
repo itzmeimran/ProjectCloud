@@ -1,48 +1,39 @@
+import { useReducedMotion } from "../useMotionPreference";
+import { clampPan, doubleTapView, initialView, nearbyTaps, origin, type Point, type Size } from "./photoZoom";
+import { ReportMetadata } from "./MediaMetadata";
 import { RotateCcw } from "lucide-react-native";
 import React, { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Platform, View, StyleSheet, Text } from "react-native";
+import { Animated, Easing, Platform, ActivityIndicator, View, StyleSheet, Text } from "react-native";
 import type { ImageSourcePropType, GestureResponderEvent } from "react-native";
 import { Action, ButtonSurface } from "../ui";
 
-type Point = { x: number; y: number };
-type Size = { width: number; height: number };
-const origin = { x: 0, y: 0 };
-const initialView = { scale: 1, offset: origin };
-function clampPan(offset: Point, scale: number, frame: Size, image: Size) {
-  const fit = Math.min(frame.width / image.width, frame.height / image.height);
-  function axis(value: number, pixels: number, viewport: number) {
-    const limit = Math.max(0, (pixels * fit * scale - viewport) / 2);
-    return Math.min(limit, Math.max(-limit, value));
-  }
-  return {
-    x: axis(offset.x, image.width, frame.width),
-    y: axis(offset.y, image.height, frame.height),
-  };
-}
 export function ImageStage({
   source,
   toggle,
-  reduceMotion,
+  dismiss,
   turns = 0,
   placeholder,
   name,
-  step,
   retrySource,
 }: {
   source: ImageSourcePropType;
   toggle?: () => void;
-  reduceMotion?: boolean;
+  dismiss?: () => void;
   turns?: number;
   placeholder?: React.ReactNode;
   name: string;
-  step: (n: number) => void;
   retrySource?: () => void;
 }) {
-  const frame = useRef({ width: 1, height: 1 });
+  const [frame, setFrame] = useState({ width: 1, height: 1 });
   const dimensions = useRef<Size | undefined>(undefined);
   const [error, setError] = useState(false),
     [attempt, retry] = useState(0);
-  const [view, renderView] = useState(initialView);
+  const reduced = useReducedMotion();
+  const [view] = useState(() => ({
+    x: new Animated.Value(0), y: new Animated.Value(0), scale: new Animated.Value(1),
+  }));
+  const animation = useRef<Animated.CompositeAnimation | null>(null);
+  const lastTap = useRef(origin);
   const current = useRef(initialView);
   const gesture = useRef({
     start: origin,
@@ -51,41 +42,60 @@ export function ImageStage({
     pinched: false,
     moved: false,
   });
+  const pinchStart = useRef(0);
+  const pinchRatio = useRef(1);
   const tap = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const opacity = useRef(new Animated.Value(1)).current;
+  function imageSize() {
+    const image = dimensions.current ?? frame;
+    return turns % 2 ? { width: image.height, height: image.width } : image;
+  }
+
   function update(scale: number, offset: Point) {
-    const image = dimensions.current ?? frame.current;
-    current.current = {
-      scale,
-      offset: clampPan(
-        offset,
-        scale,
-        frame.current,
-        turns % 2 ? { width: image.height, height: image.width } : image,
-      ),
-    };
-    renderView(current.current);
+    animation.current?.stop();
+    const bounded = clampPan(offset, scale, frame, imageSize());
+    current.current = { scale, offset: bounded };
+    view.x.setValue(bounded.x);
+    view.y.setValue(bounded.y);
+    view.scale.setValue(scale);
+  }
+
+  function zoom(point: Point) {
+    const next = doubleTapView(current.current.scale, point, frame, imageSize());
+    if (reduced) return update(next.scale, next.offset);
+    animation.current?.stop();
+    current.current = next;
+    const timing = (value: Animated.Value, toValue: number) => Animated.timing(value, {
+      toValue, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== "web",
+    });
+    const motion = Animated.parallel([
+      timing(view.x, next.offset.x), timing(view.y, next.offset.y), timing(view.scale, next.scale),
+    ]);
+    animation.current = motion;
+    motion.start(() => { if (animation.current === motion) animation.current = null; });
   }
   const sourceKey = JSON.stringify(source);
   const loadKey = sourceKey + ":" + attempt;
   const [loaded, setLoaded] = useState("");
+  const report = React.useContext(ReportMetadata);
+  const active = !!toggle;
   useEffect(() => {
-    current.current = initialView;
-    renderView(initialView);
-    dimensions.current = undefined;
-    setError(false);
-    return () => {
-      clearTimeout(tap.current);
-      tap.current = undefined;
-      opacity.stopAnimation();
-    };
-  }, [sourceKey, opacity]);
-  useEffect(() => {
-    current.current = initialView;
-    renderView(initialView);
-  }, [turns]);
+    if (active && loaded === loadKey && dimensions.current) {
+      const { width, height } = dimensions.current;
+      report({ width, height });
+    }
+  }, [active, loaded, loadKey, report]);
+  function cancelTap() {
+    clearTimeout(tap.current);
+    tap.current = undefined;
+  }
+  useEffect(() => () => {
+    cancelTap();
+    animation.current?.stop();
+  }, [active]);
   function begin(e: GestureResponderEvent) {
     const { pageX: x, pageY: y } = e.nativeEvent;
+    pinchStart.current = 0;
+    pinchRatio.current = 1;
     gesture.current = {
       start: { x, y },
       last: { x, y },
@@ -98,18 +108,24 @@ export function ImageStage({
     const [a, b] = e.nativeEvent.touches;
     if (!a) return;
     const g = gesture.current;
+    if (animation.current && !b && Math.hypot(a.pageX - g.start.x, a.pageY - g.start.y) < 10) return;
     const { scale, offset } = current.current;
     const point = b
       ? { x: (a.pageX + b.pageX) / 2, y: (a.pageY + b.pageY) / 2 }
       : { x: a.pageX, y: a.pageY };
     if (b) {
       const distance = Math.hypot(b.pageX - a.pageX, b.pageY - a.pageY);
-      if (g.distance > 0) {
+      if (!g.distance && !pinchStart.current && scale === 1 && dismiss) pinchStart.current = distance;
+      if (scale > 1) pinchStart.current = 0;
+      if (pinchStart.current) pinchRatio.current = distance / pinchStart.current;
+      if (pinchStart.current && distance < pinchStart.current) {
+        if (!reduced) view.scale.setValue(Math.max(0.7, distance / pinchStart.current));
+      } else if (g.distance > 0) {
         const next = Math.max(1, Math.min(5, (scale * distance) / g.distance));
         const ratio = next / scale;
         // Touch locations are relative to the stationary gesture surface.
-        const x = (a.locationX + b.locationX - frame.current.width) / 2;
-        const y = (a.locationY + b.locationY - frame.current.height) / 2;
+        const x = (a.locationX + b.locationX - frame.width) / 2;
+        const y = (a.locationY + b.locationY - frame.height) / 2;
         update(next, {
           x: x + (offset.x - x + point.x - g.last.x) * ratio,
           y: y + (offset.y - y + point.y - g.last.y) * ratio,
@@ -132,34 +148,30 @@ export function ImageStage({
       Math.hypot(point.x - g.start.x, point.y - g.start.y) > 10
     ) {
       g.moved = true;
-      clearTimeout(tap.current);
-      tap.current = undefined;
+      cancelTap();
     }
   }
   function finish(e: GestureResponderEvent) {
     const g = gesture.current;
-    if (g.pinched) return;
-    const dx = e.nativeEvent.pageX - g.start.x;
-    const dy = e.nativeEvent.pageY - g.start.y;
-    if (
-      current.current.scale === 1 &&
-      Math.abs(dx) > 60 &&
-      Math.abs(dx) > Math.abs(dy)
-    ) {
-      step(dx < 0 ? 1 : -1);
+    if (g.pinched) {
+      if (pinchStart.current && current.current.scale === 1) {
+        if (pinchRatio.current <= 0.7 && dismiss) dismiss();
+        else Animated.timing(view.scale, { toValue: 1, duration: reduced ? 0 : 165,
+          useNativeDriver: Platform.OS !== "web" }).start();
+      }
       return;
     }
+    if (e.nativeEvent.touches.length) return;
+    const dx = e.nativeEvent.pageX - g.start.x;
+    const dy = e.nativeEvent.pageY - g.start.y;
     if (g.moved || Math.hypot(dx, dy) > 12) return;
-    if (tap.current !== undefined) {
-      clearTimeout(tap.current);
-      tap.current = undefined;
-      if (current.current.scale > 1) update(1, origin);
-      else
-        update(2, {
-          x: frame.current.width / 2 - e.nativeEvent.locationX,
-          y: frame.current.height / 2 - e.nativeEvent.locationY,
-        });
+    const point = { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY };
+    const double = tap.current !== undefined && nearbyTaps(lastTap.current, point);
+    cancelTap();
+    if (double) {
+      zoom(point);
     } else {
+      lastTap.current = point;
       tap.current = setTimeout(() => {
         tap.current = undefined;
         toggle?.();
@@ -204,14 +216,21 @@ export function ImageStage({
       <View
         style={{ flex: 1, overflow: "hidden" }}
         onLayout={(e) => {
-          frame.current = e.nativeEvent.layout;
-          update(current.current.scale, current.current.offset);
+          setFrame(e.nativeEvent.layout);
+          update(1, origin);
         }}
         onStartShouldSetResponder={() => !error}
         onResponderGrant={begin}
+        onResponderStart={event => {
+          if (event.nativeEvent.touches.length > 1) {
+            gesture.current.pinched = true;
+            cancelTap();
+          }
+        }}
         onResponderMove={move}
         onResponderRelease={finish}
-        onResponderTerminationRequest={() => false}
+        onResponderTerminationRequest={() => current.current.scale === 1 && !gesture.current.pinched}
+        onResponderTerminate={() => { cancelTap(); if (pinchStart.current) view.scale.setValue(current.current.scale); }}
       >
         {error ? (
           failure
@@ -219,6 +238,7 @@ export function ImageStage({
           <View pointerEvents="none" style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
             {loaded !== loadKey && placeholder && <View style={StyleSheet.absoluteFill}>{placeholder}</View>}
             <Animated.Image
+              fadeDuration={0}
               key={loadKey}
               accessibilityLabel={name}
               source={source}
@@ -227,24 +247,16 @@ export function ImageStage({
                 const image = e.nativeEvent.source;
                 if (image?.width > 0 && image.height > 0)
                   dimensions.current = image;
-                if (reduceMotion) return;
-                opacity.setValue(0);
-                Animated.timing(opacity, {
-                  toValue: 1,
-                  duration: 180,
-                  useNativeDriver: Platform.OS !== "web",
-                }).start();
               }}
               resizeMethod="resize"
               resizeMode="contain"
               onError={() => setError(true)}
               style={{
-                opacity,
-                width: turns % 2 ? frame.current.height : "100%",
-                height: turns % 2 ? frame.current.width : "100%",
+                width: turns % 2 ? frame.height : "100%",
+                height: turns % 2 ? frame.width : "100%",
                 transform: [
-                  { translateX: view.offset.x },
-                  { translateY: view.offset.y },
+                  { translateX: view.x },
+                  { translateY: view.y },
                   { scale: view.scale },
                   { rotate: `${turns * 90}deg` },
                 ],

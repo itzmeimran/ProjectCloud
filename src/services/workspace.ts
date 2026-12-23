@@ -29,6 +29,8 @@ export const networkWaitLabels = {
   limit: "Cloud service limit reached · Retrying every 15 minutes",
 };
 export interface Transfer {
+  priorityAt?: number;
+  retryAt?: number;
   alreadyBackedUp?: boolean;
   hasSnapshot?: boolean;
   hasDigest?: boolean;

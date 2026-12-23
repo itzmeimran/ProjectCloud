@@ -1,15 +1,25 @@
+import { Slideshow } from "../media/Slideshow";
+import { PlaybackOptions } from "../media/PlaybackOptions";
+import { minimizeVideo, retryVideo } from "../media/videoState";
+import { useFullscreenVideo } from "../media/videoSession";
+import { FullVideo } from "../media/FloatingVideo";
+import { MediaMetadataProvider } from "../media/MediaMetadata";
+import { MediaFilmstrip } from "../media/MediaFilmstrip";
 import { useConfirmation } from "../ConfirmationSheet";
 import { useSharedPreview } from "../media/useSharedPreview";
 import { useRemoteOriginal } from "../media/useRemoteOriginal";
 import { useLocalOriginal } from "../media/useLocalOriginal";
 import { manage } from "../services/library";
 import { Lightbox } from "./Lightbox";
+import { MediaPager } from "../media/MediaPager";
 import React, { useLayoutEffect, useState } from "react";
-import { VideoHeader, VideoMessage } from "../media/VideoControls";
+import { toggleFavorites } from "./favoriteSelection";
+import { MediaChrome, MediaOverlay } from "../media/MediaChrome";
+import { MediaHeader, VideoMessage } from "../media/VideoControls";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FileIcon } from "./FileIcon";
 import { LibraryTabs } from "./LibraryTabs";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { ScrollView, StatusBar, StyleSheet, View } from "react-native";
 import { LocalPlayer } from "../media/LocalPlayer";
 import { nativeMedia } from "../media/native";
 import {
@@ -41,17 +51,20 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         : (neighbors?.find((x) => x.id === route.params.id) ??
           live.find((x) => x.id === route.params.id));
   const [reload, setReload] = useState({ id: route.params.id, attempt: 0 });
+  const [slideshow, setSlideshow] = useState(false);
   const attempt = reload.id === route.params.id ? reload.attempt : 0;
-  const shared = useSharedPreview(selected, attempt);
-  const { file: f, failed: sourceFailed, discard } = useRemoteOriginal(
+  const video = useFullscreenVideo(selected);
+  const shared = useSharedPreview(selected?.kind === "video" ? undefined : selected, attempt);
+  const { file: resolved, failed: sourceFailed, discard } = useRemoteOriginal(
     useLocalOriginal(shared.file),
     attempt,
   );
+  const f = selected?.kind === "video" ? selected : resolved;
   const retrySource = () => {
     discard();
     setReload({ id: route.params.id, attempt: attempt + 1 });
   };
-  const [menu, setMenu] = useState<"actions" | "share" | null>(null);
+  const [menu, setMenu] = useState<"actions" | "share" | "info" | null>(null);
   const document = !!f && (f.kind === "document" || isPdf(f));
   const pdf = !!f && isPdf(f);
   const inAppPdf = pdf && !!nativeMedia?.pdfPage;
@@ -75,7 +88,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
   if (!f && route.params.kind === "video")
     return (
       <VideoMessage
-        header={<VideoHeader name={selected?.name ?? "Video"} close={navigation.goBack} />}
+        header={<MediaHeader name={selected?.name ?? "Video"} close={navigation.goBack} />}
         loading={shared.pending}
         message="Video unavailable."
         retry={!shared.pending && selected?.shared === "with" ? retrySource : undefined}
@@ -93,17 +106,6 @@ export function Preview({ route, navigation }: Props<"Preview">) {
         />
       </Page>
     );
-  if (f.kind === "image")
-    return (
-      <Lightbox
-        file={f}
-        photos={neighbors?.some((x) => x.id === f.id) ? neighbors : [f]}
-        navigation={navigation}
-        sourceFailed={sourceFailed}
-        retrySource={retrySource}
-      />
-    );
-
   const download = () => workspace.transfer("Download", [f])
     .then(() => navigation.navigate("Utility", { page: "Transfers" }))
     .catch(report);
@@ -122,17 +124,57 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     />
   );
 
-  if (f.kind === "video") {
-    const header = <VideoHeader name={f.name} close={navigation.goBack} more={() => setMenu("actions")} />;
+  if (f.kind === "video" || f.kind === "image") {
+    const items = neighbors?.some(item => item.id === f.id) ? neighbors : [f];
+    const index = items.findIndex(item => item.id === f.id);
     return (
-      <View style={{ flex: 1, backgroundColor: "#090B10" }}>
-        {sourceFailed ? (
-          <VideoMessage header={header} message="Could not open the video stream." retry={retrySource} />
-        ) : (
-          <LocalPlayer key={f.id} file={f} header={header} />
-        )}
-        {actions}
-      </View>
+      <MediaChrome>
+        <StatusBar hidden />
+        <MediaMetadataProvider id={f.id}>
+          <MediaPager details={() => setMenu("info")} dismiss={navigation.goBack} items={items} index={index} select={next => {
+            useWorkspace.setState({ preview: next });
+            navigation.setParams({ id: next.id, kind: next.kind });
+            if (!next.previewOnly && next.shared !== "with")
+              workspace.tag(next.id, { accessed: Date.now() }).catch(report);
+          }}>
+            {pager => (
+              <>
+                {f.kind === "image" ? (
+                  <View style={{ flex: 1 }} onTouchStart={slideshow ? () => setSlideshow(false) : undefined}>
+                    <Lightbox file={f} photos={items} navigation={navigation} sourceFailed={sourceFailed}
+                      retrySource={retrySource} dismiss={pager.requestClose} menu={menu} open={setMenu} />
+                  </View>
+                ) : (
+                  <View style={{ flex: 1, backgroundColor: "#090B10" }}>
+                    {video.failed ? <VideoMessage header={null} message="Could not open this video." retry={retryVideo} />
+                      : video.floating ? null : video.player ? <FullVideo player={video.player} />
+                      : <VideoMessage header={null} loading message="Opening video" />}
+                    {actions}
+                  </View>
+                )}
+                {items.length > 1 && (
+                  <MediaOverlay>
+                    <MediaFilmstrip items={items} index={pager.highlight ?? index}
+                      pager={slideshow ? { ...pager, go: i => { setSlideshow(false); pager.go(i); } } : pager} />
+                  </MediaOverlay>
+                )}
+                <MediaOverlay>
+                  <SafeAreaView edges={["top", "left", "right"]} style={styles.mediaHeader}>
+                    <MediaHeader name={f.name} close={pager.requestClose}
+                      options={f.kind === "image"
+                        ? <Slideshow files={items} index={index} go={pager.go} playing={slideshow}
+                            play={setSlideshow} blocked={!!menu || sourceFailed} />
+                        : video.player && !video.failed ? <PlaybackOptions player={video.player} /> : undefined}
+                      minimize={video.player && !video.failed && selected
+                        ? () => minimizeVideo(selected, items, navigation.goBack) : undefined}
+                      more={f.previewOnly || (f.kind === "video" && f.shared === "with" && !video.player) ? undefined : () => setMenu("actions")} />
+                  </SafeAreaView>
+                </MediaOverlay>
+              </>
+            )}
+          </MediaPager>
+        </MediaMetadataProvider>
+      </MediaChrome>
     );
   }
 
@@ -224,13 +266,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
             title={f.favorite ? "Unfavorite" : "Favorite"}
             icon={Heart}
             onPress={() =>
-              manage({ type: "favorite", ids: [f.id] }, [f])
-                .then(() =>
-                  useWorkspace.setState({
-                    preview: { ...(selected ?? f), favorite: !f.favorite },
-                  }),
-                )
-                .catch(report)
+              toggleFavorites([f]).catch(report)
             }
           />
           {f.shared !== "with" && (
@@ -276,6 +312,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
 }
 
 const styles = StyleSheet.create({
+  mediaHeader: { position: "absolute", top: 0, left: 0, right: 0, backgroundColor: "rgba(9,11,16,0.64)" },
   reader: { flex: 1 },
   documentContent: { flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 8, padding: 24 },
   excerpt: { width: "100%", maxWidth: 680, borderWidth: 1, borderRadius: 12, padding: 18 },

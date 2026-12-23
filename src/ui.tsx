@@ -2,7 +2,6 @@ import React, { ReactNode } from "react";
 import * as Haptics from "expo-haptics";
 import { fonts } from "./fonts";
 import {
-  Alert,
   Animated,
   Easing,
   StyleSheet,
@@ -422,10 +421,12 @@ export function Sheet({
   dense = false,
   inline = false,
   title,
+  header,
   close,
   children,
 }: {
   title: string;
+  header?: ReactNode;
   dense?: boolean;
   inline?: boolean;
   dismissible?: boolean;
@@ -511,7 +512,8 @@ export function Sheet({
               layout.row,
               {
                 marginHorizontal: 16,
-                paddingLeft: 8,
+                paddingLeft: header ? 0 : 8,
+                paddingVertical: header ? 12 : 0,
                 minHeight: 50,
                 borderBottomWidth: 1,
                 borderColor: c.line,
@@ -519,9 +521,9 @@ export function Sheet({
             ]}
           >
             <View style={{ flex: 1 }}>
-              <Label size={18} lines={1} strong>
+              {header ?? <Label size={18} lines={1} strong>
                 {title}
-              </Label>
+              </Label>}
             </View>
             <Action plain title="Close" icon={X} iconOnly disabled={!dismissible} onPress={dismiss} />
           </View>
@@ -553,16 +555,7 @@ export function Sheet({
     </Modal>
   );
 }
-export function report(error: unknown) {
-  if (Platform.OS === "web") {
-    window.alert(error instanceof Error ? error.message : "Unable to finish");
-    return;
-  }
-  Alert.alert(
-    "Unable to finish",
-    error instanceof Error ? error.message : "Please try again.",
-  );
-}
+export { notify, report } from "./feedback";
 
 export function MenuItem({
   title,

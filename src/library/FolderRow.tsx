@@ -1,3 +1,4 @@
+import { ThumbnailAnchor } from "../media/ThumbnailZoom";
 import React from "react";
 import { StyleSheet, View } from "react-native";
 import { Check, Ellipsis, Heart, Play } from "lucide-react-native";
@@ -73,6 +74,7 @@ export function FolderRow({
                 </View>
               )} />
           ) : icon}
+          {(file.kind === "image" || file.kind === "video") && <ThumbnailAnchor id={file.id} />}
           {file.favorite && !list && <View style={styles.favorite}>
             <Heart size={12} color="#c82147" fill="#c82147" />
           </View>}

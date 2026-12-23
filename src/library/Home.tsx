@@ -1,3 +1,4 @@
+import { FileSkeleton } from "./FileSkeleton";
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { ArrowRight, ArrowUpDown, FolderPlus, Image as PhotoIcon, ScanLine, Search } from "lucide-react-native";
@@ -13,6 +14,7 @@ import { useHomeStorage } from "../services/library";
 
 export type AddMode = "add" | "folder" | "gallery" | "scan";
 interface Props {
+  loading: boolean;
   focused: boolean;
   recentFiles: Entry[];
   favoriteFiles: Entry[];
@@ -27,6 +29,7 @@ interface Props {
   transfers: () => void;
 }
 export function Home({
+  loading,
   focused,
   recentFiles,
   favoriteFiles,
@@ -99,6 +102,10 @@ export function Home({
         : row(group.items[0]),
     );
   }
+  const events = [
+    ...recentFiles.filter(f => f.accessed).map(file => ({ file, type: "Opened", when: file.accessed! })),
+    ...recentUploads.filter(f => f.created).map(file => ({ file, type: "Added", when: file.created! })),
+  ].sort((a, b) => b.when - a.when).slice(0, 4);
   const quick = [
     { title: "Transfer", mode: "transfer", icon: ArrowUpDown },
     { title: "New folder", mode: "folder", icon: FolderPlus },
@@ -128,8 +135,28 @@ export function Home({
         ))}
       </View>
       {focused && <LatestUpload open={transfers} />}
-      {section("Recently opened", recent)}
-      {preview(recentFiles)}
+      {section("Recent activity", recent)}
+      {loading && !events.length ? <FileSkeleton rows={3} /> : events.length ? (
+        <View style={{ backgroundColor: c.card, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 6 }}>
+          {events.map(({ file, when, type }, index) => (
+            <ButtonSurface key={type + file.id} style={[layout.row, { paddingVertical: 10 }]} onPress={() => open(file)}>
+              <View style={{ width: 12, alignItems: "center" }}>
+                {index > 0 && <View style={{ position: "absolute", bottom: 9, width: 1, height: 26, backgroundColor: c.line }} />}
+                <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: type === "Opened" ? c.accent : c.muted }} />
+                {index < events.length - 1 && <View style={{ position: "absolute", top: 9, width: 1, height: 26, backgroundColor: c.line }} />}
+              </View>
+              <FileIcon file={file} size={32} />
+              <View style={{ flex: 1, gap: 3 }}>
+                <Label strong size={13} lines={1}>{file.name}</Label>
+                <Label muted size={12}>{type} · {new Date(when).toLocaleString(undefined, {
+                  month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+                })}</Label>
+              </View>
+              <ArrowRight size={15} color={c.muted} />
+            </ButtonSurface>
+          ))}
+        </View>
+      ) : recentFiles.length ? preview(recentFiles) : <Label muted size={13}>Open a file to see your activity here.</Label>}
       {favoriteFiles.length > 0 && (
         <>
           {section("Favorites", favorites)}
@@ -137,7 +164,7 @@ export function Home({
         </>
       )}
       {section("Recent uploads", uploads)}
-      {preview(recentUploads)}
+      {loading && !recentUploads.length ? <FileSkeleton rows={2} /> : preview(recentUploads)}
     </View>
   );
 }

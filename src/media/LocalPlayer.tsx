@@ -59,24 +59,26 @@ function setPlayerValue(player: VideoPlayer, key: "currentTime" | "playbackRate"
   player[key] = value;
 }
 
-function Playback({
+export function Playback({
+  renderVideo,
   file,
   source,
   retry,
   onStall,
   header,
 }: {
+  renderVideo?: (player: VideoPlayer, error: boolean) => React.ReactElement;
   file: Entry;
   source: NonNullable<ReturnType<typeof playback>>;
   retry: () => void;
   onStall: () => void;
   header?: React.ReactNode;
 }) {
-  const account = useWorkspace((s) => s.mediaAccount);
+  const account = useWorkspace((s) => file.previewOnly ? undefined : s.mediaAccount);
   const identity = JSON.stringify([account, file.id, file.modified]);
   const remoteVideo = file.kind === "video" && !!file.uri?.includes(".privateMedia/");
   const player = useVideoPlayer(source, (p) => {
-    p.timeUpdateEventInterval = 1;
+    p.timeUpdateEventInterval = file.kind === "video" ? 0.25 : 1;
     p.bufferOptions = {
       preferredForwardBufferDuration: file.kind === "audio" ? 30 : remoteVideo ? 20 : 12,
       minBufferForPlayback: remoteVideo ? 1 : 2,
@@ -127,6 +129,7 @@ function Playback({
   }, [account, identity, player]);
   const [speed, setSpeed] = useState(1),
     [volume, setVolume] = useState(1);
+  if (renderVideo) return renderVideo(player, status === "error");
   if (file.kind === "video")
     return status === "error"
       ? <VideoMessage header={header} message="Could not play this video." retry={retry} />

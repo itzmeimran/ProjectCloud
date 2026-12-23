@@ -86,10 +86,12 @@ class PartTransport(private val context: android.content.Context) {
         }
     }
 
-    private fun progressStream(body: OutputStream, frame: EncryptedPart, progress: (Long) -> Unit) =
+    private fun progressStream(body: OutputStream, frame: EncryptedPart, account: String, progress: (Long) -> Unit) =
         object : FilterOutputStream(body) {
+            private val network = UploadNetworks.route(context, route)
             private var written = 0L
             private fun advance(count: Int) {
+                UploadNetworks.traffic.record(account, network, count, SystemClock.elapsedRealtime())
                 written += count
                 progress(frame.offset + written * frame.length / frame.storedLength)
             }
@@ -124,7 +126,7 @@ class PartTransport(private val context: android.content.Context) {
                 fd.createInputStream().use { input ->
                     require(fd.length < 0 || fd.length == spec.total)
                     input.channel.position(fd.startOffset + frame.offset)
-                    frame.encrypt(input, progressStream(request.outputStream, frame, report))
+                    frame.encrypt(input, progressStream(request.outputStream, frame, spec.owner, report))
                 }
             }
             check(request.responseCode == 200) { "Part upload failed (${request.responseCode})" }
@@ -151,7 +153,7 @@ class PartTransport(private val context: android.content.Context) {
                 put.requestMethod = "PUT"
                 put.doOutput = true
                 put.setFixedLengthStreamingMode(output.storedLength)
-                input.reencrypt(get.inputStream, output, progressStream(put.outputStream, output, report))
+                input.reencrypt(get.inputStream, output, progressStream(put.outputStream, output, to.owner, report))
                 check(put.responseCode == 200 && put.getHeaderField("ETag") != null)
             }
         } finally {

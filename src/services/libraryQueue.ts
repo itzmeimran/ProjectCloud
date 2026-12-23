@@ -20,6 +20,8 @@ export interface UploadProgress {
   speed: number;
 }
 export interface QueueStatus {
+  priorityAt?: number;
+  retryAt?: number;
   alreadyBackedUp?: boolean;
   finishedAt?: number;
   localInput?: string;
@@ -48,7 +50,30 @@ export interface QueueStatus {
   done: number;
   speed?: number;
 }
+export interface UploadActivity {
+  sharedSeconds: number;
+  wifi: number;
+  mobile: number;
+  other: number;
+  photos: number;
+  photoLimit: number;
+  others: number;
+  otherLimit: number;
+}
+
+export async function prioritizeUpload(account: string, id: string) {
+  const engine = optionalQueue();
+  if (!engine?.prioritizeUpload) throw Error("Update the Android app to change upload priority.");
+  return engine.prioritizeUpload(account, id);
+}
+
+export function readUploadActivity(account: string) {
+  return optionalQueue()?.uploadActivity?.(account);
+}
+
 interface NativeQueue {
+  prioritizeUpload?(account: string, id: string): Promise<number>;
+  uploadActivity?(account: string): Promise<UploadActivity>;
   publicDownloads?: boolean;
   createDownloadFolder?(account: string, path: string): Promise<void>;
   beginSelection?(account: string, rows: string): Promise<string>;
@@ -371,6 +396,8 @@ function fromNative(job: Transfer, s: QueueStatus, restoring = false): Transfer 
       : s.state === "failed" && s.sourceUnavailable
       ? "Android couldn’t open the original file. Choose the originals above to recover failed uploads."
       : undefined,
+    priorityAt: s.queued ? s.priorityAt : undefined,
+    retryAt: s.state === "running" && !s.queued ? s.retryAt : undefined,
     speed: s.verifying || s.queued || s.waitingFor ? 0 : s.speed,
     waitingFor: s.state !== "running" ? undefined :
       s.queued || s.waitingFor === "charging" ? "queue" : s.waitingFor,
@@ -386,6 +413,7 @@ function fromNative(job: Transfer, s: QueueStatus, restoring = false): Transfer 
   // Preserve identity for unchanged snapshots so an idle queue costs no render or disk write.
   if (next.status === job.status && next.progress === job.progress && next.speed === job.speed &&
       next.transferredBytes === job.transferredBytes && next.generation === job.generation &&
+      next.priorityAt === job.priorityAt && next.retryAt === job.retryAt &&
       next.uploadedAt === job.uploadedAt && next.finishedAt === job.finishedAt &&
       next.session === job.session && next.selection === job.selection && next.batchPaused === job.batchPaused &&
       next.hasSnapshot === job.hasSnapshot && next.hasDigest === job.hasDigest && next.file.parent === job.file.parent &&

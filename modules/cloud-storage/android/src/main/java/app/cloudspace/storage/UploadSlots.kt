@@ -4,8 +4,8 @@ package app.cloudspace.storage
 // Transfers monitor. A file being verified no longer occupies an upload slot.
 internal class UploadSlots {
     companion object {
-        // Leave WorkManager capacity for verification, retries and other work.
-        const val PHOTO_LIMIT = 4
+        // Admission ceilings. Android may schedule fewer workers at a time.
+        const val PHOTO_LIMIT = 20
         const val OTHER_LIMIT = 2
     }
 
@@ -24,6 +24,8 @@ internal class UploadSlots {
         if (running) downloads[id] = version else downloads.remove(id)
     }
     fun hasDownload(id: String, version: String) = downloads[id] == version
+    val photoCount get() = photos.active.size
+    val otherCount get() = others.active.size
     val active get() = photos.active.size + others.active.size
     val queued get() = photos.waiting.size + others.waiting.size
     val verifying get() = checking.size
@@ -36,6 +38,15 @@ internal class UploadSlots {
         if (running && verifying) checking.add(id) else checking.remove(id)
         if (running && !verifying && waiting) lane.waiting.add(id) else lane.waiting.remove(id)
         if (running && !verifying && !waiting) lane.active.add(id) else lane.active.remove(id)
+    }
+
+    fun promote(id: String) {
+        val lane = if (id in photos.waiting) photos else others
+        if (!lane.waiting.remove(id)) return
+        val rest = lane.waiting.toList()
+        lane.waiting.clear()
+        lane.waiting.add(id)
+        lane.waiting.addAll(rest)
     }
 
     fun waitingIds() = photos.waiting.toList() + others.waiting

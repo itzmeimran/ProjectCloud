@@ -1,10 +1,10 @@
 import React, { useState } from "react";
-import { Alert, View } from "react-native";
+import { View } from "react-native";
 import { Trash2 } from "lucide-react-native";
 import type { Props } from "../routes";
 import { checked, withIdentity } from "../services/supabase";
 import { useWorkspace } from "../services/workspace";
-import { Action, Field, Label, layout, report, useColors } from "../ui";
+import { Action, Field, Label, layout, notify, report, useColors } from "../ui";
 import { ProfilePage } from "./ProfilePage";
 
 export function RequestAccountDeletion({ navigation }: Pick<Props<"Utility">, "navigation">) {
@@ -26,7 +26,7 @@ export function RequestAccountDeletion({ navigation }: Pick<Props<"Utility">, "n
       setCurrent("");
       setCode("");
       if (navigation.isFocused()) navigation.goBack();
-      Alert.alert("Deletion request received");
+      notify("Deletion request received");
     } catch (error) {
       report(error);
     } finally {

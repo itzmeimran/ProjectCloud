@@ -147,6 +147,14 @@ class CloudStorageModule : Module() {
             requireAccount(account)
             Transfers.setWifiOnly(context, account, wifi, combine)
         }.runOnQueue(transfers)
+        AsyncFunction("prioritizeUpload") { account: String, id: String ->
+            requireAccount(account)
+            Transfers.prioritize(context, account, id)
+        }.runOnQueue(transfers)
+        AsyncFunction("uploadActivity") { account: String ->
+            requireAccount(account)
+            Transfers.uploadActivity(context, account)
+        }.runOnQueue(transfers)
         AsyncFunction("setUploadNotifications") { account: String, enabled: Boolean ->
             requireAccount(account)
             TransferNotifications.setUploadsEnabled(context, account, enabled)

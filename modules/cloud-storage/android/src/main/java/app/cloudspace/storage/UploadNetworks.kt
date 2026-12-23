@@ -15,6 +15,18 @@ internal class UploadOffline : IOException()
 // One shared request keeps cellular available even while Wi-Fi is the default.
 // No process-wide binding. Keep API calls and VPN traffic on Android's default.
 internal object UploadNetworks {
+    val traffic = UploadTraffic()
+
+    fun route(c: Context, path: Network?): UploadTraffic.Route {
+        val caps = path?.let { manager(c).getNetworkCapabilities(it) }
+        return when {
+            caps == null || !caps.direct() -> UploadTraffic.Route.OTHER
+            caps.hasTransport(Caps.TRANSPORT_WIFI) -> UploadTraffic.Route.WIFI
+            caps.hasTransport(Caps.TRANSPORT_CELLULAR) -> UploadTraffic.Route.MOBILE
+            else -> UploadTraffic.Route.OTHER
+        }
+    }
+
     private val paths = UploadPaths<Network>()
     private var users = 0
     private var request: ConnectivityManager.NetworkCallback? = null

@@ -16,7 +16,7 @@ Updating local main does not authorize a remote push or deployment. Never force-
 - New automatic backups must offer all accessible device photos and videos by default. Ask for Android media access when enabling backup. Respect partial grants, revoked access, video exclusion and an optional DCIM/Camera-only scope. Preserve existing selected-folder scope until the user switches. Never ask for unrestricted storage access or silently expand access.
 - Discover shared media through MediaStore across device folders, including screenshots, downloads and messaging apps. Private, hidden and unindexed files can be unavailable. Skip pending, trashed and empty items. Scan on foreground entry and every minute while the authenticated app is active and unlocked. WorkManager continues eligible queued transfers under the existing session and charging constraints.
 - Page images and videos independently, interleave intake and avoid staging an entire device library. Keep stable per-account source revisions and recheck completed IDs against Drive. Compare the content digest with verified, owned cloud files before reserving backup bytes. Wait for matching transfers and preserve distinct same-name files. Keep manual upload decisions separate.
-- Prevent starvation in mixed queues. Reserve independent capacity for four photos and up to two videos or other files, alternate admissions when both have room and release slots at verification. Check interrupted intake, permission loss, pause, restart, reconnect and cancellation.
+- Prevent starvation in mixed queues. Reserve independent capacity for twenty photos and up to two videos or other files, alternate admissions when both have room and release slots at verification. Check interrupted intake, permission loss, pause, restart, reconnect and cancellation.
 - Wi-Fi only takes precedence and requires unmetered Wi-Fi. Using mobile data alongside Wi-Fi requires explicit opt-in with a data-cost warning. Distribute independent encrypted PUTs across validated paths, respect Android VPN routing and keep each file's parts in order. Never bind the whole process or send redundant copies for speed.
 - On sudden loss of either connection, continue on the permitted survivor. With both unavailable, retain checkpoints and wait for connectivity. Reconcile uncertain PUTs with the existing version and receipts before resending. Keep provider limits, session expiry and missing sources distinct from connectivity failures.
 - Deploy the updated cloud-storage Edge Function before distributing the Android build. Device acceptance covers a 10,000-item mixed queue, both paths carrying data, sudden loss of either or both paths, reconnect in both orders, Wi-Fi-only enforcement and duplicate-free recovery. Record results from a real device before claiming a speed improvement.
@@ -39,6 +39,38 @@ Every labeled button must include an icon. Choose the icon and its position from
 - Use `start` for dismissal, backward navigation, and direct actions. Examples include Cancel with `X`, Back with `ArrowLeft`, and Log out with `LogOut`.
 - Use `end` for forward navigation or progression. Get started, Next, and Continue use a trailing `ArrowRight`.
 - Give icon-only buttons an accessible label that describes the action.
+
+## ProjectCloud enhancement plan
+
+Checked items are implemented. Device acceptance is tracked separately. Work through each area in order.
+
+1. Video player
+   - [x] Hold for double speed, seek previews and a draggable in-app picture-in-picture player.
+   - [x] Speed drawer, orientation controls and first-use hints.
+2. Fullscreen photos
+   - [x] Swipe-up details, anchored double-tap zoom and immersive controls.
+   - [x] Pinch to close and slideshows with interval and transition settings. Touching the photo pauses playback.
+3. Gallery
+   - [x] Draggable timeline with floating dates.
+   - [x] Drag selection, relative date groups and previous-year memories from loaded photos.
+4. Dashboard
+   - [x] Animated storage chart and personalized greeting.
+   - [x] Activity timeline, live network rates and loading placeholders.
+5. Transfers
+   - [x] Individual speed and remaining time.
+   - [x] Speed graphs, network contribution, queued upload priority and countdown for scheduled retries.
+6. App-wide polish
+   - [x] Thumbnail transitions and animated bottom navigation.
+   - [x] Swipe actions on list cards, shared feedback and smoother search and filter transitions.
+
+### Enhancement acceptance
+
+- Test on a device with reduced motion both off and on. Verify gestures in a mixed photo and video gallery, including when controls are hidden.
+- In-app picture-in-picture must keep the same player while browsing and expanding, and stop on close, sign-out or app lock. It does not enable system-wide background video.
+- Gallery navigation, memories and slideshows use available rows. Test paging, drag selection, reverse selection and pinch zoom.
+- Verify network breakdown and priority on an Android build. Queued promotion must respect independent photo and other-file limits. Scheduled transient retries may be delayed by Android constraints. Terminal failures still require recovery.
+- Local checks passed for TypeScript, changed-file lint, 50 focused tests, Android bundling, Kotlin compilation and the upload queue smoke test.
+- Device acceptance is pending. Follow the [consolidated test report](docs/enhancements-test-report.md) for the six walkthroughs.
 
 ## Private Space implementation plan
 

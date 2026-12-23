@@ -1,10 +1,13 @@
+import { MediaDetails } from "./MediaDetails";
 import { useConfirmation } from "../ConfirmationSheet";
 import { invalidateLibrary, manage, useLibraryPage, usePath } from "../services/library";
 import { PageNavigation } from "./PageNavigation";
 import { api } from "../services/supabase";
 import React, { useState } from "react";
 import { Sharing } from "./Sharing";
-import { Linking } from "react-native";
+import { FileActions } from "./FileActions";
+import { toggleFavorites } from "./favoriteSelection";
+import { SelectionPreview } from "./FilePreview";
 import { pickFolder } from "./deviceFolder";
 import { Import } from "./Import";
 
@@ -14,22 +17,11 @@ import {
   Images, Save, FolderUp, FolderInput,
   Image as ImageIcon,
   ScanLine,
-  RotateCw,
   FolderPlus,
   Upload,
-  Download,
-  FileArchive,
-  Heart,
   Camera,
-  Info,
-  Check,
-
-
   ArrowUpDown,
-  Trash2,
   Copy,
-  PenLine,
-  Share2,
   Folder,
 } from "lucide-react-native";
 import {
@@ -91,7 +83,7 @@ export function Controls({
   rotatePhoto?: () => void;
   select?: (id: string) => void;
   notify?: (message: string) => void;
-  initial: "share" | "move" | "add" | "actions" | "folder" | "gallery" | "scan";
+  initial: "info" | "share" | "move" | "add" | "actions" | "folder" | "gallery" | "scan";
   ids: string[];
   parent: string | null;
   close: () => void;
@@ -114,7 +106,8 @@ export function Controls({
     mode === "move" || mode === "copy",
   );
   const crumbs = usePath(dest ?? undefined);
-  const infoPath = usePath(mode === "info" ? first?.id : undefined);
+  const mediaInfo = mode === "info" && (first?.kind === "image" || first?.kind === "video");
+  const infoPath = usePath(mode === "info" && !first?.previewOnly ? first?.id : undefined);
   const [folderSize, setFolderSize] = useState<{ id: string; bytes: number }>();
   const bytes = folderSize?.id === first?.id ? folderSize?.bytes : undefined;
   React.useEffect(() => {
@@ -130,12 +123,12 @@ export function Controls({
     };
   }, [mode, first?.id, first?.kind]);
   const excluded = subtree(files, ids);
-  async function run(fn: () => Promise<void>) {
+  async function run(fn: () => Promise<void>, onSuccess = done) {
     if (busy) return;
     setBusy(true);
     try {
       await fn();
-      done();
+      onSuccess();
     } catch (e) {
       report(e);
     } finally {
@@ -143,7 +136,6 @@ export function Controls({
     }
   }
   const change = (command: Change) => run(() => manage(command, selected));
-  const multiple = selected.length > 1 || first?.kind === "folder";
   const download = (zip: boolean) => run(async () => {
     await workspace.transfer("Download", selected, undefined, zip);
     transfers();
@@ -197,7 +189,9 @@ export function Controls({
   }
   return (
     <Sheet
-      dense={mode === "add" || mode === "actions"}
+      header={(mode === "actions" || mediaInfo) && first ? <SelectionPreview files={selected} /> : undefined}
+      dismissible={!busy}
+      dense={mediaInfo || mode === "add" || mode === "actions"}
       close={close}
       title={
         mode === "actions"
@@ -304,7 +298,8 @@ export function Controls({
       {mode === "share" && first && (
         <Sharing key={first.id} file={first} />
       )}
-      {mode === "info" && first && (
+      {mediaInfo && first && <MediaDetails file={first} path={infoPath} />}
+      {mode === "info" && first && !mediaInfo && (
         <>
           <Label strong>{first.name}</Label>
           <Label>Owner · {first.owner}</Label>
@@ -333,127 +328,28 @@ export function Controls({
           </Label>
         </>
       )}
-      {mode === "actions" && rotatePhoto && (
-        <MenuItem title="Rotate photo" icon={RotateCw} onPress={() => {
-          rotatePhoto();
-          close();
-        }} />
-      )}
       {mode === "actions" && first && (
-        <>
-          <MenuItem title={first.shared === "with" ? "Download" : multiple ? "Download files for offline use" : "Download for offline use"}
-            icon={Download} onPress={() => download(false)} />
-          {multiple && <MenuItem title="Download ZIP" icon={FileArchive} onPress={() => download(true)} />}
-        </>
-      )}
-      {mode === "actions" && first?.shared === "with" && (
-        <>
-          <MenuItem title="Remove from my shared view" icon={Trash2} onPress={() => confirm("hide", "Hide shared item?", "This hides the item from your Shared tab. The owner keeps the original.", () => void run(async () => {
-            const {error} = await api.rpc("cloud_hide_shared",{resource:first.id});
-            if (error) throw Error(error.message);
-            invalidateLibrary();
-          }))} />
-          <MenuItem title="View sharing details" icon={Info} onPress={() => setMode("share")} />
-          {first.kind !== "folder" && selected.length === 1 && <>
-            <MenuItem title="Save an independent copy" icon={Copy} onPress={() => setMode("copy")} />
-          </>}
-        </>
-      )}
-      {mode === "actions" && first && first.shared !== "with" && (
-        <>
-          {selected.length === 1 && (
-            <MenuItem
-              title="Rename"
-              icon={PenLine}
-              onPress={() => {
-                setName(first.name);
-                setMode("rename");
-              }}
-            />
-          )}
-          <MenuItem
-            title="Move to folder"
-            icon={Folder}
-            onPress={() => setMode("move")}
-          />
-          <MenuItem
-            title="Copy to folder"
-            icon={Copy}
-            onPress={() => setMode("copy")}
-          />
-          {selected.length === 1 && (
-            <MenuItem
-              title="File information"
-              icon={Info}
-              onPress={() => setMode("info")}
-            />
-          )}
-          <MenuItem
-            title={
-              selected.length > 1
-                ? "Set favorites"
-                : first.favorite
-                  ? "Remove favorite"
-                  : "Add to favorites"
-            }
-            icon={Heart}
-            filled={selected.length === 1 && first.favorite}
-            onPress={() =>
-              run(async () => {
-                await manage({ type: "favorite", ids }, selected);
-                notify?.(
-                  first.favorite
-                    ? "Removed from favorites"
-                    : "Added to favorites",
-                );
-              })
-            }
-          />
-          {selected.length === 1 && (
-            <>
-              <MenuItem
-                title="Share and manage access"
-                icon={Share2}
-                onPress={() => setMode("share")}
-              />
-
-              <MenuItem
-                title="Open with another app"
-                icon={Share2}
-                onPress={() => {
-                  if (first.uri && /^(file|content):/.test(first.uri))
-                    run(() => Linking.openURL(first.uri!));
-                  else
-                    report(
-                      new Error(
-                        "This demo item has no external file on this device.",
-                      ),
-                    );
-                }}
-              />
-            </>
-          )}
-          {selected.length === 1 && select && (
-            <MenuItem
-              title="Select item"
-              icon={Check}
-              onPress={() => select(first.id)}
-            />
-          )}
-          <MenuItem
-            divider
-            danger
-            title="Move to Trash"
-            icon={Trash2}
-            onPress={() =>
-              confirm("trash",
-                "Move to trash?",
-                "You can restore these items from Trash for 30 days before they are permanently deleted.",
-                () => change({ type: "trash", ids }),
-              )
-            }
-          />
-        </>
+        <FileActions files={selected} busy={busy} download={download} run={run}
+          navigate={next => {
+            if (next === "rename") setName(first.name);
+            setMode(next);
+          }}
+          select={select ? () => select(first.id) : undefined}
+          rotate={rotatePhoto ? () => { rotatePhoto(); close(); } : undefined}
+          favorite={() => run(async () => {
+            const message = await toggleFavorites(selected);
+            if (message) notify?.(message);
+          }, close)}
+          remove={() => confirm("trash", "Move to trash?",
+            "You can restore these items from Trash for 30 days before they are permanently deleted.",
+            () => change({ type: "trash", ids }))}
+          hide={() => confirm("hide", "Hide shared item?",
+            "This hides the item from your Shared tab. The owner keeps the original.", () => void run(async () => {
+              const { error } = await api.rpc("cloud_hide_shared", { resource: first.id });
+              if (error) throw Error(error.message);
+              invalidateLibrary();
+            }))}
+        />
       )}
       {(mode === "move" || mode === "copy") && (
         <>

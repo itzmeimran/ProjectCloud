@@ -150,7 +150,8 @@ object Transfers {
             val job = runCatching { read(c, dir.name) }.getOrNull() ?: return@mapNotNull null
             if (job.optString("account") == account &&
                 job.optString("state") == "running") dir.name to job else null
-        }.sortedBy { it.second.optLong("queuedAt") }.forEach { (id, job) -> index.recordJob(id, job) }
+        }.sortedWith(compareByDescending<Pair<String, JSONObject>> { it.second.optLong("priorityAt") }
+            .thenBy { it.second.optLong("queuedAt") }).forEach { (id, job) -> index.recordJob(id, job) }
         index
     }
 
@@ -236,10 +237,31 @@ object Transfers {
             "speed" to 0.0))
     }
 
+    @Synchronized fun prioritize(c: Context, account: String, id: String): Double {
+        val job = read(c, id)
+        require(job.getString("account") == account && job.getString("direction") == "upload")
+        if (job.getString("state") != "running" || !job.optBoolean("queued")) return 0.0
+        val now = System.currentTimeMillis()
+        save(c, id, job.put("priorityAt", now))
+        uploads(c, account).promote(id)
+        fillUploadSlots(c, account)
+        return now.toDouble()
+    }
+
+    @Synchronized fun uploadActivity(c: Context, account: String): Map<String, Double> {
+        val slots = uploads(c, account)
+        return UploadNetworks.traffic.snapshot(account, android.os.SystemClock.elapsedRealtime()) + mapOf(
+            "photos" to slots.photoCount.toDouble(), "photoLimit" to photoUploadSlots.toDouble(),
+            "others" to slots.otherCount.toDouble(), "otherLimit" to otherLimit(c, account).toDouble())
+    }
+
+    private fun otherLimit(c: Context, account: String) =
+        policies(c).getInt("slots:$account", maxOtherUploadSlots).coerceIn(1, maxOtherUploadSlots)
+
     // Save admission before scheduling so list() can restore it after a crash.
     private fun fillUploadSlots(c: Context, account: String) {
         val index = uploads(c, account)
-        val limit = policies(c).getInt("slots:$account", maxOtherUploadSlots).coerceIn(1, maxOtherUploadSlots)
+        val limit = otherLimit(c, account)
         while (true) {
             val id = index.next(photoUploadSlots, limit) ?: break
             val job = read(c, id)
@@ -248,6 +270,7 @@ object Transfers {
             job.put("wifi", prefs.getBoolean(account, job.getBoolean("wifi")))
             job.remove("requiresCharging")
             job.put("queued", false).put("waitingSession", false)
+            job.remove("priorityAt")
             job.remove("rearmed")
             save(c, id, job)
             try {
@@ -580,6 +603,9 @@ object Transfers {
     }
 
     @Synchronized internal fun next(c: Context, id: String, job: JSONObject, delay: Long = 0) {
+        if (delay > 0 && (job.has("networkDelay") || job.optBoolean("storageRetry")) && !job.optBoolean("verifying"))
+            job.put("retryAt", System.currentTimeMillis() + delay * 1000)
+        else job.remove("retryAt")
         if (checkpoint(c,id,job) && job.getString("state")=="running")
             schedule(c,id,job,ExistingWorkPolicy.APPEND_OR_REPLACE,delay)
     }

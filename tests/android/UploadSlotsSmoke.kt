@@ -22,7 +22,7 @@ fun main() {
     slots.download("d", "photo", false)
     check(!slots.hasDownload("d", "photo") && slots.localRemaining == 0)
     val limit = UploadSlots.PHOTO_LIMIT
-    check(limit == 4 && UploadSlots.OTHER_LIMIT == 2)
+    check(limit == 20 && UploadSlots.OTHER_LIMIT == 2)
     val total = 10_000
     fun queue(id: String, photo: Boolean = true) = slots.update(id, photo, true, true, false)
     fun admit(id: String, photo: Boolean = true) {
@@ -64,12 +64,13 @@ fun main() {
     val mixed = UploadSlots()
     repeat(total) { mixed.update("$it", it >= 5000, true, true, false) }
     val first = mutableListOf<Int>()
-    repeat(6) {
+    repeat(limit + 2) {
         val id = checkNotNull(mixed.next(limit, 2))
         first.add(id.toInt())
         mixed.update(id, id.toInt() >= 5000, true, false, false)
     }
-    check(first == listOf(5000, 0, 5001, 1, 5002, 5003))
+    check(first == listOf(5000, 0, 5001, 1) + (5002 until 5000 + limit))
+    check(mixed.photoCount == 20 && mixed.otherCount == 2)
     // Both long videos stay active while all 5,000 photos drain.
     repeat(5000) {
         mixed.update("${5000 + it}", true, false, false, false)
@@ -80,6 +81,28 @@ fun main() {
         } else check(id == null)
     }
     check(mixed.remaining == 5000 && mixed.active == 2)
+    val traffic = UploadTraffic()
+    traffic.record("a", UploadTraffic.Route.WIFI, 500, 1000)
+    traffic.record("a", UploadTraffic.Route.MOBILE, 200, 1150)
+    traffic.record("a", UploadTraffic.Route.WIFI, 100, 2000)
+    traffic.record("b", UploadTraffic.Route.OTHER, 20, 2000)
+    check(traffic.snapshot("a", 2500) == mapOf("wifi" to 600.0, "mobile" to 200.0, "other" to 0.0, "sharedSeconds" to 1.0))
+    traffic.record("c", UploadTraffic.Route.WIFI, 200, 1000)
+    traffic.record("c", UploadTraffic.Route.MOBILE, 200, 2200)
+    check(traffic.snapshot("c", 2500)["sharedSeconds"] == 0.0)
+    check(traffic.snapshot("b", 2500)["other"] == 20.0)
+    check(traffic.snapshot("a", 6000)["wifi"] == 100.0)
+    check(traffic.snapshot("a", 7000).values.all { it == 0.0 })
+    val prioritized = UploadSlots()
+    listOf("a", "b", "c").forEach { prioritized.update(it, true, true, true, false) }
+    prioritized.promote("c")
+    prioritized.promote("missing")
+    check(prioritized.waitingIds() == listOf("c", "a", "b"))
+    check(prioritized.next(1, 1) == "c")
+    prioritized.update("c", true, true, false, false)
+    prioritized.promote("b")
+    check(prioritized.next(1, 1) == null)
+    check(prioritized.waitingIds() == listOf("b", "a"))
     val paths = UploadPaths<String>()
     val both = listOf("wifi", "cell")
     check(paths.take(both, 0) == "wifi")

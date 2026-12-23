@@ -1,3 +1,4 @@
+import { useVideoSession } from "./videoState";
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Animated, Easing, Platform, StyleSheet, Text, View } from "react-native";
 import { useVideoPlayer, type VideoPlayer } from "expo-video";
@@ -59,6 +60,7 @@ export function openMusic(file: Entry, folder?: { entries: Entry[]; ordering: st
     if (file.kind === "video") player?.pause();
     return;
   }
+  useVideoSession.getState().player?.pause();
   if (track?.account === mediaAccount && track.file.id === file.id && player && status === "ready" && !useMusic.getState().closing) {
     if (useMusic.getState().ended) player.replay();
     else player.play();
@@ -244,10 +246,11 @@ function Bar({ track }: { track: Track }) {
           if (error) moveSong(0);
           else if (playing) player?.pause();
           else if (ended) {
+            useVideoSession.getState().player?.pause();
             useMusic.setState({ ended: false });
             player?.replay();
           }
-          else player?.play();
+          else { useVideoSession.getState().player?.pause(); player?.play(); }
         }}>
         {status === "loading" ? <ActivityIndicator color={c.card} /> :
           <Icon size={20} color={c.card} fill={error ? "none" : c.card} />}
