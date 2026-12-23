@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { makeEntry } from "../src/library/model";
-import { sent, TransferMeter } from "../src/library/transferMeter";
+import { aggregate, sent, TransferMeter } from "../src/library/transferMeter";
 import type { Transfer } from "../src/services/workspace";
 
 const MB = 1_000_000;
@@ -70,4 +70,14 @@ test("new jobs, stale events, completion and a fresh retry have independent base
   meter.sample({ ...sample("b", 1000, 20), generation: 2 });
   assert.equal(meter.read(25000, true)!.speed, 0);
   assert.equal(meter.read(26000, false)!.measuring, false);
+});
+
+test("batch percent weights bytes and reserves completion for verification", () => {
+  const photos = Array.from({length: 20}, (_, i) => ({...upload(String(i), 5), status: "Complete" as const}));
+  assert.equal(aggregate([...photos, upload("a", 450), upload("b", 450)]).percent, 10);
+  assert.equal(aggregate([...photos, upload("a", 0)]).calculating, true);
+  assert.equal(aggregate([upload("a", 5, 5)]).percent, 99);
+  assert.equal(aggregate([...photos, {...upload("a", 5), verifying:true}]).percent, 99);
+  assert.equal(aggregate(photos).percent, 100);
+  assert.equal(aggregate([upload("a", 10, 5), {...upload("b", 30), status:"Cancelled"}]).percent, 50);
 });

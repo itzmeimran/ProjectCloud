@@ -85,7 +85,7 @@ export function uploadSession(jobs: Transfer[], firstId: string) {
 }
 
 export function uploadProgress(jobs: Transfer[]) {
-  const uploads = jobs.filter(isUpload);
+  const uploads = jobs.filter(job => isUpload(job) && !job.alreadyBackedUp && job.status !== "Cancelled");
   const pending = uploads.filter(unfinished);
   const sessions = new Set(pending.map(job => job.session).filter(Boolean));
   // Native restore may enumerate job directories in any order. Session IDs end
@@ -106,7 +106,7 @@ export function uploadProgress(jobs: Transfer[]) {
   const batch = uploads.filter(job => job.session ? sessions.has(job.session) : unfinished(job));
   const counts = {
     completed: 0, uploading: 0, verifying: 0, queued: 0, retrying: 0, waiting: 0,
-    paused: 0, failed: 0, cancelling: 0, cancelled: 0,
+    paused: 0, failed: 0, cancelling: 0,
   };
   for (const job of batch) {
     switch (job.status) {
@@ -114,7 +114,6 @@ export function uploadProgress(jobs: Transfer[]) {
       case "Failed": counts.failed++; break;
       case "Paused": counts.paused++; break;
       case "Cancelling": counts.cancelling++; break;
-      case "Cancelled": counts.cancelled++; break;
       case "Running":
         if (job.verifying) counts.verifying++;
         else if (job.waitingFor === "queue") counts.queued++;

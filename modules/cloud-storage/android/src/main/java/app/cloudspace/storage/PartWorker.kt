@@ -381,7 +381,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
         val onProgress: (Long) -> Unit = { bytes ->
             val elapsed = maxOf(1L, SystemClock.elapsedRealtime() - start)
             val speed = (bytes - confirmed) * 1000 / elapsed
-            Transfers.reportProgress(id, generation, bytes, speed)
+            Transfers.reportProgress(job.getString("account"), id, generation, bytes, speed)
             val now = SystemClock.elapsedRealtime()
             if (now - lastEvent >= 200 || bytes == spec.total) {
                 lastEvent = now

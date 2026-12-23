@@ -274,7 +274,7 @@ export async function enqueue(
               direction: "upload",
               uploadBatch,
               selection,
-              ...(!copy ? { size: file.size } : {}),
+              size: file.size,
               backupVersion: file.backupVersion,
               ...(copy ? { copyFrom: file.id, ...(file.shared === "with" ? { copyOwner: file.owner } : {}) } : { source: file.uri }),
               parent,

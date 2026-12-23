@@ -97,3 +97,33 @@ export class TransferMeter {
     };
   }
 }
+
+export function aggregate(jobs: Transfer[]) {
+  const included = jobs.filter((j) => j.status !== "Cancelled");
+  const calculating = included.some(j => j.direction === "Upload" && j.status !== "Complete" &&
+    !(Number.isFinite(j.file.size) && j.file.size > 0));
+  const total = included.reduce((n, j) => n + j.file.size, 0),
+    done = included.reduce((n, j) => n + sent(j), 0);
+  const running = included.filter((j) => j.status === "Running");
+  const status = !included.length
+    ? "Cancelled"
+    : running.length
+      ? "Running"
+      : included.some((j) => j.status === "Cancelling")
+        ? "Cancelling"
+      : included.some((j) => j.status === "Paused")
+        ? "Paused"
+        : included.some((j) => j.status === "Failed")
+          ? "Failed"
+          : "Complete";
+  return {
+    total,
+    done,
+    status,
+    calculating,
+    // The final percent belongs to server confirmation, even after all bytes were sent.
+    percent: status === "Complete" ? 100 : calculating || !total ? 0 :
+      Math.min(included.some(j => j.direction === "Upload") ? 99 : 100, (done * 100) / total),
+    remaining: running.reduce((n, j) => n + (j.verifying ? 0 : Math.max(0, j.file.size - sent(j))), 0),
+  };
+}

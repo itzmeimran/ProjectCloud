@@ -19,7 +19,6 @@ import {
   WifiOff, Wifi, Signal,
   Check,
   ChevronRight,
-  Plus,
   ChevronDown, ChevronUp,
   Pause,
   AlertCircle,
@@ -28,13 +27,13 @@ import { EmptyTransfers, TransferActions, TransferCard, TransferTabs, type Trans
 import { FileIcon } from "./FileIcon";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
 import { prioritizeUpload, observeUploadProgress, readUploadActivity, type UploadActivity } from "../services/libraryQueue";
-import { sent, TransferMeter } from "./transferMeter";
+import { aggregate, TransferMeter } from "./transferMeter";
 import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../services/workspace";
 import { ButtonSurface, Label, Action, layout, fonts, typeSize, Sheet, notify, report, useColors } from "../ui";
 import { chooseDocuments } from "./chooseDocuments";
 import { Import } from "./Import";
 import { RecoverUploads } from "./RecoverUploads";
-import { currentUploads, uploadBatches, uploadProgress, uploadTime, type BatchAction } from "./uploadProgress";
+import { uploadBatches, uploadProgress, uploadTime, type BatchAction } from "./uploadProgress";
 import { formatSize, type Entry } from "./model";
 import { mediaColumns } from "./browseLayouts";
 import { MediaRow } from "./MediaRow";
@@ -128,35 +127,6 @@ function timeLeft(remainingBytes: number, bytesPerSecond: number) {
     return `${whole}${suffix}${next && remainder ? ` ${remainder}${next[1]}` : ""} left`;
   }
   return "0s left";
-}
-function aggregate(jobs: Transfer[]) {
-  const included = jobs.filter((j) => j.status !== "Cancelled");
-  const total = included.reduce((n, j) => n + j.file.size, 0),
-    done = included.reduce((n, j) => n + sent(j), 0);
-  const running = included.filter((j) => j.status === "Running");
-  const status = !included.length
-    ? "Cancelled"
-    : running.length
-      ? "Running"
-      : included.some((j) => j.status === "Cancelling")
-        ? "Cancelling"
-      : included.some((j) => j.status === "Paused")
-        ? "Paused"
-        : included.some((j) => j.status === "Failed")
-          ? "Failed"
-          : "Complete";
-  return {
-    total,
-    done,
-    status,
-    percent:
-      status === "Complete"
-        ? 100
-        : total
-          ? Math.floor((done * 100) / total)
-          : 0,
-    remaining: running.reduce((n, j) => n + (j.verifying ? 0 : Math.max(0, j.file.size - sent(j))), 0),
-  };
 }
 function Meter({
   percent,
@@ -301,7 +271,7 @@ function Progress({
   }, [meter, live]);
   const jobs = reading?.jobs ?? snapshots;
   const c = useColors(),
-    { total, done, status, percent, remaining } = aggregate(jobs);
+    { total, done, status, percent, remaining, calculating } = aggregate(jobs);
   const speed = single && jobs[0].direction === "Download"
     ? jobs[0].speed ?? 0 : reading?.speed ?? 0;
   const active = status === "Running",
@@ -318,7 +288,7 @@ function Progress({
         : status === "Paused"
           ? (dark ? "#FBC373" : "#905B07")
           : c.danger;
-  const pct = Math.max(0, Math.min(100, percent));
+  const pct = Math.floor(percent);
   const running = jobs.filter((job) => job.status === "Running");
   // Queued files have no network activity of their own. Show what blocks the active slots.
   const admitted = running.filter(job => job.waitingFor !== "queue");
@@ -342,12 +312,12 @@ function Progress({
           ? Pause
           : AlertCircle;
   const activity = label === "uploaded" ? "Uploading" : "Downloading";
-  const bar = <Meter active={transferring} percent={total > 0 ? Math.min(100, (100 * done) / total) : pct} color={color} reduce={reduce} />;
+  const bar = <Meter active={transferring} percent={percent} color={color} reduce={reduce} />;
   const amount = <Label muted size={12}>{bytes(done)} of {bytes(total)} {label}</Label>;
-  const finalizing = transferring && total > 0 && !remaining;
+  const finalizing = transferring && !calculating && total > 0 && !remaining;
   const title = verifying ? "Verifying upload" : finalizing ? "Finalizing transfer" : waiting ?? (active ? activity : status);
   const timing = transferring && !finalizing && speed > 0
-    ? [!dashboard && bytes(Math.round(speed)) + "/s", remaining > 0 && timeLeft(remaining, speed)].filter(Boolean).join(" · ")
+    ? [!dashboard && bytes(Math.round(speed)) + "/s", !calculating && remaining > 0 && timeLeft(remaining, speed)].filter(Boolean).join(" · ")
     : undefined;
   return (
     <View style={{ gap: dashboard ? 6 : 8 }}>
@@ -355,12 +325,12 @@ function Progress({
         <Icon size={14} color={color} />
         <Text style={{ flex: 1, fontSize: typeSize(12), fontFamily: fonts.bold, color }}>{title}</Text>
         {detail && <View style={{ flexShrink: 1 }}><Label muted size={11}>{detail}</Label></View>}
-        <Label strong size={12}>{pct}%</Label>
+        <Label strong size={12}>{calculating ? "Calculating…" : pct + "%"}</Label>
       </View>
-      {bar}
+      {!calculating && bar}
       {graph && transferring && <SpeedGraph rate={speed} title="Upload speed" />}
       <View style={[layout.row, { flexWrap: "wrap", justifyContent: "space-between", gap: 5 }]}>
-        {amount}
+        {!calculating && amount}
         {!!timing && <Label muted size={12}>{timing}</Label>}
       </View>
       {verifying && !dashboard && <Label muted size={12}>Files appear when verification finishes.</Label>}
@@ -371,12 +341,13 @@ function Progress({
 export function LatestUpload({ open }: { open: () => void }) {
   const jobs = useWorkspace(state => state.jobs);
   const account = useWorkspace(state => state.mediaAccount);
-  const { latest: job, count } = useMemo(() => currentUploads(jobs), [jobs]);
+  const overall = useMemo(() => uploadProgress(jobs), [jobs]);
   const reduce = useReducedMotion();
   const c = useColors();
   const [hidden,hide]=useState<string>();
-  const batch=job?.session??job?.id;
-  if (!job || hidden===batch) return null;
+  const current = overall.batch.find(j => j.status === "Running" || j.status === "Paused" || j.status === "Cancelling");
+  const batch = current?.session ?? current?.id;
+  if (!overall.active || hidden === batch) return null;
   return (
     <ButtonSurface
       accessibilityRole="button"
@@ -385,23 +356,12 @@ export function LatestUpload({ open }: { open: () => void }) {
       style={[layout.card, { borderRadius: 14, backgroundColor: c.card, borderColor: c.line, borderWidth: 1 }]}
     >
       <View style={layout.row}>
-        <View style={{ flex: 1 }}><Label strong size={14} lines={1}>{job.file.name}</Label></View>
-        {count > 1 && (
-          <View style={{
-            flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2,
-            borderRadius: 8, backgroundColor: c.tint, paddingHorizontal: 8, paddingVertical: 4,
-          }}>
-            <Plus size={11} strokeWidth={3} color={c.accent} />
-            <Text style={{
-              fontFamily: fonts.bold, fontSize: 11, lineHeight: 14, color: c.accent,
-              includeFontPadding: false, textAlignVertical: "center",
-            }}>{count - 1} more</Text>
-          </View>
-        )}
+        <View style={{ flex: 1 }}><Label strong size={14}>Upload progress</Label></View>
+        <Label muted size={12}>{overall.completed} of {overall.total} done</Label>
         <Action small plain iconOnly title="Hide upload progress" icon={X} onPress={()=>hide(batch)}/>
       </View>
-      <Progress key={job.id} jobs={[job]} single dashboard reduce={reduce} />
-      {account && job.status === "Running" && <UploadConnections key={account} compact account={account} />}
+      <Progress jobs={overall.batch} dashboard reduce={reduce} />
+      {account && overall.batch.some(j => j.status === "Running") && <UploadConnections key={account} compact account={account} />}
     </ButtonSurface>
   );
 }

@@ -34,7 +34,7 @@ class UploadActionReceiver : BroadcastReceiver() {
 
 internal data class UploadNotice(
     val account: String, val id: String, val generation: Int, val name: String,
-    val done: Long, val total: Long, val remaining: Int, val paused: Boolean, val waiting: String
+    val summary: UploadTotals.Summary, val paused: Boolean, val waiting: String
 ) {
     private fun action(context: Context, command: String): PendingIntent {
         val intent = Intent(context, UploadActionReceiver::class.java)
@@ -43,15 +43,19 @@ internal data class UploadNotice(
     }
 
     fun applyTo(context: Context, builder: Notification.Builder) {
-        val percent = if (total > 0) (100.0 * done / total).toInt().coerceIn(0, 100) else null
+        val percent = summary.percent
         val status = when {
+            waiting == "verifying" -> "Verifying"
             paused -> "Paused"
             waiting == "wifi" -> "Waiting for Wi-Fi"
             waiting == "network" -> "Waiting for network"
             waiting == "queue" -> "Queued"
             waiting.isNotEmpty() -> "Waiting"
             else -> "Uploading"
-        } + (percent?.let { " · $it%" } ?: "") + (if (remaining > 1) " · +${remaining - 1} more" else "")
+        } + (percent?.let { " · $it%" } ?: " · Calculating…") + " · ${summary.completed} of ${summary.count} done"
+        builder.setContentTitle(name).setContentText(status).setProgress(100, percent ?: 0, percent == null && !paused)
+        // Only a named, actionable job may receive pause/cancel intents.
+        if (id.isEmpty()) return
         val view = RemoteViews(context.packageName, R.layout.cloud_upload_progress)
         view.setTextViewText(R.id.upload_name, name)
         view.setTextViewText(R.id.upload_status, status)
@@ -62,7 +66,6 @@ internal data class UploadNotice(
         view.setContentDescription(R.id.upload_cancel, "Cancel upload")
         view.setOnClickPendingIntent(R.id.upload_toggle, action(context, if (paused) "resume" else "pause"))
         view.setOnClickPendingIntent(R.id.upload_cancel, action(context, "cancel"))
-        builder.setContentTitle(name).setContentText(status).setProgress(100, percent ?: 0, percent == null && !paused)
         if (Build.VERSION.SDK_INT >= 24) {
             builder.setStyle(Notification.DecoratedCustomViewStyle())
                 .setCustomContentView(view).setCustomBigContentView(view)

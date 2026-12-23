@@ -77,8 +77,9 @@ object Transfers {
             "done" to done.toDouble(), "total" to job.getLong("total").toDouble(), "speed" to speed.toDouble()))
     }
 
-    @Synchronized internal fun reportProgress(id: String, generation: Int, done: Long, speed: Long) {
+    @Synchronized internal fun reportProgress(account: String, id: String, generation: Int, done: Long, speed: Long) {
         progress[id] = Sample(generation, done, speed, SystemClock.elapsedRealtime())
+        if (generation > 0) uploadTotals[account]?.sample(id, generation, done)
     }
 
     @Synchronized internal fun notifyProgress(c: Context, id: String, generation: Int, done: Long) {
@@ -121,6 +122,7 @@ object Transfers {
         if (job.has("localInput") && job.optString("state") in listOf("complete", "cancelled"))
             UploadInput.staged(directory(c, id), job)?.delete()
         indexes[account]?.let { index ->
+            uploadTotals[account]?.track(id, job)
             index.recordJob(id, job)
             BackgroundTransfers.update(account, index.localRemaining)
         }
@@ -163,6 +165,15 @@ object Transfers {
         fillUploadSlots(c, account)
     }
 
+    private val uploadTotals = mutableMapOf<String, UploadTotals>()
+
+    private fun UploadTotals.track(id: String, job: JSONObject) {
+        if (job.optString("direction") != "upload") return
+        record(id, job.optString("uploadBatch"), job.getInt("generation"), job.getString("state"),
+            job.optLong("total").takeIf { it > 0 } ?: job.optLong("displaySize"), job.optLong("done"), job.optBoolean("verifying"),
+            job.optBoolean("alreadyBackedUp") || job.optString("kind") == "folder")
+    }
+
     private val indexes = mutableMapOf<String, UploadSlots>()
 
     private fun UploadSlots.recordJob(id: String, job: JSONObject) {
@@ -176,12 +187,15 @@ object Transfers {
 
     private fun uploads(c: Context, account: String) = indexes.getOrPut(account) {
         val index = UploadSlots()
+        val totals = UploadTotals()
         File(c.noBackupFilesDir, "transfers").listFiles().orEmpty().mapNotNull { dir ->
             val job = runCatching { read(c, dir.name) }.getOrNull() ?: return@mapNotNull null
-            if (job.optString("account") == account &&
-                job.optString("state") == "running") dir.name to job else null
+            if (job.optString("account") != account) return@mapNotNull null
+            totals.track(dir.name, job)
+            if (job.optString("state") == "running") dir.name to job else null
         }.sortedWith(compareByDescending<Pair<String, JSONObject>> { it.second.optLong("priorityAt") }
             .thenBy { it.second.optLong("queuedAt") }).forEach { (id, job) -> index.recordJob(id, job) }
+        uploadTotals[account] = totals
         index
     }
 
@@ -243,13 +257,18 @@ object Transfers {
     }
 
     // Called under the transfer monitor, never from the service main thread.
-    internal fun uploadNotice(c: Context, account: String, slots: UploadSlots, paused: JSONObject? = null): UploadNotice? {
-        val id = slots.activeIds().firstOrNull() ?: paused?.getString("version") ?: return null
+    internal fun pausedUpload(account: String) = uploadTotals[account]?.pausedId()
+
+    internal fun uploadNotice(c: Context, account: String, slots: UploadSlots, paused: String? = null): UploadNotice? {
+        val summary = uploadTotals[account]?.summary() ?: return null
+        val id = slots.activeIds().firstOrNull() ?: paused
+            ?: return UploadNotice(account, "", 0, "ProjectCloud uploads", summary, false,
+                if (slots.verifying == slots.remaining) "verifying" else "queue")
         val job = JSONObject(describeStatus(c, read(c, id), id))
         if (job.optString("account") != account || job.optString("direction") != "upload" ||
             job.optBoolean("verifying") || job.optString("state") !in listOf("running", "paused")) return null
         return UploadNotice(account, id, job.getInt("generation"), job.optString("name", "Upload"),
-            job.optLong("done"), job.optLong("total"), slots.remaining, job.optString("state") == "paused",
+            summary, job.optString("state") == "paused",
             job.optString("waitingFor"))
     }
 
@@ -401,6 +420,7 @@ object Transfers {
             if (input.has("uploadBatch")) job.put("uploadBatch", input.getString("uploadBatch"))
             if (input.has("selection")) job.put("selection", input.getString("selection"))
             if (input.has("copyFrom")) {
+                job.put("displaySize", input.optLong("size"))
                 job.put("copyFrom", UUID.fromString(input.getString("copyFrom")).toString())
                 job.put("copyOwner", UUID.fromString(input.optString("copyOwner", account)).toString())
             } else {
@@ -497,6 +517,14 @@ object Transfers {
         if (job.optString("direction") == "upload" && job.optString("state") == "complete" &&
             !job.has("uploadedAt") && job.has("finishedAt")) {
             job.put("uploadedAt", job.getLong("finishedAt"))
+        }
+        // Project the high-water mark on a display copy only. Durable retries still use confirmed bytes.
+        if (job.optString("direction") == "upload") {
+            val bytes = synchronized(this) {
+                uploadTotals[job.getString("account")]?.bytes(id, job.getInt("generation"))
+            }
+            if (bytes != null && bytes > job.optLong("done")) job.put("done", bytes)
+            if (job.optLong("total") == 0L && job.has("displaySize")) job.put("total", job.optLong("displaySize"))
         }
         // Report current constraints without persisting stale connectivity across restarts.
         if (job.getString("state") == "running") {

@@ -62,7 +62,8 @@ internal object TransferNotifications {
         if (state == "failed") failures.add(account)
         val finished = slots.remaining == 0
         val now = SystemClock.elapsedRealtime()
-        val paused = finished && state == "paused"
+        val pausedId = if (finished) Transfers.pausedUpload(account) else null
+        val paused = pausedId != null
         val previous = notices[account]
         if (finished) {
             lastUpdate.remove(account)
@@ -73,12 +74,12 @@ internal object TransferNotifications {
                 return
             }
         } else {
-            if (previous != null && previous.id == slots.activeIds().firstOrNull() &&
+            if (state == "running" && !job.optBoolean("verifying") && previous != null && previous.id == slots.activeIds().firstOrNull() &&
                 !previous.paused && now - (lastUpdate[account] ?: -1500L) < 1500L) return
             lastUpdate[account] = now
         }
         val notice = if ((!finished || paused) && preferences(context).getBoolean(account, true))
-            runCatching { Transfers.uploadNotice(context, account, slots, job.takeIf { paused }) }.getOrNull()
+            runCatching { Transfers.uploadNotice(context, account, slots, pausedId) }.getOrNull()
         else null
         if (notice != null) notices[account] = notice else notices.remove(account)
         if (paused) {
@@ -90,7 +91,7 @@ internal object TransferNotifications {
             return
         }
         val failed = finished && failures.remove(account)
-        if (!finished && BackgroundTransfers.grant?.account == account) {
+        if (!finished && BackgroundTransfers.grant?.account == account && slots.localRemaining > 0) {
             withManager(context) { manager ->
                 manager.cancel(tag(SUMMARY, job, PROGRESS), ID)
                 manager.notify(SERVICE_ID, foreground(context, slots.localRemaining))
@@ -109,7 +110,7 @@ internal object TransferNotifications {
                 slots.remaining == slots.verifying -> "Verifying uploads"
                 else -> "Upload queue"
             }).setContentText(
-                if (finished) "Open Project Cloud for transfer details"
+                if (finished) "Open ProjectCloud for transfer details"
                 else "${slots.active} active · ${slots.queued} queued · ${slots.verifying} verifying"
             ).setShowWhen(false).setOngoing(!finished).setAutoCancel(finished)
                 .setPriority(Notification.PRIORITY_LOW)

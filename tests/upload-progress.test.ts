@@ -109,14 +109,14 @@ test("the last verification keeps the summary active until all files complete", 
   assert.notEqual(uploadSession(jobs, "next"), "batch:200");
 });
 
-test("failed, paused and cancelled files stay in the denominator through a retry", () => {
+test("failed and paused files stay in the denominator, cancelled and skipped files do not", () => {
   const jobs = [upload(1), upload(2, { status: "Failed" }),
-    upload(3, { status: "Paused" }), upload(4, { status: "Cancelled" })];
-  assert.equal(uploadProgress(jobs).details, "1 paused · 1 failed · 1 cancelled");
+    upload(3, { status: "Paused" }), upload(4, { status: "Cancelled" }), upload(5, { alreadyBackedUp: true })];
+  assert.equal(uploadProgress(jobs).details, "1 paused · 1 failed");
   for (const status of ["Running", "Complete"] as const) {
     jobs[1] = { ...jobs[1], status };
     const result = uploadProgress(jobs);
-    assert.equal(result.total, 4);
+    assert.equal(result.total, 3);
     assert.equal(result.completed, status === "Complete" ? 2 : 1);
   }
 });
