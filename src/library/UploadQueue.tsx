@@ -20,7 +20,7 @@ import {
   Check,
   ChevronRight,
   Plus,
-  ChevronDown,
+  ChevronDown, ChevronUp,
   Pause,
   AlertCircle,
 } from "lucide-react-native";
@@ -282,7 +282,7 @@ function Progress({
 }) {
   const account = useWorkspace(state => state.mediaAccount);
   const meter = useMemo(() => new TransferMeter(account), [account]);
-  const [reading, setReading] = useState<(ReturnType<TransferMeter["read"]> & {sampleTime:number})>();
+  const [reading, setReading] = useState<ReturnType<TransferMeter["read"]>>();
   const live = !!account && snapshots.some(job =>
     job.direction === "Upload" && job.status === "Running" && !job.verifying &&
     (!job.waitingFor || (!single && job.waitingFor === "queue")));
@@ -290,7 +290,7 @@ function Progress({
     meter.sync(snapshots);
     const publish = () => {
       const next = meter.read(performance.now(), live);
-      if (next) setReading({...next,sampleTime:Date.now()});
+      if (next) setReading(next);
     };
     const initial = setTimeout(publish, 0);
     const interval = live ? setInterval(publish, 250) : undefined;
@@ -358,10 +358,6 @@ function Progress({
         <Label strong size={12}>{pct}%</Label>
       </View>
       {bar}
-      {graph && jobs.length>1 && remaining>0 && <Label muted size={12}>
-        {jobs.some(j=>j.waitingFor==="window"||j.status==="Paused")?"Queue estimate paused until all files can run":
-         speed>0 && transferring && reading?"Estimated queue finish · "+new Date(reading.sampleTime+remaining/speed*1000).toLocaleString():"Estimating queue finish…"}
-      </Label>}
       {graph && transferring && <SpeedGraph rate={speed} title="Upload speed" />}
       <View style={[layout.row, { flexWrap: "wrap", justifyContent: "space-between", gap: 5 }]}>
         {amount}
@@ -429,6 +425,37 @@ function tabFor(job: Transfer) {
   return "Active";
 }
 
+function UploadProgressCard({ overall, reduce, busy, children }: {
+  overall: ReturnType<typeof uploadProgress>;
+  reduce: boolean;
+  busy: boolean;
+  children: React.ReactNode;
+}) {
+  const c = useColors();
+  const [expandedProgress, setExpandedProgress] = useState(false);
+  return (
+    <TransferCard>
+      <View style={layout.row}>
+        <View style={{ flex: 1 }}><Label strong size={16}>Upload progress</Label></View>
+        <Text accessibilityLiveRegion="polite" style={{ color: c.accent, fontFamily: fonts.bold, fontSize: typeSize(13) }}>
+          {overall.completed} of {overall.total} done
+        </Text>
+      </View>
+      <Progress graph={expandedProgress} jobs={overall.batch} reduce={reduce} />
+      {expandedProgress && children}
+      {!!busy && <Label muted size={12}>Updating uploads…</Label>}
+      <ButtonSurface accessibilityRole="button" accessibilityState={{ expanded: expandedProgress }}
+        onPress={() => setExpandedProgress(value => !value)}
+        style={[layout.row, { alignSelf: "flex-end", minHeight: 44, gap: 5 }]}>
+        <Text style={{ color: c.accent, fontFamily: fonts.bold, fontSize: typeSize(13) }}>
+          {expandedProgress ? "Hide details" : "See details"}
+        </Text>
+        {expandedProgress ? <ChevronUp size={16} color={c.accent} /> : <ChevronDown size={16} color={c.accent} />}
+      </ButtonSurface>
+    </TransferCard>
+  );
+}
+
 export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) => void }) {
   const { confirm, confirmation } = useConfirmation();
   const c = useColors(),
@@ -488,8 +515,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
   }
   const detail = detailId ? visible.find(job => job.id === detailId) : undefined;
   const overall = uploadProgress(jobs);
-  const showProgress = tab === "Active" && overall.active &&
-    (overall.total > 1 || batches.length > 0 || !visible.some(job => job.direction === "Upload"));
+  const showProgress = tab === "Active" && overall.active;
   const empty = !visible.length && !showProgress;
   function historyFile(job: Transfer) {
     const file = files.find(f => f.id === job.file.id) ?? job.file;
@@ -506,6 +532,11 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
   function item(j: Transfer) {
     const f = historyFile(j);
     const time = transferTime(j);
+    const actions = (
+      <TransferActions job={j} disabled={!!busy}
+        onToggle={() => void workspace.control(j.id, j.status === "Running" ? "pause" : "resume").catch(report)}
+        onCancel={() => cancelTransfer(j)} />
+    );
     return (
       <View style={{ gap: 12 }}>
         <View style={[layout.row, { gap: 10 }]}>
@@ -521,20 +552,18 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
               {files.find(file => file.id === j.file.parent)?.name ?? j.group?.name ?? "All files"}
             </Label>}
           </View>
-          <TransferActions job={j} disabled={!!busy}
-            onToggle={() => void workspace.control(j.id, j.status === "Running" ? "pause" : "resume").catch(report)}
-            onCancel={() => cancelTransfer(j)} />
+{j.direction === "Upload" && actions}
         </View>
         {tab === "Active" ? <Progress
           jobs={[j]}
           single
-          graph={!showProgress && j.direction === "Upload"}
           reduce={reduce}
         /> : tab === "Uploaded" ? (
           j.verifying ? <Label muted size={12}>Verifying upload</Label> : j.alreadyBackedUp ? <Label muted>Already in ProjectCloud</Label> : <UploadTime uploadedAt={time} />
         ) : (
           <Label muted>{j.status === "Complete" ? "Downloaded" : j.direction + " · " + j.status}</Label>
         )}
+        {j.direction === "Download" && actions}
         {j.status === "Running" && !!j.retryAt && !j.verifying && !["network", "wifi", "queue"].includes(j.waitingFor ?? "") &&
           <RetryCountdown key={j.retryAt} until={j.retryAt} />}
         {j.direction === "Upload" && j.status === "Running" && j.waitingFor === "queue" &&
@@ -588,22 +617,12 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
               <Label muted size={13}>Last 7 days · {totals.seven.count} files · {formatSize(totals.seven.bytes)}</Label>
             </TransferCard>}
             {tab === "Failed" && account && <RecoverUploads key={account} account={account} />}
-            {tab === "Active" && !showProgress && overall.active && account && (
-              <UploadConnections key={account} account={account} />
-            )}
             {tab === "Active" && downloads.length > 0 && <TransferCard>
               <SpeedGraph title="Download speed" rate={downloads.reduce((sum, job) => sum + (job.speed ?? 0), 0)} />
             </TransferCard>}
             {showProgress && (
-              <TransferCard>
-                <View style={layout.row}>
-                  <View style={{ flex: 1 }}><Label strong size={16}>Upload progress</Label></View>
-                  <Text accessibilityLiveRegion="polite" style={{ color: c.accent, fontFamily: fonts.bold, fontSize: typeSize(13) }}>
-                    {overall.completed} of {overall.total} done
-                  </Text>
-                </View>
+              <UploadProgressCard overall={overall} reduce={reduce} busy={!!busy}>
                 {!!overall.details && <Label muted size={13}>{overall.details}</Label>}
-                <Progress graph jobs={overall.batch} reduce={reduce} />
                 {account && <UploadConnections key={account} account={account} />}
                 {batches.map(({ key, rows, running, paused }) => (
                   <View key={key} style={{ gap: 8, borderTopWidth: 1, borderColor: c.line, paddingTop: 12 }}>
@@ -623,8 +642,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
                     </View>
                   </View>
                 ))}
-                {!!busy && <Label muted size={12}>Updating uploads…</Label>}
-              </TransferCard>
+              </UploadProgressCard>
             )}
             {empty && <EmptyTransfers tab={tab} choose={pickFiles} />}
             {empty && tab === "Active" && overall.total > 0 && (

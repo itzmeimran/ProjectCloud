@@ -13,6 +13,7 @@ import { useFonts } from "expo-font";
 import { fontAssets, fonts as typography } from "./src/fonts";
 import * as Network from "expo-network";
 import { ConnectionBanner } from "./src/ConnectionBanner";
+import { BrandTitle } from "./src/BrandTitle";
 import { BrandMark } from "./src/BrandMark";
 import { useOffline } from "./src/services/connection";
 import { backgroundTransfers } from "./src/services/libraryQueue";
@@ -275,6 +276,7 @@ function Shell() {
               name="Utility"
               component={Utility}
               options={({ route }) => ({
+                ...(route.params.page === "Transfers" && { headerTitle: () => <BrandTitle /> }),
                 ...(route.params.page === "Edit profile" && sheetRouteOptions),
                 headerShown: ![
                   "Trash", "Request account deletion", "Change password", "Edit profile", "Storage",

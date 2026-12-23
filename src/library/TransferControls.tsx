@@ -3,7 +3,7 @@ import { Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Activity, AlertCircle, ArrowUpDown, CircleCheck, CloudUpload, Download,
   FilePlus2, FolderDown, Pause, Play, Upload, X } from "lucide-react-native";
 import { AnimatedEmptyState } from "../AnimatedEmptyState";
-import { Action, ButtonSurface, fonts, typeSize, useColors } from "../ui";
+import { Action, ButtonSurface, fonts, layout, typeSize, useColors } from "../ui";
 import type { Transfer } from "../services/workspace";
 
 const tabs = {
@@ -71,6 +71,13 @@ export function TransferActions({ job, disabled, onToggle, onCancel }: {
 }) {
   if (job.verifying || (job.status !== "Running" && job.status !== "Paused")) return null;
   const paused = job.status === "Paused";
+  if (job.direction === "Download") return (
+    <View style={[layout.row, { flexWrap: "wrap", gap: 8 }]}>
+      <Action small outline icon={paused ? Play : Pause} title={paused ? "Resume" : "Pause"}
+        disabled={disabled} onPress={onToggle} />
+      <Action small plain danger icon={X} title="Cancel" disabled={disabled} onPress={onCancel} />
+    </View>
+  );
   return (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       <Action iconOnly icon={paused ? Play : Pause} title={(paused ? "Resume " : "Pause ") + job.file.name}

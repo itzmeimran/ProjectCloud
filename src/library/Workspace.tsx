@@ -1,3 +1,4 @@
+import { BrandTitle } from "../BrandTitle";
 import {extensionQuery} from "./organizationRules";
 import {SearchTerm,SearchTools} from "./SearchTools";
 import {useFileDrop} from "./FileTools";
@@ -665,7 +666,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
             <BrandMark size={homeScreen ? 32 : 37} />
           )}
           <View style={{ flex: 1 }}>
-            <Text
+            {queue ? <BrandTitle /> : <Text
               numberOfLines={1}
               adjustsFontSizeToFit
               style={{
@@ -676,7 +677,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               }}
             >
               {brand}
-            </Text>
+            </Text>}
           </View>
           {photo && !queue && !account && <Action plain iconOnly icon={ListChecks} title="Select photos or videos" onPress={()=>setSelecting(true)}/>}
           <Action plain iconOnly icon={Bell} title="Notifications" onPress={() => utility("Notifications")} />
