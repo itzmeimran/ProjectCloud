@@ -17,6 +17,7 @@ import javax.net.ssl.HttpsURLConnection
 
 class PartTransport(private val context: android.content.Context) {
     private companion object {
+        val pacer = UploadPacer()
         val watchdog = Executors.newScheduledThreadPool(2)
     }
     internal var wifiOnly = false
@@ -89,6 +90,12 @@ class PartTransport(private val context: android.content.Context) {
     private fun progressStream(body: OutputStream, frame: EncryptedPart, account: String, progress: (Long) -> Unit) =
         object : FilterOutputStream(body) {
             private val network = UploadNetworks.route(context, route)
+            private fun pace(count: Int) {
+                // Unknown/VPN routes may be metered. Only exempt confirmed Wi-Fi.
+                if (network == UploadTraffic.Route.WIFI) return
+                val delay = pacer.reserve(account, SystemClock.elapsedRealtime(), count, Transfers.rate(context,account))
+                if (delay > 0) Thread.sleep(delay)
+            }
             private var written = 0L
             private fun advance(count: Int) {
                 UploadNetworks.traffic.record(account, network, count, SystemClock.elapsedRealtime())
@@ -101,6 +108,7 @@ class PartTransport(private val context: android.content.Context) {
                 val end = offset + length
                 while (position < end) {
                     val count = minOf(64 * 1024, end - position)
+                    pace(count)
                     out.write(bytes, position, count)
                     advance(count)
                     position += count
@@ -108,6 +116,7 @@ class PartTransport(private val context: android.content.Context) {
             }
 
             override fun write(value: Int) {
+                pace(1)
                 out.write(value)
                 advance(1)
             }

@@ -38,7 +38,7 @@ import { currentUploads, uploadBatches, uploadProgress, uploadTime, type BatchAc
 import { formatSize, type Entry } from "./model";
 import { mediaColumns } from "./browseLayouts";
 import { MediaRow } from "./MediaRow";
-import { transferRows, transferTime } from "./transferHistory";
+import { historyTotals, transferRows, transferTime } from "./transferHistory";
 import { useReducedMotion } from "./StorageRain";
 
 function bytes(n: number) {
@@ -282,7 +282,7 @@ function Progress({
 }) {
   const account = useWorkspace(state => state.mediaAccount);
   const meter = useMemo(() => new TransferMeter(account), [account]);
-  const [reading, setReading] = useState<ReturnType<TransferMeter["read"]>>();
+  const [reading, setReading] = useState<(ReturnType<TransferMeter["read"]> & {sampleTime:number})>();
   const live = !!account && snapshots.some(job =>
     job.direction === "Upload" && job.status === "Running" && !job.verifying &&
     (!job.waitingFor || (!single && job.waitingFor === "queue")));
@@ -290,7 +290,7 @@ function Progress({
     meter.sync(snapshots);
     const publish = () => {
       const next = meter.read(performance.now(), live);
-      if (next) setReading(next);
+      if (next) setReading({...next,sampleTime:Date.now()});
     };
     const initial = setTimeout(publish, 0);
     const interval = live ? setInterval(publish, 250) : undefined;
@@ -358,6 +358,10 @@ function Progress({
         <Label strong size={12}>{pct}%</Label>
       </View>
       {bar}
+      {graph && jobs.length>1 && remaining>0 && <Label muted size={12}>
+        {jobs.some(j=>j.waitingFor==="window"||j.status==="Paused")?"Queue estimate paused until all files can run":
+         speed>0 && transferring && reading?"Estimated queue finish · "+new Date(reading.sampleTime+remaining/speed*1000).toLocaleString():"Estimating queue finish…"}
+      </Label>}
       {graph && transferring && <SpeedGraph rate={speed} title="Upload speed" />}
       <View style={[layout.row, { flexWrap: "wrap", justifyContent: "space-between", gap: 5 }]}>
         {amount}
@@ -461,6 +465,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
     return tab === "Active" ? matches.sort((a, b) =>
       Number(a.waitingFor === "queue") - Number(b.waitingFor === "queue") || (b.priorityAt ?? 0) - (a.priorityAt ?? 0)) : matches;
   }, [jobs, tab]);
+  const totals=useMemo(()=>historyTotals(visible),[visible]);
   const data = useMemo(() => transferRows(visible, expanded, tab !== "Active", columns),
     [visible, expanded, tab, columns]);
   const downloads = visible.filter(job => job.direction === "Download" && job.status === "Running");
@@ -567,6 +572,11 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
               )}
             </View>
             <TransferTabs selected={tab} onChange={value => { showDetail(undefined); setTab(value); }} />
+            {(tab==="Uploaded"||tab==="Downloaded") && <TransferCard>
+              <Label strong size={14}>Completed transfers</Label>
+              <Label muted size={13}>Today · {totals.day.count} files · {formatSize(totals.day.bytes)}</Label>
+              <Label muted size={13}>Last 7 days · {totals.seven.count} files · {formatSize(totals.seven.bytes)}</Label>
+            </TransferCard>}
             {tab === "Failed" && account && <RecoverUploads key={account} account={account} />}
             {tab === "Active" && !showProgress && overall.active && account && (
               <UploadConnections key={account} account={account} />

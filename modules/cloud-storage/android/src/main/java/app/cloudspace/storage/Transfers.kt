@@ -21,7 +21,37 @@ interface StorageSession {
     fun accessTokenFor(account: UUID): String?
 }
 
+class BackupWake(context: Context, params: WorkerParameters) : Worker(context, params) {
+    override fun doWork(): Result {
+        val account = inputData.getString("account") ?: return Result.failure()
+        return try { Transfers.wake(applicationContext, account); Result.success() }
+        catch (_: Exception) { Result.retry() }
+    }
+}
+
 object Transfers {
+    private val wakes = mutableMapOf<String, Long>()
+    @Synchronized internal fun wake(c: Context, account: String) {
+        wakes.remove(account)
+        fillUploadSlots(c, account)
+    }
+    @Synchronized internal fun limits(c: Context, account: String, start: Int, end: Int, rate: Int) {
+        require(start in 0..23 && end in 0..23 && rate in listOf(0, 256000, 1000000, 2000000))
+        check(policies(c).edit().putInt("start:"+account,start).putInt("end:"+account,end)
+            .putInt("rate:"+account,rate).commit())
+        wake(c, account)
+    }
+    internal fun rate(c: Context, account: String) = policies(c).getInt("rate:"+account,0)
+    private fun window(c: Context, account: String): Long {
+        val prefs = policies(c)
+        return delayToWindow(prefs.getInt("start:"+account,0),prefs.getInt("end:"+account,0))
+    }
+    @Synchronized internal fun deferBackup(c: Context, id: String, job: JSONObject): Boolean {
+        val account = job.getString("account")
+        if (!job.has("backupVersion") || job.optBoolean("verifying") || window(c,account)==0L) return false
+        if (checkpoint(c,id,job.put("queued",true))) fillUploadSlots(c,account)
+        return true
+    }
     @Volatile var session: StorageSession? = null
     private val running = mutableSetOf<String>()
 
@@ -141,7 +171,7 @@ object Transfers {
             return
         }
         update(id, job.optString("kind") == "image", job.optString("state") == "running",
-            job.optBoolean("queued"), job.optBoolean("verifying"), job.has("source") && !job.has("copyFrom"))
+            job.optBoolean("queued"), job.optBoolean("verifying"), job.has("source") && !job.has("copyFrom"), job.has("backupVersion"))
     }
 
     private fun uploads(c: Context, account: String) = indexes.getOrPut(account) {
@@ -262,8 +292,18 @@ object Transfers {
     private fun fillUploadSlots(c: Context, account: String) {
         val index = uploads(c, account)
         val limit = otherLimit(c, account)
+        val delay = if (index.waitingBackup()) window(c, account) else 0L
+        if (delay > 0) {
+            val at = System.currentTimeMillis() + delay
+            if (kotlin.math.abs((wakes[account] ?: 0L) - at) > 1000L) {
+                val task = OneTimeWorkRequestBuilder<BackupWake>().setInputData(workDataOf("account" to account))
+                    .setInitialDelay(delay,TimeUnit.MILLISECONDS).build()
+                WorkManager.getInstance(c).enqueueUniqueWork("backup-window-"+account,ExistingWorkPolicy.REPLACE,task).result.get()
+                wakes[account] = at
+            }
+        }
         while (true) {
-            val id = index.next(photoUploadSlots, limit) ?: break
+            val id = index.next(photoUploadSlots, limit, delay == 0L) ?: break
             val job = read(c, id)
             check(job.getString("account") == account && job.optBoolean("queued"))
             val prefs = policies(c)
@@ -459,7 +499,8 @@ object Transfers {
         }
         // Report current constraints without persisting stale connectivity across restarts.
         if (job.getString("state") == "running") {
-            if (job.optBoolean("queued")) return job.put("waitingFor", "queue").toString()
+            if (job.optBoolean("queued")) return job.put("waitingFor",
+                if (job.has("backupVersion") && window(c,job.getString("account"))>0) "window" else "queue").toString()
             val manager = c.getSystemService(ConnectivityManager::class.java)
             val network = manager?.getNetworkCapabilities(manager.activeNetwork)
             when {

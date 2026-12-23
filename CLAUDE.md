@@ -72,6 +72,60 @@ Checked items are implemented. Device acceptance is tracked separately. Work thr
 - Local checks passed for TypeScript, changed-file lint, 50 focused tests, Android bundling, Kotlin compilation and the upload queue smoke test.
 - Device acceptance is pending. Follow the [consolidated test report](docs/enhancements-test-report.md) for the six walkthroughs.
 
+## Everyday experience enhancement plan
+
+Implementation checklist after code audit. Checked items include reused features and the requested fixed dashboard revision. Device acceptance is separate. See [audit and test report](docs/everyday-testing.md).
+
+### Gallery and media
+- [x] Pinch between two and five columns
+- [x] Muted hold previews
+- [x] Side-by-side photo comparison
+- [x] Resume unfinished videos
+- [x] First-use gesture hints
+
+### Storage
+- [x] Duplicate review with paired previews. Content matching requires the included migration.
+- [x] Possible burst detection by time, size and folder
+- [x] Large file size comparison
+- [x] Storage growth chart
+- [x] Estimated cleanup savings
+
+### Dashboard
+- [x] Frequent files and folders
+- [x] Backup setup below Storage only while disabled. Health details in Backup settings.
+- [x] Continue watching carousel
+- [x] Keep the dashboard organized in a fixed order. Customization removed by request.
+- [x] Branded refresh
+
+### File management
+- [x] Drag files into folders
+- [x] Undo move, trash and favorite changes
+- [x] Recently visited folders
+- [x] Floating selection toolbar
+- [x] Folder colors and icons
+
+### Search
+- [x] Recent terms and suggestions
+- [x] Type, date and size chips
+- [x] Matching text highlights
+- [x] Saved searches
+- [x] Local GPS coordinate search for readable completed photo transfers
+
+### Visual polish
+- [x] Animated favorite with haptics
+- [x] List and grid transitions
+- [x] Skeleton loading
+- [x] Animated selection marks (existing)
+- [x] Branded error and offline states
+- [x] Screen transitions (existing)
+
+### Transfers
+- [x] Queue completion estimate
+- [x] Live network visualization (existing)
+- [x] Backup time windows
+- [x] Daily and weekly history
+- [x] Mobile bandwidth control
+
 ## Private Space implementation plan
 
 Build Private Space in this repository, starting at **Shared → Private Space** on Android. It supports one-to-one conversations, temporary rooms and invite-only groups. Keep the regular Drive and Shared workflows available. This is a backlog. Unchecked items have no end-to-end sign-off.

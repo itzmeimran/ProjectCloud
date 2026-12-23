@@ -125,6 +125,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 return Result.success()
             }
             if (state!="running" || job.optBoolean("queued")) return Result.success()
+            if (uploading && Transfers.deferBackup(c,id,job)) return Result.success()
             transport.wifiOnly = job.getBoolean("wifi")
             if (!UploadNetworks.available(c, transport.wifiOnly)) return Result.retry()
             if (credentials(if (uploading) "status" else "read") == null) {

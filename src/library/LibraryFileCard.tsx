@@ -1,6 +1,7 @@
+import {useReducedMotion} from "../useMotionPreference";
 import { SwipeFileCard } from "./SwipeFileCard";
 import React, { useState } from "react";
-import { View } from "react-native";
+import { Animated,Platform,View } from "react-native";
 import { Ellipsis, Heart, Square, SquareCheck, Info, Users, Eye, Pencil, Layers } from "lucide-react-native";
 import { toggleFavorites, useFavoriteState } from "./favoriteSelection";
 import { Action, ButtonSurface, Label, layout, report, useColors } from "../ui";
@@ -47,13 +48,19 @@ export function LibraryFileCard({ file, choosing = false, selected = false, open
   const c = useColors();
   const [busy, setBusy] = useState(false);
   const starred = useFavoriteState(file);
+  const [scale]=useState(()=>new Animated.Value(1));
+  const reduce=useReducedMotion();
   const Check = selected ? SquareCheck : Square;
 
   function toggleFavorite() {
     if (busy) return;
+    if(!reduce){
+      scale.setValue(0.8);
+      Animated.spring(scale,{toValue:1,speed:24,bounciness:16,useNativeDriver:Platform.OS!=="web"}).start();
+    }
     setBusy(true);
     toggleFavorites([file])
-      .then(message => { if (message) notify?.(message); })
+
       .catch(report)
       .finally(() => setBusy(false));
   }
@@ -76,7 +83,7 @@ export function LibraryFileCard({ file, choosing = false, selected = false, open
             accessibilityLabel={starred ? "Remove " + file.name + " from favorites" : "Add " + file.name + " to favorites"}
             accessibilityState={{ selected: starred, disabled: busy }}
             disabled={busy} onPress={toggleFavorite} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-            <Heart size={19} color={starred ? c.danger : c.muted} fill={starred ? c.danger : "none"} />
+            <Animated.View style={{transform:[{scale}]}}><Heart size={19} color={starred ? c.danger : c.muted} fill={starred ? c.danger : "none"} /></Animated.View>
           </ButtonSurface>)}
           <Action plain iconOnly icon={Ellipsis} title={"Actions for " + file.name} onPress={actions} />
         </>}

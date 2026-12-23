@@ -143,7 +143,7 @@ export function Lightbox({
               selected={file.favorite}
               icon={Heart}
               onPress={() =>
-                toggleFavorites([file]).then(message => { if (message) notify(message); }).catch(report)
+                toggleFavorites([file]).catch(report)
               }
             />
             <Action

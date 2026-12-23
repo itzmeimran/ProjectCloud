@@ -85,6 +85,22 @@ class CloudStorageModule : Module() {
                 if (it.moveToFirst()) it.getString(0) else null
             }
         }.runOnQueue(imports)
+        AsyncFunction("photoLocation") { account: String, id: String ->
+            requireAccount(account)
+            val job = Transfers.read(context, java.util.UUID.fromString(id).toString())
+            require(job.getString("account") == account && job.getString("state") == "complete")
+            val uri = if (job.getString("direction") == "upload") Uri.parse(job.getString("source"))
+                else if (job.has("destination")) Uri.parse(job.getString("path"))
+                else Uri.fromFile(java.io.File(context.noBackupFilesDir, "transfers/" + id + "/content"))
+            require(uri.scheme == "file" || uri.scheme == "content")
+            val point = runCatching {
+                context.contentResolver.openInputStream(uri)?.use {
+                    androidx.exifinterface.media.ExifInterface(it).latLong?.toList()
+                }
+            }.getOrNull()
+            requireAccount(account)
+            point ?: emptyList<Double>()
+        }.runOnQueue(imports)
         AsyncFunction("uploadFingerprint") { account: String, source: String ->
             requireAccount(account)
             val uri = Uri.parse(source)
@@ -143,6 +159,10 @@ class CloudStorageModule : Module() {
         AsyncFunction("setWifiOnly") { account: String, wifi: Boolean -> requireAccount(account); Transfers.setWifiOnly(context, account, wifi) }
             .runOnQueue(transfers)
         // Keep the old fourth argument for installed JS bundles.
+        AsyncFunction("setTransferLimits") { account: String, start: Int, end: Int, rate: Int ->
+            requireAccount(account)
+            Transfers.limits(context,account,start,end,rate)
+        }.runOnQueue(transfers)
         AsyncFunction("setUploadPolicy") { account: String, wifi: Boolean, combine: Boolean, _: Boolean ->
             requireAccount(account)
             Transfers.setWifiOnly(context, account, wifi, combine)

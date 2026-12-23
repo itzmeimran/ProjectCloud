@@ -1,3 +1,7 @@
+import {SearchTerm,SearchTools} from "./SearchTools";
+import {useFileDrop} from "./FileTools";
+import { Visits, RefreshMark, recordVisit } from "./Dashboard";
+import { Compare, GalleryHint } from "./GalleryExtras";
 import { useReducedMotion } from "../useMotionPreference";
 import { memories, relativeGroup } from "./galleryTimeline";
 import { Memories, useGallerySelection } from "./GallerySelection";
@@ -133,6 +137,10 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const filesList = tab === "Files" && fileMode === "List";
   const LayoutIcon = layoutIcons[fileMode];
   const mediaMode = useWorkspace(s => selectedLayout(true, s.photoMode ?? (photo ? undefined : "Tiles")));
+  useEffect(()=>useWorkspace.subscribe((next,prev)=>{
+    if(browsing && !reduceMotion && (prev.fileMode!==next.fileMode || prev.photoMode!==next.photoMode))
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  }),[browsing,reduceMotion]);
   const count = Object.entries(criteria).filter(
     ([key, v]) => v !== empty[key as keyof Criteria] && v != null,
   ).length;
@@ -151,8 +159,10 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
     [selectedAlbum, setAlbum] = useState<Album>(),
     [selecting, setSelecting] = useState(false);
   const album = selectedAlbum?.id ?? null;
+  const [compare,setCompare]=useState(false);
   const [bulk, setBulk] = useState<Entry[]>([]);
   function clear() {
+    setCompare(false);
     setBulk([]);
     setIds([]);
     setSheet(null);
@@ -175,10 +185,11 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
     });
     return () => listener.remove();
   }, [ids.length, search, navigation, selecting]);
+  const drop=useFileDrop(clear);
   const history = useWorkspace((s) => s.searches);
   const recent = useLibraryPage(
     { scope: "recent", ordering: "Accessed" },
-    browsing && tab === "Home", false, 3,
+    browsing && tab === "Home", false, 50,
   );
   const favorites = useLibraryPage({ scope: "favorites" }, browsing && tab === "Home", false, 3);
   const photoOrdering = photoSort ?? (collection === "Recent" ? "Accessed" : photoSorts[0]);
@@ -263,6 +274,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
     );
   }
   function open(f: Entry, localOnly = false) {
+    if(!ids.length && !selecting && !localOnly)recordVisit(f);
     if (ids.length || selecting) toggle(f.id);
     else if (f.kind === "folder")
       navigation.push("Workspace", {
@@ -283,7 +295,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const mini = mediaMode === "Compact thumbnails";
   const summary = useMemo(() => folderSummary(listing, page.hasMore), [listing, page.hasMore]);
   const { width } = useWindowDimensions();
-  const zoom = usePhotoZoom(photo && mini, mediaColumns(width, mediaMode));
+  const zoom = usePhotoZoom(photo && mediaMode!=="Waterfall", mediaColumns(width, mediaMode));
   const columns = zoom.columns;
   const selection = useGallerySelection(route.key, listing, ids, setIds);
   const memoriesList = useMemo(() => photo && collection === "All photos" && !query && !count
@@ -305,7 +317,8 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         return date ? relativeGroup(date, group, formatter.format(date), now) : "Date unavailable";
       } : undefined);
   }, [listing, groupByDate, photoOrdering, group, mediaMode, columns, fileMode, groupMedia, tab, folderView, showCards]);
-  const choosing = photo ? ids.length > 0 : selecting || (ids.length > 0 && !sheet);
+  const pair=ids.length===2 ? listing.filter(f=>ids.includes(f.id)&&f.kind==="image" && f.shared!=="with") : [];
+  const choosing = selecting || (ids.length > 0 && (photo || !sheet));
   const emptyFolder = tab === "Files" && !listing.length && !query.trim() && !count &&
     !route.params.search && !page.busy && !page.error && !page.offline;
   const title =
@@ -320,11 +333,13 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
       <Home
         focused={browsing}
         loading={recent.busy || page.busy}
-        recentFiles={recent.entries}
+        recentFiles={recent.entries.slice(0,3)}
+        resume={recent.entries}
         favoriteFiles={favorites.entries}
         recentUploads={page.entries}
         open={open}
         add={setSheet}
+        backup={()=>utility("Automatic backup")}
         storage={() => utility("Storage")}
         recent={() => utility("Recent")}
         favorites={() => navigation.push("Workspace", { tab: "Favorites" })}
@@ -446,6 +461,8 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               )}
             </View>
           )}
+          {tab==="Files" && !folder && !route.params.search && !choosing && !query && !count && <Visits folders focused={browsing} open={open}/>}
+          {route.params.search && !choosing && <SearchTools criteria={criteria} update={update} term={query} set={setQuery} open={open}/>}
           {route.params.search && !query && (
             <View style={[layout.row, { flexWrap: "wrap" }]}>
               {!!history.length && <Action icon={X} title="Clear history" onPress={() => workspace.clearSearches().catch(report)} />}
@@ -468,6 +485,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
                 setGroup(period);
               }} />
           )}
+          {photo && !choosing && <GalleryHint/>}
           {sharedRoot && mediaAccount && !choosing && !search && <RecipientCard account={mediaAccount} notify={notify} />}
           {sharedRoot && !choosing && (
             <View
@@ -559,7 +577,8 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               gap: 0,
               marginHorizontal: 12,
               minHeight: 48,
-              borderBottomWidth: 1,
+              backgroundColor:c.card,borderRadius:20,elevation:6,position:"absolute",left:0,right:0,top:6,zIndex:5,
+              borderWidth: 1,
               borderColor: c.line,
             },
           ]}
@@ -570,6 +589,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               {ids.length ? ids.length + " selected" : "Select items"}
             </Label>
           </View>
+          {pair.length===2 && <Action plain iconOnly title="Compare photos" icon={Columns2} onPress={()=>setCompare(true)}/>}
           <Action plain iconOnly icon={ListChecks} title="Selection options" onPress={() => show("selection")} />
           {!!ids.length && (
             <>
@@ -631,6 +651,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               {brand}
             </Text>
           </View>
+          {photo && !queue && !account && <Action plain iconOnly icon={ListChecks} title="Select photos or videos" onPress={()=>setSelecting(true)}/>}
           <Action plain iconOnly icon={Bell} title="Notifications" onPress={() => utility("Notifications")} />
           {tab === "Home" && !queue && (
             <ButtonSurface
@@ -669,8 +690,9 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
       ) : (
         <View style={{ flex: 1, overflow: "hidden" }} {...zoom.handlers}>
         <View style={{ flex: 1 }} {...(photo ? selection.handlers : {})}>
+        <SearchTerm.Provider value={query}>
         <GalleryList gallery={photo} recent={photoOrdering === "Accessed"} pinching={zoom.pinching}
-          scrollEnabled={!zoom.pinching && !selection.dragging}
+          scrollEnabled={!drop.dragging && !zoom.pinching && !selection.dragging}
           key={fileMode + mediaMode + group + tab + collection + album + shareTab + groupMedia}
           data={rows}
           {...scrollProps}
@@ -685,10 +707,10 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               : page.error ? <PageNavigation page={page} /> : undefined
           }
           keyExtractor={(r) => r.items[0].id}
-          ListHeaderComponent={header}
+          ListHeaderComponent={<>{page.refreshing && <RefreshMark/>}{header}</>}
           contentContainerStyle={{
             paddingHorizontal: homeScreen ? 20 : 22,
-            paddingTop: choosing ? 20 : homeScreen ? 10 : 12,
+            paddingTop: choosing ? 66 : homeScreen ? 10 : 12,
             paddingBottom: 90,
             width: "100%",
             maxWidth: 800,
@@ -697,9 +719,13 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
             tab === "Home" ? undefined : page.busy ? (
-              photo ? <Label muted>Loading photos…</Label> : <FileSkeleton mode={showCards ? "List" : fileMode} />
+              photo ? <FileSkeleton mode="Basic grid"/> : <FileSkeleton mode={showCards ? "List" : fileMode} />
             ) : page.error ? undefined : page.offline ? (
-              <Label muted>Connect to the internet to load this view.</Label>
+              <View style={{alignItems:"center",padding:24,gap:10}}>
+                <BrandMark size={42}/><Label strong>You’re offline</Label>
+                <Label muted center>Reconnect to refresh ProjectCloud. Downloaded files are still available.</Label>
+                <Action outline icon={Folder} title="Offline files" onPress={()=>utility("Offline files")}/>
+              </View>
             ) : tab === "Files" ? (
               <FilesEmptyState query={query} filtered={count > 0} folder={!!folder} searching={!!route.params.search}
                 clear={() => { setQuery(""); update(empty); }}
@@ -749,24 +775,20 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
             ) : null;
             if (showCards || (filesList && !row.media)) {
               const file = row.items[0];
-              return (
-                <>
-                  {heading}
-                  <LibraryFileCard
+              const card=(<LibraryFileCard
                     sharing={sharedRoot || file.shared === "with" ? () => { setIds([file.id]); setSheet("share"); } : undefined}
                     file={file} choosing={choosing} selected={ids.includes(file.id)}
                     open={() => open(file)} notify={notify}
                     select={() => { setSelecting(true); toggle(file.id); }}
-                    actions={() => { setIds([file.id]); setSheet("actions"); }} />
-                </>
-              );
+                    actions={() => { setIds([file.id]); setSheet("actions"); }} />);
+              return <>{heading}{tab==="Files" && choosing && folderView && !file.shared ? drop.row(file,ids.includes(file.id),card):card}</>;
             }
             if (row.media) return (
               <View style={{ marginBottom: last || !mini ? 6 : compactGap, marginTop: first && index > 0 && !heading ? 6 : 0 }}>
                 {heading}
-                <MediaRow items={row.items} columns={columns} mode={mediaMode}
-                  zoomScale={photo && mini ? zoom.scale : undefined}
-                  startOnTile={photo && mini ? zoom.startOnTile : undefined}
+                <MediaRow previewVideos={photo && !choosing && !zoom.pinching} items={row.items} columns={columns} mode={mediaMode}
+                  zoomScale={photo && mediaMode!=="Waterfall" ? zoom.scale : undefined}
+                  startOnTile={photo && mediaMode!=="Waterfall" ? zoom.startOnTile : undefined}
                   open={open} selected={file => ids.includes(file.id)}
                   longPress={file => {
                     if (photo) selection.start(file);
@@ -791,6 +813,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
             );
           }}
         />
+        </SearchTerm.Provider>
         </View>
         </View>
       )}
@@ -819,6 +842,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           />
         </View>
       )}
+      {compare && <Compare files={pair} close={()=>setCompare(false)}/>}
       {sheet && (
         <Controls
           select={photo ? undefined : (id) => {

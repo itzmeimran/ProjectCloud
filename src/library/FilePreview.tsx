@@ -1,3 +1,4 @@
+import {Match} from "./SearchTools";
 import React from "react";
 import { View } from "react-native";
 import { Files } from "lucide-react-native";
@@ -26,7 +27,7 @@ export function FilePreview({ file, large = false, children }: {
         : icon}
     </View>
     <View style={{ flex: 1, gap: 4 }}>
-      <Label strong size={large ? 16 : 14} lines={large ? 2 : 1}>{file.name}</Label>
+      <Label strong size={large ? 16 : 14} lines={large ? 2 : 1}><Match name={file.name}/></Label>
       <Label muted size={large ? 13 : 12} lines={1}>{[kinds[file.kind], detail, large && file.shared === "with" && "Shared with you"].filter(Boolean).join(" · ")}</Label>
       {children}
     </View>

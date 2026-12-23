@@ -1,3 +1,5 @@
+import {Match} from "./SearchTools";
+import { HoldPreview } from "./GalleryExtras";
 import { SelectionMark } from "./GallerySelection";
 import { ThumbnailAnchor } from "../media/ThumbnailZoom";
 import React from "react";
@@ -13,8 +15,9 @@ import type { Entry } from "./model";
 export const compactGap = 2;
 
 export function MediaRow({
-  items, columns, mode = "Tiles", open, longPress, selected, caption, captionIncludesName, zoomScale, startOnTile,
+  previewVideos, items, columns, mode = "Tiles", open, longPress, selected, caption, captionIncludesName, zoomScale, startOnTile,
 }: {
+  previewVideos?:boolean;
   items: Entry[];
   columns: number;
   zoomScale?: Animated.Value;
@@ -28,6 +31,7 @@ export function MediaRow({
 }) {
   const c = useColors();
   const owner = useWorkspace(s => s.mediaAccount);
+  const [held,hold]=React.useState<string>();
   const compact = mode === "Compact thumbnails";
   const placements = mode === "Waterfall" ? waterfall(items) : undefined;
   const gap = compact ? compactGap : 6;
@@ -45,7 +49,7 @@ export function MediaRow({
         <FileIcon file={file} size={iconSize} />
         {!compact && !captionIncludesName && !file.trashed && !file.deletionPending && (
           <View style={styles.filename}>
-            <Label size={10} muted center lines={1}>{file.name}</Label>
+            <Label size={10} muted center lines={1}><Match name={file.name}/></Label>
           </View>
         )}
       </>
@@ -59,7 +63,8 @@ export function MediaRow({
           accessibilityState={{ selected: checked, disabled: file.deletionPending }}
           disabled={file.deletionPending}
           onPress={() => open(file)}
-          onLongPress={longPress ? () => longPress(file) : undefined}
+          onPressOut={()=>hold(undefined)}
+          onLongPress={longPress ? () => previewVideos && file.kind==="video" && file.owner===owner && !file.shared ? hold(file.id) : longPress(file) : undefined}
           style={{
             width: "100%", aspectRatio: aspect, overflow: "hidden",
             borderRadius: compact ? 0 : 7, backgroundColor: c.card,
@@ -76,6 +81,7 @@ export function MediaRow({
               )} />
           ) : icon}
           {(file.kind === "image" || file.kind === "video") && <ThumbnailAnchor id={file.id} />}
+          {held===file.id && previewVideos && <HoldPreview file={file}/>}
           {compact && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: 1, borderColor: c.line }]} />}
           {checked ? <SelectionMark /> : file.favorite && (
             <View pointerEvents="none" style={[styles.badge, { backgroundColor: "#ffffffec" }]}>

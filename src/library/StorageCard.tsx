@@ -1,10 +1,11 @@
+import {recordUsage} from "./storageInsights";
 import React from "react";
 import { Animated, Easing, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { ArrowRight, Video, Music, File, FileText, Trash2, Clock3, HardDrive, Image as PhotoIcon } from "lucide-react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 import { ButtonSurface, fonts, typeSize, Label, layout, useColors } from "../ui";
 import { storageTotals, type Entry, formatSize } from "./model";
-import { useWorkspace } from "../services/workspace";
+import { personalize, useWorkspace } from "../services/workspace";
 import { useMotionPreference } from "../useMotionPreference";
 
 const legendIconSize = 14;
@@ -55,6 +56,15 @@ export function StorageCard({
 }) {
   const c = useColors();
   const committed = useWorkspace(s => s.consumed);
+  const samples=useWorkspace(s=>s.personal.samples);
+  const account=useWorkspace(s=>s.mediaAccount);
+  React.useEffect(()=>{
+    if(!account || loading)return;
+    const day=new Date().toLocaleDateString();
+    const previous=samples?.at(-1);
+    if(previous?.day!==day||previous.bytes!==committed)
+      void personalize(p=>({...p,samples:recordUsage(p.samples??[],day,committed)})).catch(()=>{});
+  },[account,committed,loading,samples]);
   const available = useWorkspace(s => s.available);
   const plan = useWorkspace(s => s.plan);
   const planLabel = plan >= 1000 ? `${Number((plan / 1000).toFixed(2))} TB` : `${plan} GB`;

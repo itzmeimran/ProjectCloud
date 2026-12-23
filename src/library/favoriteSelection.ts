@@ -1,3 +1,4 @@
+import {notify} from "../feedback";
 import { manage } from "../services/library";
 import { useWorkspace } from "../services/workspace";
 import { create } from "zustand";
@@ -35,7 +36,11 @@ export async function toggleFavorites(files: Entry[]) {
   try {
     update(false);
     await manage({ type: "favorite", ids }, files);
-    return favorite ? "Added to favorites" : "Removed from favorites";
+    if(useWorkspace.getState().mediaAccount===account)notify(favorite?"Added to favorites":"Removed from favorites",async()=>{
+      const changed=files.filter(f=>f.favorite!==favorite).map(f=>({...f,favorite}));
+      if(changed.length)await manage({type:"favorite",ids:changed.map(f=>f.id)},changed);
+      update(true);
+    },account);
   } catch (error) {
     update(true);
     throw error;

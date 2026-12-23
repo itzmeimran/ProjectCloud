@@ -21,6 +21,7 @@ export type Appearance = "System" | "Light" | "Dark";
 // Reconcile terminal states, connectivity and background transfers.
 export const tickMs = 3000;
 export const networkWaitLabels = {
+  window:"Waiting for backup hours",
   queue: "Queued",
   wifi: "Waiting for unmetered Wi-Fi",
   network: "Waiting for a connection",
@@ -54,7 +55,18 @@ export interface Transfer {
   status: "Running" | "Cancelling" | "Paused" | "Complete" | "Cancelled" | "Failed";
   error?: string;
 }
+export interface Personal {
+  visits?: Record<string,{ count:number; at:number }>;
+  samples?: { day:string; bytes:number }[];
+  styles?: Record<string,{ icon:number; color:string }>;
+  searches?: { term:string; criteria:import("../library/Browse").Criteria }[];
+  hinted?: boolean;
+}
+export function personalize(update:(p:Personal)=>Personal) {
+  return commit(s=>({personal:update(s.personal)}));
+}
 interface Snapshot {
+  personal: Personal;
   concurrency: number;
   positions: Record<string, number>;
   searches: string[];
@@ -78,7 +90,7 @@ interface Snapshot {
 }
 function initial(): Snapshot {
   return {
-    positions: {},
+    personal: {}, positions: {},
     searches: [],
     consumed: 0,
     available: 0,
@@ -202,6 +214,7 @@ function localData(snapshot: Snapshot, endingSession = false) {
     jobs,
     galleryFolders: snapshot.galleryFolders,
     concurrency: snapshot.concurrency,
+    personal: endingSession ? {styles:snapshot.personal.styles, hinted:snapshot.personal.hinted, samples:snapshot.personal.samples} : snapshot.personal,
     positions: endingSession ? {} : snapshot.positions,
     searches: endingSession ? [] : snapshot.searches,
     notices: endingSession ? [] : snapshot.notices,
@@ -516,7 +529,7 @@ export const workspace: WorkspaceService = {
       modesReadAt = Date.now();
     }
     const prefs = values.prefs;
-    if (prefs && ["Wi-Fi only", "Multipath"].some(key => prefs[key] !== useWorkspace.getState().prefs[key])) {
+    if (prefs && ["Wi-Fi only", "Multipath",...Object.keys(prefs).filter(k=>/^(rate|window)[0-9]/.test(k))].some(key => prefs[key] !== useWorkspace.getState().prefs[key])) {
       await setTransferPolicy(account, prefs);
     }
     if (values.prefs && values.prefs["Upload notifications"] !== useWorkspace.getState().prefs["Upload notifications"]) {
@@ -573,7 +586,7 @@ export const workspace: WorkspaceService = {
     const polled = new Map<string, Transfer>();
     if (!account) return;
     const active = useWorkspace.getState().jobs.filter(j => j.status === "Running" || j.status === "Cancelling");
-    const snapshots = await readQueueBatch(account, active);
+    const snapshots = await readQueueBatch(account, active, useWorkspace.getState().prefs);
     active.forEach((job, index) => {
       if (snapshots[index] === job) return;
       polled.set(job.id, job);

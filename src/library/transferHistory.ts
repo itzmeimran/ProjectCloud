@@ -64,3 +64,16 @@ export function transferRows(visible: Transfer[], expanded: string[], history: b
   }
   return data;
 }
+
+export function historyTotals(jobs:Transfer[],now=new Date()){
+ const today=new Date(now);today.setHours(0,0,0,0);
+ const week=new Date(today);week.setDate(week.getDate()-6);
+ const day={count:0,bytes:0},seven={count:0,bytes:0};
+ for(const j of jobs){
+   const time=transferTime(j);
+   if(j.status!=="Complete"||j.alreadyBackedUp||j.file.kind==="folder"||time>now.getTime())continue;
+   if(time>=week.getTime()){seven.count++;seven.bytes+=j.file.size}
+   if(time>=today.getTime()){day.count++;day.bytes+=j.file.size}
+ }
+ return {day,seven};
+}

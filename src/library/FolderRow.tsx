@@ -1,3 +1,4 @@
+import {Match} from "./SearchTools";
 import { ThumbnailAnchor } from "../media/ThumbnailZoom";
 import React from "react";
 import { StyleSheet, View } from "react-native";
@@ -80,7 +81,7 @@ export function FolderRow({
           </View>}
         </View>
         <View style={[styles.caption, list && { flex: 1 }, masonry && styles.cardCaption]}>
-          <Label size={13} center={grid} strong lines={list ? 1 : 2}>{file.name}</Label>
+          <Label size={13} center={grid} strong lines={list ? 1 : 2}><Match name={file.name}/></Label>
           <Label size={11} center={grid} muted lines={1}>
             {list ? kindNames[file.kind] + (timestamp != null && Number.isFinite(timestamp) ? " · " + date.format(timestamp) : "") : detail}
           </Label>

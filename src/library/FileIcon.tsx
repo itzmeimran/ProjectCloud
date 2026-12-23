@@ -1,3 +1,5 @@
+import {folderIcons} from "./FileTools";
+import {useWorkspace} from "../services/workspace";
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
@@ -19,11 +21,16 @@ export const fileTypeStyles = {
 } as const;
 
 export function FileIcon({ file, size = 56 }: {
-  file: Pick<Entry, "name" | "kind" | "mime">;
+  file: {id?:string} & Pick<Entry, "name" | "kind" | "mime">;
   size?: number;
 }) {
   const c = useColors();
+  const style=useWorkspace(s=>file.kind==="folder" && file.id ? s.personal.styles?.[file.id]:undefined);
   if (file.kind === "folder") {
+    if(style){
+      const Icon=folderIcons[style.icon]??folderIcons[0];
+      return <Icon size={size} color={style.color} fill={style.color+"33"}/>;
+    }
     return (
       <Svg width={size} height={size * 42 / 54} viewBox="0 0 54 42">
         <Path fill="#3879db" d="M3 9Q3 3 9 3H20Q23 3 25 6L28 9H44Q50 9 50 15V32H3Z" />

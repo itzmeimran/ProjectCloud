@@ -1,3 +1,4 @@
+import {BrandMark} from "../BrandMark";
 import { RotateCcw, ChevronLeft, ChevronRight } from "lucide-react-native";
 import React from "react";
 import { View } from "react-native";
@@ -16,6 +17,7 @@ export function PageNavigation({
     <View style={[layout.row, { flexWrap: "wrap" }]}>
       {page.error ? (
         <View style={[layout.row, { width: "100%", paddingVertical: 10 }]}>
+          <BrandMark size={32}/>
           <View style={{ flex: 1 }}>
             <Label muted>{page.error}</Label>
           </View>

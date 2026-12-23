@@ -10,12 +10,12 @@ function distance({ nativeEvent: { touches } }: GestureResponderEvent) {
 export function usePhotoZoom(enabled: boolean, base: number) {
   const reduced = useReducedMotion();
   const [scale] = useState(() => new Animated.Value(1));
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState<number>();
   const [pinching, setPinching] = useState(false);
   const gesture = useRef({ start: 0, factor: 1 });
   const firstTouch = useRef<number | undefined>(undefined);
-  const limit = (n: number) => Math.max(2, Math.min(Math.max(6, base * 2), Math.round(n)));
-  const columns = enabled ? limit(base / zoom) : base;
+  const limit = (n: number) => Math.max(2, Math.min(5, Math.round(n)));
+  const columns = enabled ? limit(zoom ?? base) : base;
   function capture(event: GestureResponderEvent) {
     const { touches } = event.nativeEvent;
     return enabled && touches.length === 2 && touches.some(t => t.identifier === firstTouch.current);
@@ -32,7 +32,7 @@ export function usePhotoZoom(enabled: boolean, base: number) {
         create: { type: "easeOut", property: "opacity" },
         delete: { type: "easeIn", property: "opacity" },
       });
-      setZoom(base / next);
+      setZoom(next);
     }
     setPinching(false);
     if (reduced) scale.setValue(1);

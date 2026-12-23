@@ -1,3 +1,4 @@
+import {limits,outside} from "../library/transferLimits";
 import type * as Expo from "expo-modules-core";
 import { newId, type Entry } from "../library/model";
 import type { Transfer } from "./workspace";
@@ -71,7 +72,13 @@ export function readUploadActivity(account: string) {
   return optionalQueue()?.uploadActivity?.(account);
 }
 
+export async function photoLocation(account:string,job:string){
+ const native=optionalQueue();
+ if(!native?.photoLocation)throw Error("Photo location search requires an updated Android build.");
+ return native.photoLocation(account,job);
+}
 interface NativeQueue {
+  photoLocation?(account:string,job:string):Promise<number[]>;
   prioritizeUpload?(account: string, id: string): Promise<number>;
   uploadActivity?(account: string): Promise<UploadActivity>;
   publicDownloads?: boolean;
@@ -83,6 +90,7 @@ interface NativeQueue {
   addListener?(name: "uploadProgress", listener: (sample: UploadProgress) => void): { remove(): void };
   setConcurrency?(account: string, limit: number): Promise<void>;
   setWifiOnly(account: string, wifi: boolean): Promise<void>;
+  setTransferLimits?(account:string,start:number,end:number,rate:number):Promise<void>;
   setUploadPolicy?(account: string, wifi: boolean, combine: boolean, charging: boolean): Promise<void>;
   setUploadNotifications?(account: string, enabled: boolean): Promise<void>;
   uploadFingerprint?(account: string, source: string): Promise<string>;
@@ -131,6 +139,9 @@ export async function setTransferConcurrency(account: string, limit: number) {
 
 export async function setTransferPolicy(account: string, prefs: Record<string, boolean>) {
   const native = optionalQueue();
+  const {start,end,rate}=limits(prefs);
+  if(native?.setTransferLimits)await native.setTransferLimits(account,start,end,rate);
+  else if(start!==end||rate)throw Error("Update the Android app to use backup hours and mobile limits.");
   const wifi = !!prefs["Wi-Fi only"];
   if (native?.setUploadPolicy) {
     // Clear charging constraints on existing backups in older Android clients.
@@ -317,15 +328,19 @@ function reconcileServerStatus(next: Transfer, status: string | undefined, measu
     return { ...next, finishedAt: measuredAt, status: status === "failed" ? "Failed" : "Cancelled", waitingFor: undefined, verifying: false };
   return { ...next, measuredAt };
 }
-export async function readQueueBatch(account: string, jobs: Transfer[]): Promise<Transfer[]> {
+export async function readQueueBatch(account: string, jobs: Transfer[], prefs:Record<string,boolean>={}): Promise<Transfer[]> {
   const native = optionalQueue();
   const waiting = new Set(await native?.waitingUploads?.(account).catch(() => []));
   // Avoid a promise and a native call for every waiting file. Bound the fallback
   // too, for older Android builds without waitingUploads.
   const snapshots = jobs.slice();
+  const delayed=outside(prefs,new Date().getHours());
   const indexes: number[] = [];
   jobs.forEach((job, i) => {
-    if (job.waitingFor !== "queue" || !waiting.has(job.id)) indexes.push(i);
+    if ((job.waitingFor==="queue"||job.waitingFor==="window") && waiting.has(job.id)){
+      const waitingFor=job.file.backupVersion && delayed?"window":"queue";
+      if(job.waitingFor!==waitingFor)snapshots[i]={...job,waitingFor};
+    }else indexes.push(i);
   });
   for (let start = 0; start < indexes.length; start += 16) {
     await Promise.all(indexes.slice(start, start + 16).map(async i => {

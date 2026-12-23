@@ -1,3 +1,4 @@
+import {TransferLimits} from "./TransferLimits";
 import React from "react";
 import { AppState, Linking, Platform, View } from "react-native";
 import { Camera, CloudUpload, Images, Network, Sparkles, Video, Wifi } from "lucide-react-native";
@@ -21,6 +22,17 @@ export function ProfilePreferences({ page, navigation }: {
   const account = useWorkspace(s => s.mediaAccount);
   const folders = useWorkspace(s => s.galleryFolders);
   const status = useBackupStatus(s => s.account === account ? s.message : "");
+  const jobs=useWorkspace(s=>s.jobs);
+  const health=React.useMemo(()=>{
+    let pending=0,failed=0,last=0;
+    for(const job of jobs){
+      if(!job.file.backupVersion || job.direction!=="Upload")continue;
+      if(job.status==="Running" || job.status==="Paused")pending++;
+      if(job.status==="Failed")failed++;
+      if(job.status==="Complete")last=Math.max(last,job.finishedAt??job.uploadedAt??0);
+    }
+    return pending+" pending · "+failed+" failed · "+(last?"Last saved "+new Date(last).toLocaleString():"No completed backups yet");
+  },[jobs]);
   const legacy = !prefs["Device media"] && folders.length > 0;
   const enabled = !!prefs["Automatic backup"];
   const videos = prefs["Include videos"] ?? !legacy;
@@ -95,7 +107,7 @@ export function ProfilePreferences({ page, navigation }: {
         {enabled && <SettingsStatus icon={CloudUpload}
           title={access === "denied" ? "Backup needs access" : "Automatic backup is on"}
           tone={access === "denied" || access === "limited" ? "attention" : "positive"}
-          detail={access === "denied" ? "Allow media access to resume backups." : status || "Check Transfers for upload progress."} />}
+          detail={access === "denied" ? "Allow media access to resume backups." : [status,health].filter(Boolean).join("\n")} />}
         <SettingsGroup>
           <SettingsToggle icon={CloudUpload} title="Automatic backup"
             detail={legacy ? folders.map(f => f.name).join(", ") : "Save new " + (videos ? "photos and videos" : "photos") + " to your cloud."}
@@ -111,6 +123,7 @@ export function ProfilePreferences({ page, navigation }: {
             onPress={() => Linking.openSettings().catch(report)} />}
         </SettingsGroup>
         <Label muted size={12}>Changes apply to future scans. Manage queued uploads in Transfers.</Label>
+        <TransferLimits/>
         <SettingsGroup title="Transfer network">
           <SettingsToggle icon={Network} title="Use Wi-Fi and mobile data together" {...setting("Multipath", combined)} />
           <SettingsToggle icon={Wifi} title="Wi-Fi only" {...setting("Wi-Fi only", wifiOnly)} />

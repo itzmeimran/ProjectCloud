@@ -1,6 +1,7 @@
+import { FolderStyle, reversible } from "./FileTools";
 import { MediaDetails } from "./MediaDetails";
 import { useConfirmation } from "../ConfirmationSheet";
-import { invalidateLibrary, manage, useLibraryPage, usePath } from "../services/library";
+import { invalidateLibrary, useLibraryPage, usePath } from "../services/library";
 import { PageNavigation } from "./PageNavigation";
 import { api } from "../services/supabase";
 import React, { useState } from "react";
@@ -135,7 +136,7 @@ export function Controls({
       setBusy(false);
     }
   }
-  const change = (command: Change) => run(() => manage(command, selected));
+  const change = (command: Change) => run(() => reversible(command, selected));
   const download = (zip: boolean) => run(async () => {
     await workspace.transfer("Download", selected, undefined, zip);
     transfers();
@@ -328,6 +329,7 @@ export function Controls({
           </Label>
         </>
       )}
+      {mode==="actions" && selected.length===1 && first?.kind==="folder" && first.shared!=="with" && <FolderStyle file={first}/>}
       {mode === "actions" && first && (
         <FileActions files={selected} busy={busy} download={download} run={run}
           navigate={next => {
@@ -337,8 +339,7 @@ export function Controls({
           select={select ? () => select(first.id) : undefined}
           rotate={rotatePhoto ? () => { rotatePhoto(); close(); } : undefined}
           favorite={() => run(async () => {
-            const message = await toggleFavorites(selected);
-            if (message) notify?.(message);
+            await toggleFavorites(selected);
           }, close)}
           remove={() => confirm("trash", "Move to trash?",
             "You can restore these items from Trash for 30 days before they are permanently deleted.",

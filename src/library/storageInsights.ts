@@ -42,3 +42,35 @@ export function storageInsights(files: Entry[]) {
     duplicates: { count: candidates.length, size: candidates.reduce((sum, file) => sum + file.size, 0) },
   };
 }
+
+export function reviewPairs(files:Entry[],groups?:string[][]){
+  const live=activeFiles(files).filter(f=>f.kind!=="folder");
+  const index=new Map(live.map(f=>[f.id,f]));
+  const copies:[Entry,Entry][]=[];
+  const bursts:[Entry,Entry][]=[];
+  if(groups){
+    for(const group of groups){
+      const matches=group.map(id=>index.get(id)).filter((f):f is Entry=>!!f);
+      for(const f of matches.slice(1))copies.push([matches[0],f]);
+    }
+  }else{
+    const first=new Map<string,Entry>();
+    for(const f of live){
+      const key=f.name+"|"+f.size;
+      const original=first.get(key);
+      if(original)copies.push([original,f]);
+      else first.set(key,f);
+    }
+  }
+  const seen=new Map<string|null,Entry>();
+  for(const f of live.filter(f=>f.kind==="image" && f.capturedAt).sort((a,b)=>a.capturedAt!-b.capturedAt!)){
+    const prev=seen.get(f.parent);
+    if(prev && f.capturedAt!-prev.capturedAt!<=3000 && Math.min(f.size,prev.size)>=Math.max(f.size,prev.size)*0.6)
+      bursts.push([prev,f]);
+    seen.set(f.parent,f);
+  }
+  return {copies,bursts,savings:copies.reduce((sum,[,f])=>sum+f.size,0)};
+}
+export function recordUsage(samples:{day:string;bytes:number}[], day:string,bytes:number){
+  return [...samples.filter(s=>s.day!==day),{day,bytes}].slice(-30);
+}

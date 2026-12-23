@@ -59,10 +59,20 @@ function entry({
     children: children ?? undefined,
   };
 }
+export async function visitedEntries(owner:string,ids:string[],signal:AbortSignal){
+  if(!ids.length)return [];
+  const {data,error}=await api.from("cloud_items").select("id,owner_id,parent_id,name,kind,size_bytes,mime_type,created_at,captured_at,modified_at,trashed_at")
+    .eq("owner_id",owner).in("id",ids).is("trashed_at",null).abortSignal(signal);
+  if(error)throw error;
+  const states=await api.from("cloud_item_state").select("item_id,favorite").eq("user_id",owner).in("item_id",ids).abortSignal(signal);
+  if(states.error)throw states.error;
+  const favorites=new Set(states.data.filter(row=>row.favorite).map(row=>row.item_id));
+  return (data as Item[]).map(item=>entry({item,received:false,children:null,accessed_at:null,deletion_pending:false,favorite:favorites.has(item.id)}));
+}
 // Resolve only the name currently being compared in the upload review.
 export async function uploadConflictFile(owner: string, parent: string | null, name: string, signal: AbortSignal) {
   let query = api.from("cloud_items")
-    .select("id,owner_id,parent_id,name,kind,size_bytes,mime_type,created_at,modified_at,trashed_at")
+    .select("id,owner_id,parent_id,name,kind,size_bytes,mime_type,created_at,captured_at,modified_at,trashed_at")
     .eq("owner_id", owner).eq("name", name).is("trashed_at", null);
   query = parent ? query.eq("parent_id", parent) : query.is("parent_id", null);
   const { data, error } = await query.abortSignal(signal).maybeSingle();

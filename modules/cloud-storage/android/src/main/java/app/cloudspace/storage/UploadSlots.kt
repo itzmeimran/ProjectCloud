@@ -11,8 +11,11 @@ internal class UploadSlots {
 
     private class Lane {
         val waiting = linkedSetOf<String>()
+        val manual = linkedSetOf<String>()
         val active = mutableSetOf<String>()
     }
+    private val backups = mutableSetOf<String>()
+    fun waitingBackup() = backups.isNotEmpty()
     private val photos = Lane()
     private val others = Lane()
     private var preferPhoto = true
@@ -32,9 +35,11 @@ internal class UploadSlots {
     val remaining get() = active + queued + verifying
 
     fun update(id: String, photo: Boolean, running: Boolean, waiting: Boolean, verifying: Boolean,
-               localSource: Boolean = true) {
+               localSource: Boolean = true, backup: Boolean = false) {
+        if (running && waiting && backup) backups.add(id) else backups.remove(id)
         if (running && localSource) local.add(id) else local.remove(id)
         val lane = if (photo) photos else others
+        if (running && waiting && !verifying && !backup) lane.manual.add(id) else lane.manual.remove(id)
         if (running && verifying) checking.add(id) else checking.remove(id)
         if (running && !verifying && waiting) lane.waiting.add(id) else lane.waiting.remove(id)
         if (running && !verifying && !waiting) lane.active.add(id) else lane.active.remove(id)
@@ -43,6 +48,12 @@ internal class UploadSlots {
     fun promote(id: String) {
         val lane = if (id in photos.waiting) photos else others
         if (!lane.waiting.remove(id)) return
+        if (lane.manual.remove(id)) {
+            val behind = lane.manual.toList()
+            lane.manual.clear()
+            lane.manual.add(id)
+            lane.manual.addAll(behind)
+        }
         val rest = lane.waiting.toList()
         lane.waiting.clear()
         lane.waiting.add(id)
@@ -52,9 +63,9 @@ internal class UploadSlots {
     fun waitingIds() = photos.waiting.toList() + others.waiting
     fun activeIds() = photos.active.toList() + others.active
 
-    fun next(photoLimit: Int, otherLimit: Int): String? {
-        val photo = if (photos.active.size < photoLimit) photos.waiting.firstOrNull() else null
-        val other = if (others.active.size < otherLimit) others.waiting.firstOrNull() else null
+    fun next(photoLimit: Int, otherLimit: Int, allowBackup: Boolean = true): String? {
+        val photo = if (photos.active.size < photoLimit) (if (allowBackup) photos.waiting else photos.manual).firstOrNull() else null
+        val other = if (others.active.size < otherLimit) (if (allowBackup) others.waiting else others.manual).firstOrNull() else null
         val next = if (preferPhoto) photo ?: other else other ?: photo
         if (next != null) preferPhoto = next != photo
         return next
