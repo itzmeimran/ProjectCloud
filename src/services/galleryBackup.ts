@@ -10,6 +10,8 @@ import { useWorkspace, workspace } from "./workspace";
 import { api } from "./supabase";
 
 export const galleryStorage = requireOptionalNativeModule<{
+  reviewLocal?(account:string,ids:string[],trash:boolean):Promise<string[]>;
+  watchMedia?(account:string,enabled:boolean,camera:boolean,images:boolean,videos:boolean):Promise<void>;
   folderDisplayName?(account: string, tree: string): Promise<string | null>;
   galleryChildren?(account: string, tree: string, parent: string | null): Promise<GalleryFile[]>;
   deviceMedia?(account: string, video: boolean, camera: boolean, before: string): Promise<GalleryFile[]>;
@@ -24,7 +26,7 @@ export async function mediaAccess(videos: boolean, request = false) {
   return access;
 }
 
-async function* devicePages(account: string, camera: boolean, access: Awaited<ReturnType<typeof mediaAccess>>) {
+export async function* devicePages(account: string, camera: boolean, access: Awaited<ReturnType<typeof mediaAccess>>) {
   let images = access.images, videos = access.video;
   let imageCursor = "", videoCursor = "";
   while (images || videos) {
@@ -38,7 +40,7 @@ async function* devicePages(account: string, camera: boolean, access: Awaited<Re
   }
 }
 
-async function* folderPages(account: string, folders: { uri: string }[]) {
+export async function* folderPages(account: string, folders: { uri: string }[]) {
   for (const folder of folders) {
     const pending: (string | null)[] = [null];
     const visited = new Set<string | null>();
@@ -77,6 +79,21 @@ export function useGalleryBackup() {
   const prefs = useWorkspace(s => s.prefs);
   const folders = useWorkspace(s => s.galleryFolders);
   const recovered = useRecoveredAccount();
+  useEffect(() => {
+    if (!account || recovered !== account || !galleryStorage?.watchMedia) return;
+    let active = true;
+    async function configure(id: string) {
+      const watch = enabled && !!prefs["Device media"] && !!prefs["Backup reminders"] && prefs["Upload notifications"] !== false;
+      const access = watch ? await mediaPermissions(prefs["Include videos"] !== false) : undefined;
+      if (active) await galleryStorage?.watchMedia?.(id, watch, !!prefs["Camera only"], !!access?.images, !!access?.video);
+    }
+    const refresh = () => { void configure(account).catch(() => {
+      if (active) useBackupStatus.setState({ account, message: "Could not schedule backup reminders." });
+    }); };
+    refresh();
+    const sub = AppState.addEventListener("change", state => { if (state === "active") refresh(); });
+    return () => { active = false; sub.remove(); };
+  }, [account, enabled, recovered, prefs]);
   useEffect(() => {
     if (!account || recovered !== account || !enabled) return;
     const owner = account;

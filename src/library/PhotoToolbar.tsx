@@ -1,3 +1,4 @@
+import { useWorkspace } from "../services/workspace";
 import {AlbumCover} from "./Organize";
 import React, { useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Modal, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -28,6 +29,7 @@ function AlbumOptions({ current, choose, back }: {
   back: () => void;
 }) {
   const c = useColors();
+  const guards = useWorkspace(s=>s.personal.guards);
   const albums = useLibraryPage({ scope: "all", category: "folder", ordering: "Name" }, true, true);
   const scroll = usePageScroll(albums.more);
   return (
@@ -42,12 +44,13 @@ function AlbumOptions({ current, choose, back }: {
         {...scroll}
         renderItem={({ item }) => {
           const active = item?.id === current?.id;
+          const locked = item && guards?.includes(item.id);
           return (
             <ButtonSurface accessibilityRole="radio" accessibilityState={{ checked: active }}
               style={[styles.item, { backgroundColor: active ? c.tint : c.card }]}
               onPress={() => choose(item ?? undefined)}>
-              <AlbumCover folder={item?.id??"root"} fallback={<Folder size={16} color={active ? c.accent : c.muted} />}/>
-              <View style={{ flex: 1 }}><Label size={14} lines={1} strong={active}>{item?.name ?? "All files"}</Label></View>
+              {locked ? <Folder size={16} color={c.muted}/> : <AlbumCover folder={item?.id??"root"} fallback={<Folder size={16} color={active ? c.accent : c.muted} />}/>}
+              <View style={{ flex: 1 }}><Label size={14} lines={1} strong={active}>{locked ? "Private album · Unlock" : item?.name ?? "All files"}</Label></View>
               {active && <Check size={16} color={c.accent} />}
             </ButtonSurface>
           );
@@ -60,8 +63,9 @@ function AlbumOptions({ current, choose, back }: {
 }
 
 export function PhotoToolbar({
-  collection, album, choose, mode, count, filter, view, sort, group, organize,
+  collection, album, choose, mode, count, filter, view, sort, group, organize, review,
 }: {
+  review?: () => void;
   collection: Collection;
   album?: Album;
   choose: (value: Collection, album?: Album) => void;
@@ -117,6 +121,7 @@ export function PhotoToolbar({
               choose={item => { close(); choose("Albums", item); }}
               back={() => setMenu({ ...menu, albums: false })} /> : (
               <ScrollView>
+                {review && <Action small plain icon={Images} title="Photo review" onPress={()=>{close();review()}}/>}
                 {(Object.keys(collections) as Collection[]).map(name => {
                   const Icon = collections[name];
                   const active = name === collection;

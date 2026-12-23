@@ -173,6 +173,19 @@ class PartTransport(private val context: android.content.Context) {
         }
     }
 
+    internal fun readPart(spec: PartSpec, dek: String, signed: String, sink: OutputStream) {
+        val frame = part(spec, dek)
+        val request = connection(signed, spec)
+        try {
+            val end = frame.storedOffset + frame.storedLength - 1
+            request.setRequestProperty("Range", "bytes=${frame.storedOffset}-$end")
+            check(request.responseCode == 206)
+            check(request.getHeaderField("Content-Range")?.startsWith("bytes ${frame.storedOffset}-$end/") == true)
+            check(request.getHeaderFieldLongCompat("Content-Length") == frame.storedLength)
+            request.inputStream.use { frame.decrypt(it, sink) }
+        } finally { request.disconnect(); active = null }
+    }
+
     fun download(spec: PartSpec, dek: String, signed: String, stage: File, received: (Int) -> Unit) {
         val frame = part(spec, dek)
         val request = connection(signed, spec)

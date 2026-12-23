@@ -1,8 +1,9 @@
+import {BackupReview} from "./BackupReview";
 import {StorageAccessFramework} from "expo-file-system/legacy";
 import {TransferLimits} from "./TransferLimits";
 import React from "react";
 import { AppState, Linking, Platform, View } from "react-native";
-import { Camera, CloudUpload, Images, Network, Sparkles, Video, Wifi } from "lucide-react-native";
+import { Camera, CloudUpload, HardDrive, Images, Network, Sparkles, Video, Wifi } from "lucide-react-native";
 import { NotificationPreferences } from "./NotificationPreferences";
 import { ThemePicker } from "./ThemePicker";
 import { SettingsGroup, SettingsRow, SettingsStatus, SettingsToggle } from "./SettingsGroup";
@@ -13,7 +14,6 @@ import { useWorkspace, workspace } from "../services/workspace";
 import { Label, report } from "../ui";
 import { ProfilePage } from "./ProfilePage";
 import { nativeMedia } from "../media/native";
-import { HardDrive } from "lucide-react-native";
 
 export function ProfilePreferences({ page, navigation }: {
   page: "Settings" | "Automatic backup" | "Notification preferences";
@@ -146,6 +146,7 @@ export function ProfilePreferences({ page, navigation }: {
         </SettingsGroup>
         <Label muted size={12}>Changes apply to future scans. Manage queued uploads in Transfers.</Label>
         <SettingsGroup><SettingsToggle icon={CloudUpload} title="Clean up transfer history" detail="Hide completed entries after 30 days. Offline files and backup receipts stay intact." {...setting("Clean history",!!prefs["Clean history"])}/></SettingsGroup>
+        {account && <BackupReview key={account}/>}
         <TransferLimits/>
         {largeCache !== undefined && <SettingsGroup title="Device storage">
           <SettingsToggle icon={HardDrive} title="Use a larger cache" value={largeCache} disabled={saving}

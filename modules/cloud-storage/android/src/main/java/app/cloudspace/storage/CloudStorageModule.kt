@@ -66,7 +66,7 @@ class CloudStorageModule : Module() {
         Function("renewTransferSession") { account: String, token: String, expires: Double ->
             BackgroundTransfers.renew(account, token, expires.toLong())
         }
-        Function("clearTransferSession") { BackgroundTransfers.clear() }
+        Function("clearTransferSession") { BackgroundTransfers.clear(); MediaDiscovery.stop(context) }
         OnStartObserving {
             Transfers.onUploadProgress = { sample -> sendEvent("uploadProgress", sample) }
         }
@@ -84,6 +84,12 @@ class CloudStorageModule : Module() {
             context.contentResolver.query(document, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             }
+        }.runOnQueue(imports)
+        AsyncFunction("analyzePhoto") { account: String, id: String ->
+            requireAccount(account)
+            val result = PhotoAnalysis.inspect(context,UUID.fromString(id).toString(),account)
+            requireAccount(account)
+            result
         }.runOnQueue(imports)
         AsyncFunction("photoLocation") { account: String, id: String ->
             requireAccount(account)
@@ -116,6 +122,27 @@ class CloudStorageModule : Module() {
             }
             requireAccount(account)
             digest.digest().joinToString("") { "%02x".format(it) }
+        }.runOnQueue(imports)
+        AsyncFunction("watchMedia") { account: String, enabled: Boolean, camera: Boolean, images: Boolean, videos: Boolean ->
+            requireAccount(account)
+            MediaDiscovery.configure(context, enabled, camera, images, videos)
+        }.runOnQueue(imports)
+        AsyncFunction("reviewLocal") { account: String, ids: List<String>, trash: Boolean ->
+            requireAccount(account)
+            require(ids.size in 1..10)
+            val checker = BackupCheck(context, account)
+            val verified = ids.distinct().associateWith { checker.verify(it) }
+            if (trash) {
+                require(android.os.Build.VERSION.SDK_INT >= 30 && verified.values.all(DeviceMedia::isLibrarySource))
+                val request = android.provider.MediaStore.createTrashRequest(context.contentResolver, verified.values.toList(), true)
+                kotlinx.coroutines.runBlocking(Dispatchers.Main) {
+                    requireAccount(account)
+                    val activity = requireNotNull(appContext.currentActivity)
+                    check(activity.hasWindowFocus())
+                    activity.startIntentSenderForResult(request.intentSender, 8124, null, 0, 0, 0)
+                }
+            }
+            verified.keys.toList()
         }.runOnQueue(imports)
         AsyncFunction("deviceMedia") { account: String, video: Boolean, camera: Boolean, before: String ->
             requireAccount(account)

@@ -1,3 +1,4 @@
+import { PhotoReview } from "./PhotoReview";
 import { ScreenHeader } from "../WorkspaceHeader";
 import {extensionQuery} from "./organizationRules";
 import {SearchTerm,SearchTools} from "./SearchTools";
@@ -62,7 +63,7 @@ import {
   ActivityIndicator,
   useWindowDimensions,
   Switch,
-  AppState,TextInput,
+  AppState,Platform,TextInput,
   View,
 } from "react-native";
 import {
@@ -175,6 +176,18 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
     [selectedAlbum, setAlbum] = useState<Album>(),
     [selecting, setSelecting] = useState(false);
   const album = selectedAlbum?.id ?? null;
+  const [reviewPhotos,showReview]=useState(false);
+  const guards=useWorkspace(s=>s.personal.guards);
+  const [unlockedAlbum,unlockAlbum]=useState<string>();
+  useEffect(()=>{
+    if(!unlockedAlbum)return;
+    const sub=AppState.addEventListener("change",state=>{
+      if(state==="background"){
+        unlockAlbum(undefined);setAlbum(undefined);setCollection("All photos");showReview(false);
+      }
+    });
+    return ()=>sub.remove();
+  },[unlockedAlbum]);
   const [autoVideo,setAutoVideo]=useState<string>();
   const [compare,setCompare]=useState(false);
   const [bulk, setBulk] = useState<Entry[]>([]);
@@ -284,6 +297,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
       : photo
         ? page.entries.filter(
             (f) =>
+              (!f.parent || !guards?.includes(f.parent) || (album===f.parent && unlockedAlbum===album)) &&
               (!smart || smartIds.has(f.id) || (collection==="WhatsApp"?/whatsapp|[-_]wa[0-9]+/i.test(f.name):collection==="Camera"?/^(img|vid|dsc|pxl)[-_]?[0-9]/i.test(f.name):/^download/i.test(f.name))) &&
               (collection !== "Favorites" || f.favorite) &&
               (collection !== "Videos" || f.kind === "video") &&
@@ -291,7 +305,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               (collection !== "Albums" || f.parent === album),
           )
         : extension ? page.entries.filter(f=>f.kind!=="folder" && f.name.toLowerCase().endsWith(extension))
-        : folderView && pins?.length ? [...page.entries].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))) : page.entries, [tab, photo, page.entries, collection, album,pins,folderView,smart,smartIds,extension]);
+        : folderView && pins?.length ? [...page.entries].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))) : page.entries, [tab, photo, page.entries, collection, album,pins,folderView,smart,smartIds,extension,guards,unlockedAlbum]);
   const utility = (page: Props<"Utility">["route"]["params"]["page"]) =>
     page === "Profile"
       ? navigation.push("Workspace", { tab: "Profile", account: true })
@@ -499,7 +513,15 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           {photo && !choosing && (
             <PhotoToolbar collection={collection} album={selectedAlbum} mode={mediaMode}
               count={count} sort={photoSort} group={group}
+              review={Platform.OS==="android" ? ()=>showReview(true) : undefined}
               choose={(value, selected) => {
+                if(selected && guards?.includes(selected.id)){
+                  void auth.verifyDevice().then(()=>{
+                    unlockAlbum(selected.id);setCollection(value);setAlbum(selected);
+                  }).catch(report);
+                  return;
+                }
+                unlockAlbum(undefined);
                 setCollection(value);
                 setAlbum(selected);
                 if (value === "Videos" && filter !== "All") update({ ...criteria, kind: "All" });
@@ -681,6 +703,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         <Action iconOnly outline icon={ListFilter} title="Filters" onPress={()=>show("filters")}/>
         <Action iconOnly outline icon={ArrowDownWideNarrow} title="Sort" onPress={()=>show("sort")}/>
       </View>}
+      {reviewPhotos && photo && <PhotoReview files={listing} close={()=>showReview(false)} open={(f,group)=>open(f,false,group)}/>}
       {account ? (
         <AccountSettings open={utility} />
       ) : queue ? (

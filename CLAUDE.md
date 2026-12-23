@@ -28,6 +28,10 @@ Updating local main does not authorize a remote push or deployment. Never force-
 - Keep `expo.version` in `app.json`, `package.json`, and the root package entries in `package-lock.json` in sync. Increase `expo.android.versionCode` for every new release. Version 1.0.0 uses code 2.
 - Build the verified commit from a clean Android checkout under `D:\ProjectCloud-build` using `npm run apk`. Verify the packaged version, signature and checksum. Keep APKs and checksums outside Git. Record the commit separately from the filename.
 
+## Screen headers
+
+Use BrandHeader from src/BrandTitle.tsx for standard screens, including onboarding, Profile and file previews. Keep the logo and wordmark at a fixed left inset. Put Back in the right action group and place contextual actions in its slots. Use ProfilePage or ProfilePageFrame for settings. Keep full-screen media controls, selection toolbars and bottom sheets contextual.
+
 ## Bottom drawers
 
 Use the shared `Sheet` from `src/ui.tsx` for every bottom drawer and `ConfirmationSheet` for confirmations. The backdrop stays fixed and fades while only the panel slides. For a navigation-hosted drawer, use `sheetRouteOptions` on the route and `inline` on `Sheet`. Keep the host transparent with no slide animation. Respect reduced motion through the shared component.
@@ -39,6 +43,91 @@ Every labeled button must include an icon. Choose the icon and its position from
 - Use `start` for dismissal, backward navigation, and direct actions. Examples include Cancel with `X`, Back with `ArrowLeft`, and Log out with `LogOut`.
 - Use `end` for forward navigation or progression. Get started, Next, and Continue use a trailing `ArrowRight`.
 - Give icon-only buttons an accessible label that describes the action.
+
+## Eight-phase product roadmap
+
+Work through these in order. Audit each capability before editing, reuse shared components, and record evidence and scope in [the device testing report](docs/product-roadmap-testing.md). A checked box means implemented in the repository. Device, network and deployment acceptance are separate.
+
+### 1. Backup and recovery
+- [x] Backup verification
+- [x] Background media discovery
+- [x] Backup completion report
+- [x] One-tap device restoration
+- [x] Free up verified local copies with confirmation
+- [x] Backup gap detection
+
+### 2. Smart gallery
+- [x] Similar photos
+- [x] Best shot suggestions
+- [x] Memories
+- [x] Location albums
+- [x] Automatic albums
+- [x] Blurred photo detection
+- [x] Private albums
+
+### 3. Media
+- [ ] Casting
+- [ ] External subtitles
+- [ ] Audio track selection
+- [ ] Video queue and playlists
+- [ ] Crop, filters and adjustments
+- [ ] Video trimming
+- [ ] Slideshow transitions
+- [ ] HDR and high resolution on compatible devices
+- [ ] Adaptive playback for supported sources
+
+### 4. File management
+- [ ] Version history
+- [ ] Folder synchronization
+- [ ] Offline folders
+- [ ] ZIP creation and extraction
+- [ ] Document scanner
+- [ ] OCR search
+- [ ] Tags
+- [ ] File requests
+
+### 5. Transfer engine
+- [ ] Adaptive concurrency
+- [ ] Fallback from slower Wi-Fi
+- [ ] Bandwidth allocation
+- [ ] Drag to prioritize
+- [ ] Restart recovery
+- [ ] Historical time estimates
+- [ ] Daily, weekly and monthly usage
+- [ ] Per-network contributions under details
+- [ ] Bottleneck diagnostics
+- [ ] Benchmark 20 photos and 2 videos on device
+
+### 6. Privacy and security
+- [ ] Larger encrypted cloud vault
+- [ ] Trusted device login approval
+- [ ] Suspicious login alerts
+- [ ] Security activity timeline
+- [ ] Emergency session revocation
+- [ ] Download restrictions
+- [ ] Sharing access limits
+- [ ] Cross-device preference sync
+- [ ] Account recovery
+
+### 7. Android integration
+- [ ] Home screen widget
+- [ ] Backup Quick Settings tile
+- [ ] Launcher shortcuts
+- [ ] Android document provider
+- [ ] Open files in compatible apps
+- [ ] Backup status notification
+- [ ] Optional app icons
+
+### 8. Visual and interaction polish
+- [ ] Shared file preview transitions
+- [ ] Animated tab switches
+- [ ] Contextual floating action button
+- [ ] Screen-matched skeletons
+- [ ] Dynamic accents
+- [ ] OLED black theme
+- [ ] Gesture drawers
+- [ ] Tablet and landscape layouts
+- [ ] Success animations
 
 ## Eight-phase stabilization and refinement plan
 

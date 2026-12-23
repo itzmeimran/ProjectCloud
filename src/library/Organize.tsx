@@ -33,7 +33,7 @@ export function Organize({files,done}:{files:Entry[];done:()=>void}){
  return <View style={{gap:6}}>
   <View style={[layout.row,{flexWrap:"wrap"}]}>
    <Action plain small icon={PenLine} title={many?"Bulk rename":"Rename"} onPress={()=>show(!edit)}/>
-   {!many&&folder&&Platform.OS==="android"&&<Action small plain icon={Fingerprint} title={guarded?"Remove folder unlock":"Require unlock to open folder"} onPress={async()=>{
+   {!many&&folder&&Platform.OS==="android"&&<Action small plain icon={Fingerprint} title={guarded?"Remove folder and album lock":"Lock folder and hide album"} onPress={async()=>{
      try{await auth.verifyDevice();await personalize(v=>({...v,guards:guarded?guards.filter(id=>id!==f.id):[...guards,f.id]}));done()}catch(e){report(e)}
    }}/>}
    {!many&&folder&&<Action small plain icon={pinned?PinOff:Pin} title={pinned?"Unpin":"Pin folder"} onPress={()=>personalize(v=>({...v,pins:pinned?pins.filter(id=>id!==f.id):[f.id,...pins]})).then(done).catch(report)}/>}
