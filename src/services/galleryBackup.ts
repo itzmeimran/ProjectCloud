@@ -5,7 +5,8 @@ import { requireOptionalNativeModule } from "expo-modules-core";
 import { create } from "zustand";
 import { useRecoveredAccount } from "../media/session";
 import { makeEntry, type Entry } from "../library/model";
-import { backupKey, backupVersion, interleaveMedia, knownBackups, type GalleryFile } from "../library/backupPlan";
+import { useOffline } from "./connection";
+import { backupKey, confirmedBackups, backupVersion, interleaveMedia, knownBackups, type GalleryFile } from "../library/backupPlan";
 import { useWorkspace, workspace } from "./workspace";
 import { api } from "./supabase";
 
@@ -52,23 +53,6 @@ export async function* folderPages(account: string, folders: { uri: string }[]) 
       for (const item of items) if (item.mime === "vnd.android.document/directory") pending.push(item.id);
       yield interleaveMedia(items.filter(item => item.mime.startsWith("image/")), items.filter(item => item.mime.startsWith("video/")));
     }
-  }
-}
-
-// Reconcile completed IDs even when the user's Drive view is paginated.
-// A failed/offline lookup never means "everything is missing".
-async function cloudIds(account: string, allowed: () => boolean) {
-  const ids = new Set<string>();
-  let after = "";
-  while (allowed()) {
-    let query = api.from("cloud_items").select("id").eq("owner_id", account)
-      .is("trashed_at", null).neq("kind", "folder").order("id").limit(1000);
-    if (after) query = query.gt("id", after);
-    const { data, error } = await query;
-    if (error || !data) return undefined;
-    if (!data.length) return ids;
-    for (const item of data) ids.add(item.id);
-    after = data[data.length - 1].id;
   }
 }
 
@@ -126,7 +110,10 @@ export function useGalleryBackup() {
         let cloud: Set<string> | undefined;
         const before = useWorkspace.getState().jobs;
         if (Date.now() - checked > 15 * 60_000 && before.some(j => j.file.backupVersion && j.status === "Complete")) {
-          cloud = await cloudIds(owner, allowed);
+          cloud = await confirmedBackups(before, owner, () => allowed() && !useOffline.getState(), async file_ids => {
+            const { data, error } = await api.rpc("cloud_missing_uploads", { file_ids });
+            return error ? undefined : data;
+          });
           if (cloud) checked = Date.now();
         }
         if (!allowed()) return;

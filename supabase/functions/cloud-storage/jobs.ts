@@ -89,6 +89,13 @@ export async function runJob(db:postgres.Sql, roots:Record<string,string>, activ
         and not u.cleanup_pending and u.expires_at>now()) desc, e.next_check
       limit 1 for update of e skip locked`;
     if(!row){
+      // Commit the lease before provider I/O. Only committed tombstones qualify.
+      const [vault]=await tx`update cloud_private.vault_files v
+        set cleanup_after=now()+interval '5 minutes'
+        where (v.user_id,v.id)=(select user_id,id from cloud_private.vault_files
+          where deleted and cleanup_after<=now() order by cleanup_after limit 1 for update skip locked)
+        returning user_id,id`;
+      if(vault) return {...vault,task:"vaultCleanup"};
       const [purge]=await tx`select * from cloud_private.claim_library_purge()`;
       if(purge)return {...purge,task:"purge"};
       const [lock]=await tx`select pg_try_advisory_xact_lock(2140615,513) as acquired`;
@@ -128,6 +135,12 @@ export async function runJob(db:postgres.Sql, roots:Record<string,string>, activ
   const r=job as postgres.Row;
   if (r.task==="thumbnail") return await thumbnailJob(db, roots, active, data as Parameters<typeof thumbnailJob>[3]);
   if(!r.task)return r;
+  if(r.task==="vaultCleanup"){
+    await b2.cleanup(r.user_id+"/.projectcloud/vault/"+r.id+".enc");
+    await transaction(tx=>tx`update cloud_private.vault_files set cleanup_after=null
+      where user_id=${r.user_id} and id=${r.id} and deleted`);
+    return {cleaned:true};
+  }
   if(r.task==="path"){
     return await transaction(async tx=>{
       const [j]=await tx`select * from cloud_private.path_jobs where id=${r.id} for update`;

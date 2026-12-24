@@ -31,6 +31,7 @@ test("first-part lease is opt-in, gated and never returned on reservation replay
   mock.method(loader,"_load",function(this:unknown,name:string,...args:unknown[]){
     if(name==="npm:postgres@3.4.7") return ()=>({begin:(fn:(t:typeof tx)=>unknown)=>fn(tx)});
     if(name==="./b2.ts") return {};
+    if(name==="./cloudVerifier.ts") return { drainCloud: () => assert.fail("Unexpected job during reservation") };
     if(name==="./staged.ts") return {
       stagedRequest:async (...params:unknown[])=>{
         assert.equal(params[4],"part");

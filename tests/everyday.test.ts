@@ -53,5 +53,5 @@ test("calendar totals exclude skips, future timestamps and failed transfers", ()
     ],
     now,
   );
-  assert.deepEqual(result, { day: { count: 1, bytes: 500 }, seven: { count: 2, bytes: 1000 } });
+  assert.deepEqual(result, { day: { count: 1, bytes: 500 }, seven: { count: 2, bytes: 1000 }, thirty: { count: 3, bytes: 1500 } });
 });

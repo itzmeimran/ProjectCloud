@@ -61,7 +61,7 @@ export function Home({
   const enabled=useWorkspace(s=>!!s.prefs["Automatic backup"]);
   const pending=useWorkspace(s=>s.jobs.some(j=>j.file.backupVersion&&j.status==="Running"));
   const warning=quota>0?[95,90,80].find(n=>accountBytes>=quota*n/100):undefined;
-  const photos=useLibraryPage({scope:"photos",ordering:"Created",category:"image"},focused,false,10);
+  const photos=useLibraryPage({scope:"photos",ordering:"Created",category:"image"},focused,false,10,true);
   const reduced=useReducedMotion();
   const [intro]=React.useState(()=>new Animated.Value(0));
   React.useEffect(()=>{

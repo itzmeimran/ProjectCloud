@@ -61,14 +61,20 @@ function entry({
   };
 }
 export async function visitedEntries(owner:string,ids:string[],signal:AbortSignal){
-  if(!ids.length)return [];
-  const {data,error}=await api.from("cloud_items").select("id,owner_id,parent_id,name,kind,size_bytes,mime_type,created_at,captured_at,modified_at,trashed_at")
-    .eq("owner_id",owner).in("id",ids).is("trashed_at",null).abortSignal(signal);
-  if(error)throw error;
-  const states=await api.from("cloud_item_state").select("item_id,favorite").eq("user_id",owner).in("item_id",ids).abortSignal(signal);
-  if(states.error)throw states.error;
-  const favorites=new Set(states.data.filter(row=>row.favorite).map(row=>row.item_id));
-  return (data as Item[]).map(item=>entry({item,received:false,children:null,accessed_at:null,deletion_pending:false,favorite:favorites.has(item.id)}));
+  const keys = [...new Set(ids)];
+  const items: Entry[] = [];
+  for (let i = 0; i < keys.length; i += 100) {
+    if (signal.aborted) throw Error("Cancelled");
+    const file_ids = keys.slice(i, i + 100);
+    const { data, error } = await api.rpc("cloud_visible_entries", { file_ids }).abortSignal(signal);
+    if (error) throw error;
+    for (const row of data as Pick<Row, "item" | "favorite">[]) {
+      if (row.item.owner_id === owner && !row.item.trashed_at && file_ids.includes(row.item.id)) {
+        items.push(entry({ ...row, received:false, children:null, accessed_at:null, deletion_pending:false }));
+      }
+    }
+  }
+  return items;
 }
 // Resolve only the name currently being compared in the upload review.
 export async function uploadConflictFile(owner: string, parent: string | null, name: string, signal: AbortSignal) {
@@ -165,7 +171,7 @@ function invalidatePages(removed: string[] = [], folderRemoved = false) {
     hit.page = { entries, offset: entries.length, more: hit.page.more };
     hit.expires = 0;
   }
-  inventory = undefined;
+  inventory = summary = undefined;
   if (folderRemoved) galleryPool.clear();
   else if (removed.length) galleryPool.invalidate(cacheOwner, removed);
   version.setState(s => ({ value: s.value + 1 }));
@@ -221,8 +227,7 @@ export async function manage(command: Change, selected: Entry[] = []) {
     );
   if(command.type==="purge" || command.type==="trash"){
     const folder = selected.some(file => file.kind === "folder");
-    invalidatePages(command.ids, folder);
-    await expireMedia(command.ids, folder);
+    await invalidateRemovedFiles(command.ids, folder);
     return;
   }
   invalidateLibrary();
@@ -354,7 +359,7 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
   }, [key, request, pageKey, photo, enabled, owner, offset, delay, cacheable, revision, sharedPage, browseRpc, offline, infinite, limit, byAccess]);
 
   // Keep the outgoing screen visible while its network subscription is paused.
-  const visible = enabled || retainOnBlur;
+  const visible = enabled || (retainOnBlur && cacheable);
   const state = visible && result?.request === request ? result : undefined;
   const current = offline
     ? visible && cacheable ? state?.page ?? pages.get(pageKey)?.page : undefined
@@ -385,7 +390,7 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
     refreshing: !offline && !!current && !!state?.loading && !state.appending && state.manual,
     loadingMore: !offline && !!state?.appending,
     hasMore: !!current?.more,
-    more: infinite && current?.more && !offline && !state?.error ? () => scroll.current?.more() : undefined,
+    more: enabled && infinite && current?.more && !offline && !state?.error ? () => scroll.current?.more() : undefined,
     next:
       !infinite && current?.more
         ? () => setPosition({ key, offset: offset + limit })
@@ -488,11 +493,11 @@ function useStorageCache(enabled: boolean, details: boolean) {
     });
     return () => { unsubscribe(); clearTimeout(timer); loader?.stop(); };
   }, [enabled, details, owner, revision, offline]);
-  if (!enabled || !owner) return;
+  if (!owner) return;
   const cached = details ? inventory : summary;
   if (result?.owner === owner && result.revision === revision &&
       (!cached || result.time >= cached.time)) return result;
-  return cached?.owner === owner ? cached : undefined;
+  return cached?.owner === owner && cached.revision === revision ? cached : undefined;
 }
 
 export function useHomeStorage(enabled: boolean) {
@@ -503,25 +508,37 @@ export function useHomeStorage(enabled: boolean) {
 
 export function useStorageFiles(enabled: boolean) {
   const result = useStorageCache(enabled, true);
+  const offline = useOffline();
+  if (offline && !result) return { files: [], error: "Connect to load storage details." };
   if (result?.failed) return { files: [], error: "Could not load storage details." };
   return result?.files ? { files: result.files } : undefined;
 }
-export function usePath(id?: string, enabled = true) {
+export function usePath(id?: string, enabled = true, reuseOwned = false) {
+  const owner = version(s => s.owner);
+  const offline = useOffline();
+  const refresh = version(s => s.manual);
+  const fresh = useRef<{ key: string; expires: number } | undefined>(undefined);
   const [path, setPath] = useState<{
     id: string;
+    owner: string;
     revision: number;
     entries: { id: string; name: string }[];
   }>();
   const revision = version((s) => s.value);
   useEffect(() => {
-    if (!enabled || !id) return;
+    if (!enabled || !id || !owner || offline) return;
+    const key = JSON.stringify([owner, id, revision, refresh, browseSession]);
+    if (reuseOwned && fresh.current?.key === key && fresh.current.expires > Date.now()) return;
     const controller = new AbortController();
-    void api.rpc("cloud_breadcrumbs", { item_id: id }).abortSignal(controller.signal).then(({ data }) => {
-      if (!controller.signal.aborted) setPath({ id, revision, entries: data ?? [] });
+    void api.rpc("cloud_breadcrumbs", { item_id: id }).abortSignal(controller.signal).then(({ data, error }) => {
+      if (controller.signal.aborted) return;
+      if (error && reuseOwned && (!error.code || error.code === "57014")) return;
+      fresh.current = !error && data?.length ? { key, expires: Date.now() + 30000 } : undefined;
+      setPath({ id, owner, revision, entries: data ?? [] });
     });
     return () => controller.abort();
-  }, [id, revision, enabled]);
-  return path && path.id === id && path.revision === revision ? path.entries : [];
+  }, [id, owner, offline, revision, enabled, reuseOwned, refresh]);
+  return owner && path && path.owner === owner && path.id === id && path.revision === revision ? path.entries : [];
 }
 export type LibraryServices = {
   copy(ids: string[], destination: string | null): Promise<void>;
@@ -534,6 +551,11 @@ export function connectLibraryServices(value: Partial<LibraryServices>) {
 export async function share(file: Entry) {
   if (!services.share) throw Error("Sharing is unavailable.");
   return services.share(file);
+}
+
+export async function invalidateRemovedFiles(ids: string[], folder = false) {
+  invalidatePages(ids, folder);
+  await expireMedia(ids, folder);
 }
 
 async function expireMedia(ids:string[],all:boolean){

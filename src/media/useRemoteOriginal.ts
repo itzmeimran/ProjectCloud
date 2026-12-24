@@ -54,6 +54,7 @@ export function useRemoteOriginal(file?: Entry, attempt = 0) {
   }, [account, id, kind, key, wifi, reusable]);
   return {
     file: file && source?.key === key && source.uri ? { ...file, uri: source.uri } : file,
+    pending: !!id && !!account && supportsCloudPreview && source?.key !== key,
     failed: source?.key === key && !source.uri,
     discard: () => {
       if (source?.key === key) discardUri.current = source.uri;

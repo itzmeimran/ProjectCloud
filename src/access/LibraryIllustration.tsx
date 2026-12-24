@@ -10,19 +10,20 @@ import { useMotionPreference } from "../useMotionPreference";
 export const SplashFinished = React.createContext(true);
 
 export function LibraryIllustration() {
-  const c = useColors();
   const ready = useContext(SplashFinished);
   const focused = useIsFocused();
   const reduced = useMotionPreference();
+  return <LibraryCards key={String(focused) + String(reduced)} ready={ready} focused={focused} reduced={reduced} />;
+}
+
+function LibraryCards({ ready, focused, reduced }: { ready: boolean; focused: boolean; reduced?: boolean }) {
+  const c = useColors();
   const [progress] = useState(() => new Animated.Value(0));
   const [turn] = useState(() => new Animated.Value(0));
   const [phase, setPhase] = useState(0);
   const [opening, setOpening] = useState(true);
 
   useEffect(() => {
-    turn.setValue(0);
-    setPhase(0);
-    setOpening(true);
     if (reduced || !focused) {
       progress.setValue(1);
       return;

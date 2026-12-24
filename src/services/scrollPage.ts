@@ -22,9 +22,11 @@ export function watchScroll<T extends { id: string }>(
   let appending = false;
   let pendingMore = false;
   let pendingChange = false;
+  let pendingRevalidation = false;
   function load(append: boolean, revalidate = false) {
     if (stopped || (append && !current?.more)) return;
     if (operation) {
+      if (revalidate) pendingRevalidation = true;
       if (append && !appending) pendingMore = true;
       return;
     }
@@ -55,6 +57,13 @@ export function watchScroll<T extends { id: string }>(
       publish({ ...state, page: revalidate && state.loading ? previous : state.page, appending: append && state.loading,
         error: retryAppend && state.error ? "Couldn’t load more files." : state.error });
       if (!state.loading) {
+        // A shared-access poll can land while another page is loading.
+        // Recheck the whole loaded range before accepting further appends.
+        if (pendingRevalidation) {
+          pendingRevalidation = pendingChange = false;
+          load(false, true);
+          return;
+        }
         const more = pendingMore && !!current?.more;
         const changed = pendingChange && !current?.extended;
         pendingMore = pendingChange = false;

@@ -25,6 +25,32 @@ export function knownBackups(jobs: Transfer[], cloud?: Set<string>) {
   return known;
 }
 
+// A partial response must never cause a whole library to be queued again.
+// Only check completed backup versions actually present on this device.
+export async function confirmedBackups(
+  jobs: Transfer[],
+  owner: string,
+  allowed: () => boolean,
+  missing: (ids: string[]) => Promise<unknown>,
+) {
+  const ids = [...new Set(jobs.filter(j => j.direction === "Upload" && j.status === "Complete"
+    && j.file.backupVersion && j.file.uri && (!j.file.owner || j.file.owner === owner))
+    .map(j => j.file.id))];
+  const present = new Set(ids);
+  for (let start = 0; start < ids.length; start += 2000) {
+    if (!allowed()) return;
+    const batch = ids.slice(start, start + 2000);
+    const absent = await missing(batch);
+    if (!allowed() || !Array.isArray(absent)) return;
+    const requested = new Set(batch);
+    for (const id of absent) {
+      if (typeof id !== "string" || !requested.has(id)) return;
+      present.delete(id);
+    }
+  }
+  return present;
+}
+
 export function interleaveMedia<T>(images: T[], videos: T[]) {
   const result: T[] = [];
   for (let i = 0; i < Math.max(images.length, videos.length); i++) {

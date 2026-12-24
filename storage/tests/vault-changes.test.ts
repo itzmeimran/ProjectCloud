@@ -27,3 +27,19 @@ Deno.test("gallery rejects invalid batches and never signs another owner's deriv
   await assert.rejects(gallery(tx,owner,Array(9).fill(id),{},"test"),/Invalid batch/);
   await assert.rejects(gallery(tx,owner,[id],{},"test"),/Denied/);
 });
+
+Deno.test("vault delete commits a tombstone and schedules cleanup without provider I/O",async()=>{
+  const owner=crypto.randomUUID(), id=crypto.randomUUID();
+  let deleted=false, mutations=0;
+  const tx=((sql:TemplateStringsArray,...args:unknown[])=>{
+    assert.deepEqual(args,[owner,id]);
+    const statement=sql.join("?");
+    if(statement.includes("for update")) return [{deleted}];
+    assert.match(statement,/set deleted=true,cleanup_after=now\(\)/);
+    deleted=true;
+    mutations++;
+    return [];
+  }) as unknown as postgres.TransactionSql;
+  for(let i=0;i<2;i++) assert.deepEqual(await vault(tx,owner,{version:id,op:"delete"}),{});
+  assert.equal(mutations,1);
+});

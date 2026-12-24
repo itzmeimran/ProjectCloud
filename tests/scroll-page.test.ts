@@ -117,3 +117,30 @@ test("a failed append preserves the first page and retries the same offset", asy
   assert.deepEqual(rows, ["0","1"]);
   feed.stop();
 });
+
+test("a shared-access poll arriving during pagination revalidates after the append", async () => {
+  const starts: number[] = [];
+  let rows: string[] = [];
+  let finish!: () => void;
+  const rechecked = new Promise<void>(resolve => { finish = resolve; });
+  let first!: () => void;
+  const initial = new Promise<void>(resolve => { first = resolve; });
+  const feed = watchScroll(async start => {
+    starts.push(start);
+    if (starts.length > 2) return { entries: entries("remaining"), more: false };
+    return { entries: entries(start ? "remaining" : "revoked"), more: !start };
+  }, state => {
+    if (state.loading) return;
+    rows = state.page?.entries.map(row => row.id) ?? [];
+    if (starts.length === 1) first();
+    if (starts.length === 3) finish();
+  }, { keepPrevious: false });
+  await initial;
+  feed.more();
+  feed.revalidate();
+  feed.revalidate();
+  await rechecked;
+  assert.deepEqual(starts, [0, 1, 0]);
+  assert.deepEqual(rows, ["remaining"]);
+  feed.stop();
+});

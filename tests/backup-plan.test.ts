@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { backupKey, backupVersion, fairIntake, knownBackups } from "../src/library/backupPlan";
+import { confirmedBackups, backupKey, backupVersion, fairIntake, knownBackups } from "../src/library/backupPlan";
 import { makeEntry } from "../src/library/model";
 import type { Transfer } from "../src/services/workspace";
 
@@ -28,4 +28,31 @@ test("Cloud absence, revision changes, cancellations and interrupted lookups", (
   for (const status of ["Cancelled", "Failed", "Paused", "Running", "Cancelling"] as const) {
     assert.ok(knownBackups([{ ...job, status }], new Set()).has(key));
   }
+});
+
+test("backup checks only distinct completed versions and discards interrupted batches", async () => {
+  const jobs = Array.from({ length: 2001 }, (_, i): Transfer => ({
+    direction: "Upload", id: String(i), status: "Complete", progress: 100,
+    file: { ...makeEntry("file.jpg", "image", null), id: String(i), owner: "alice",
+      uri: "content://photos/" + i, backupVersion: "rev1" },
+  }));
+  jobs.push(jobs[0], { ...jobs[0], status:"Running", file:{...jobs[0].file,id:"active"} },
+    { ...jobs[0], file:{...jobs[0].file,owner:"bob",id:"foreign"} });
+  const lengths: number[] = [];
+  const confirmed = await confirmedBackups(jobs, "alice", () => true, async ids => {
+    lengths.push(ids.length);
+    return [ids[0]];
+  });
+  assert.deepEqual(lengths, [2000, 1]);
+  assert.equal(confirmed?.size, 1999);
+  assert.equal(confirmed?.has("2000"), false);
+  const partial = await confirmedBackups(jobs, "alice", () => true, async ids =>
+    ids.length === 1 ? undefined : ["0"]);
+  assert.equal(partial, undefined);
+  assert.equal(knownBackups(jobs, partial).size, 2001);
+  let active = true;
+  assert.equal(await confirmedBackups(jobs, "alice", () => active, async () => {
+    active = false;
+    return [];
+  }), undefined);
 });

@@ -15,49 +15,41 @@ import {
 import { nativeMedia } from "../media/native";
 import { Action, Label, layout, report, useColors } from "../ui";
 
-export function PdfPreview({ uri, onDownload }: { uri?: string; onDownload: () => void }) {
+type PdfProps = { uri?: string; onDownload: () => void; pending: boolean; retrySource: () => void };
+type Page = { uri: string; count: number };
+
+export function PdfPreview(props: PdfProps) {
+  return <PdfReader key={props.uri} {...props} />;
+}
+
+function PdfReader({ uri, onDownload, pending, retrySource }: PdfProps) {
   const c = useColors();
   const [index, setIndex] = useState(0);
   const [attempt, setAttempt] = useState(0);
-  type Page = { uri: string; count: number };
-  // Keep rendered pages only while this descriptor is open. Closing the
-  // viewer or changing sources drops all readable page data.
-  const pages = React.useMemo(() => new Map<number, Page>(), [uri]);
-  const [loaded, setLoaded] = useState<{ source: string; index: number; page: Page }>();
-  const page = loaded && loaded.source === uri && loaded.index === index
-    ? loaded.page : pages.get(index);
-  const [failed, setFailed] = useState(false);
+  const [pages, setPages] = useState(() => new Map<number, Page>());
+  const [result, setResult] = useState<{ index: number; attempt: number; page?: Page }>();
+  const current = result?.index === index && result.attempt === attempt ? result : undefined;
+  const page = pages.get(index) ?? current?.page;
+  const failed = !pending && (!uri || !nativeMedia?.pdfPage || (current && !current.page));
   useEffect(() => {
+    if (!uri || !nativeMedia?.pdfPage || page) return;
     let active = true;
-    setFailed(false);
-    if (!uri || !nativeMedia?.pdfPage) {
-      setFailed(true);
-      return;
-    }
-    const cached = pages.get(index);
-    if (cached) {
-      pages.delete(index);
-      pages.set(index, cached);
-      setLoaded({ source: uri, index, page: cached });
-      return;
-    }
-    nativeMedia
-      .pdfPage(uri, index)
-      .then((result) => {
-        if (!active) return;
-        if (result.uri.length <= 2 * 1024 * 1024) {
-          pages.set(index, result);
-          if (pages.size > 4) pages.delete(pages.keys().next().value!);
-        }
-        setLoaded({ source: uri, index, page: result });
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [uri, index, attempt, pages]);
+    nativeMedia.pdfPage(uri, index).then(rendered => {
+      if (!active) return;
+      if (rendered.uri.length <= 2 * 1024 * 1024) {
+        setPages(previous => {
+          const next = new Map(previous);
+          next.set(index, rendered);
+          if (next.size > 4) next.delete(next.keys().next().value!);
+          return next;
+        });
+      }
+      setResult({ index, attempt, page: rendered });
+    }).catch(() => {
+      if (active) setResult({ index, attempt });
+    });
+    return () => { active = false; };
+  }, [uri, index, attempt, page]);
 
   return (
     <View style={styles.reader}>
@@ -72,13 +64,8 @@ export function PdfPreview({ uri, onDownload }: { uri?: string; onDownload: () =
         ) : failed ? (
           <>
             <Label muted>Unable to display this page.</Label>
-            {uri && (
-              <Action
-                icon={RotateCcw}
-                title="Retry"
-                onPress={() => setAttempt((n) => n + 1)}
-              />
-            )}
+            <Action icon={RotateCcw} title="Retry"
+              onPress={() => uri ? setAttempt((n) => n + 1) : retrySource()} />
           </>
         ) : (
           <ActivityIndicator

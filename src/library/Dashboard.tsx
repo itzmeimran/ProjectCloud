@@ -3,7 +3,7 @@ import { View, ScrollView, Animated, Platform } from "react-native";
 import { CloudUpload, ChevronRight } from "lucide-react-native";
 import { Label, layout, ButtonSurface, report, useColors } from "../ui";
 import { useWorkspace, personalize } from "../services/workspace";
-import { visitedEntries } from "../services/library";
+import { useLibraryRevision, visitedEntries } from "../services/library";
 import { BrandMark } from "../BrandMark";
 import { useReducedMotion } from "../useMotionPreference";
 import type { Entry } from "./model";
@@ -34,33 +34,32 @@ export function Visits({
 }) {
   const visits = useWorkspace((s) => s.personal.visits);
   const owner = useWorkspace((s) => s.mediaAccount);
-  const [rows, set] = useState<Entry[]>([]);
+  const revision = useLibraryRevision();
+  const [snapshot, set] = useState<{
+    owner: string; revision: number; visits: typeof visits; time: number; rows: Entry[];
+  }>();
   const c = useColors();
-  const previous=React.useRef<{owner:string;visits:typeof visits;time:number} | null>(null);
   useEffect(() => {
     if (!owner || !visits || !focused) return;
-    if(previous.current?.owner===owner && previous.current.visits===visits && Date.now()-previous.current.time<15000)return;
+    if (snapshot?.owner === owner && snapshot.revision === revision &&
+        snapshot.visits === visits && Date.now() - snapshot.time < 15000) return;
     const controller = new AbortController();
-    const ids = Object.keys(visits).sort((a, b) =>
-      folders ? visits[b].at - visits[a].at : visits[b].count - visits[a].count,
-    );
+    const ids = Object.keys(visits).filter(id => folders || visits[id].count > 1)
+      .sort((a, b) => folders ? visits[b].at - visits[a].at : visits[b].count - visits[a].count);
     visitedEntries(owner, ids, controller.signal)
-      .then((items) => {
-        if(controller.signal.aborted)return;
-        previous.current={owner,visits,time:Date.now()};
-        set(
-            items
-              .filter((f) => (folders ? f.kind === "folder" : visits[f.id].count > 1))
-              .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))
-              .slice(0, 8),
-          );
+      .then(items => {
+        if (controller.signal.aborted) return;
+        const rows = items.filter(f => !folders || f.kind === "folder")
+          .sort((a,b) => ids.indexOf(a.id) - ids.indexOf(b.id)).slice(0,8);
+        set({ owner, revision, visits, time:Date.now(), rows });
       })
       .catch(() => {
-        if (!controller.signal.aborted) set([]);
+        if (!controller.signal.aborted) set({ owner, revision, visits, time:Date.now(), rows:[] });
       });
     return () => controller.abort();
-  }, [owner, visits, folders, focused]);
-  if (!rows.length || !visits || rows.some((f) => f.owner !== owner)) return null;
+  }, [owner, visits, folders, focused, revision, snapshot]);
+  if (!snapshot || snapshot.owner !== owner || snapshot.revision !== revision || !visits || !snapshot.rows.length) return null;
+  const { rows } = snapshot;
   return (
     <View style={{ gap: 10 }}>
       <Label strong size={16}>

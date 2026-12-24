@@ -60,7 +60,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
   const attempt = reload.id === route.params.id ? reload.attempt : 0;
   const video = useFullscreenVideo(selected);
   const shared = useSharedPreview(selected?.kind === "video" ? undefined : selected, attempt);
-  const { file: resolved, failed: sourceFailed, discard } = useRemoteOriginal(
+  const { file: resolved, pending: sourcePending, failed: sourceFailed, discard } = useRemoteOriginal(
     useLocalOriginal(shared.file),
     attempt,
   );
@@ -198,7 +198,8 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     return (
       <SafeAreaView edges={["bottom", "left", "right"]} style={[styles.reader, { backgroundColor: c.card }]}>
         {inAppPdf ? (
-          <PdfPreview key={f.id} uri={f.uri} onDownload={download} />
+          <PdfPreview key={f.id} uri={f.uri} onDownload={download} retrySource={retrySource}
+            pending={sourcePending} />
         ) : (
           <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={styles.documentContent}>
             {f.excerpt ? (

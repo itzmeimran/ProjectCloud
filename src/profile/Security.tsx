@@ -4,10 +4,9 @@ import { SettingsGroup, SettingsRow, SettingsStatus, SettingsToggle } from "./Se
 import { ProfilePage } from "./ProfilePage";
 import { SignOutOthers } from "./SignOutOthers";
 import type { Props } from "../routes";
-import { ShieldCheck, ShieldAlert, Fingerprint, Lock, Monitor, Clock, KeyRound, Smartphone } from "lucide-react-native";
+import { Copy, ShieldCheck, ShieldAlert, Fingerprint, Lock, Monitor, Clock, KeyRound, Smartphone } from "lucide-react-native";
 import React, { useState } from "react";
 import { Clipboard, Platform, View } from "react-native";
-import { Copy } from "lucide-react-native";
 import { SvgXml } from "react-native-svg";
 import { Action, Label, Field, Sheet } from "../ui";
 import { PasswordField } from "../access/PasswordForm";

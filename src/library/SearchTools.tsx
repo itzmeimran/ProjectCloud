@@ -8,7 +8,7 @@ import { Calendar, Images, HardDrive, Bookmark, Search, MapPin, X, Video } from 
 import { Action, Label, layout, Sheet, report, useColors } from "../ui";
 import { personalize, useWorkspace } from "../services/workspace";
 import { photoLocation } from "../services/libraryQueue";
-import { visitedEntries } from "../services/library";
+import { useLibraryRevision, visitedEntries } from "../services/library";
 import type { Criteria } from "./Browse";
 import type { Entry } from "./model";
 
@@ -138,7 +138,7 @@ function TextSearch({term,close,open}:{term:string;close:()=>void;open:(f:Entry)
     const list:Entry[]=[];
     const keys=[...ids];
     for(let start=0;start<keys.length;start+=50)list.push(...await visitedEntries(owner,keys.slice(start,start+50),controller.signal));
-    if(!controller.signal.aborted){set(list.filter(f=>!f.parent||!locked?.includes(f.parent)));message(list.length+" matches in "+scanned+" readable files")}
+    if(!controller.signal.aborted){const visible=list.filter(f=>!f.parent||!locked?.includes(f.parent));set(visible);message(visible.length+" matches in "+scanned+" readable files")}
    }
    scan(account).catch(()=>{if(!controller.signal.aborted)message("Search interrupted")});
    return ()=>controller.abort();
@@ -167,14 +167,21 @@ export function SearchTools({
   const guards=useWorkspace(s=>s.personal.guards);
   const tags=useWorkspace(s=>s.personal.tags);
   const owner=useWorkspace(s=>s.mediaAccount);
-  const [tagMatches,results]=useState<Entry[]>([]);
+  const revision = useLibraryRevision();
+  const [matches, results] = useState<{term:string; revision:number; tags:typeof tags; files:Entry[]}>();
+  const tagMatches = matches?.term===term && matches.revision===revision && matches.tags===tags ? matches.files : [];
   useEffect(()=>{
-    const controller=new AbortController();
     const needle=term.trim().toLowerCase();
-    const ids=Object.keys(tags??{}).filter(id=>needle&&tags?.[id].some(t=>t.toLowerCase().includes(needle))).slice(0,50);
-    if(owner)void visitedEntries(owner,ids,controller.signal).then(rows=>{if(!controller.signal.aborted)results(rows)}).catch(()=>{if(!controller.signal.aborted)results([])});
-    return ()=>controller.abort();
-  },[owner,term,tags]);
+    if(!owner || !needle) return;
+    const ids=Object.keys(tags??{}).filter(id=>tags?.[id].some(t=>t.toLowerCase().includes(needle))).slice(0,50);
+    const controller=new AbortController();
+    const timer=setTimeout(() => {
+      void visitedEntries(owner,ids,controller.signal).then(files=>{
+        if(!controller.signal.aborted) results({term,revision,tags,files});
+      }).catch(()=>{if(!controller.signal.aborted)results(undefined)});
+    },250);
+    return ()=>{clearTimeout(timer); controller.abort();};
+  },[owner,term,tags,revision]);
   const [inside,scan]=useState(false);
   const [month,pick]=useState<string>();
   const c=useColors();

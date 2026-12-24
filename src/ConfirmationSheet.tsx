@@ -74,5 +74,6 @@ export function useConfirmation() {
     });
   }
   const confirmation = pending && <ConfirmationSheet {...pending} onCancel={() => setPending(undefined)} />;
-  return { confirm, confirmation };
+  const dismiss = React.useCallback(() => setPending(undefined), []);
+  return { confirm, confirmation, dismiss };
 }

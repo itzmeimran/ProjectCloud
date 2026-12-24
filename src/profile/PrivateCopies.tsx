@@ -13,6 +13,11 @@ type Mode = "closed" | "start" | "create" | "unlock" | "recover" | "files" | "le
 export function PrivateCopies() {
   const owner = useWorkspace(s => s.mediaAccount);
   const locked = useWorkspace(s => s.locked);
+  if (!owner || locked || !supportsVault) return null;
+  return <VaultSession key={owner} account={owner} />;
+}
+
+function VaultSession({ account }: { account: string }) {
   const [mode, setMode] = useState<Mode>("closed");
   const [rows, setRows] = useState<VaultRow[]>([]);
   const [legacy, setLegacy] = useState(false);
@@ -23,33 +28,34 @@ export function PrivateCopies() {
   const [message, setMessage] = useState("");
   const [busy, wait] = useState(false);
   const epoch = useRef(0);
-  const { confirm, confirmation } = useConfirmation();
-  function clear() {
+  const mounted = useRef<AbortSignal | undefined>(undefined);
+  const { confirm, confirmation, dismiss } = useConfirmation();
+  const clear = React.useCallback(() => {
     setPassword(""); setRepeat(""); setKey(""); setSaved(""); setMessage("");
-  }
-  function close() {
+  }, []);
+  const close = React.useCallback(() => {
+    dismiss();
     epoch.current++;
     clear(); setMode("closed"); setRows([]); setLegacy(false);
-  }
+  }, [clear, dismiss]);
   useEffect(() => {
-    close();
+    const lifetime = new AbortController();
+    mounted.current = lifetime.signal;
     const sub = AppState.addEventListener("change", state => {
       if (state === "background") close();
     });
-    return () => { epoch.current++; sub.remove(); };
-  }, [owner, locked]);
+    return () => { lifetime.abort(); sub.remove(); };
+  }, [close]);
   useEffect(() => {
     if (mode === "closed") return;
     const timeout = setTimeout(close, mode === "files" || mode === "legacy" ? 30000 : 300000);
     return () => clearTimeout(timeout);
-  }, [mode, rows]);
-  if (!owner || locked || !supportsVault) return null;
-  const account = owner;
+  }, [mode, rows, close]);
 
   async function run(action:string, row?:VaultRow) {
     if (busy) return;
     let ticket = epoch.current;
-    const active = () => ticket === epoch.current && AppState.currentState === "active" &&
+    const active = () => !mounted.current?.aborted && ticket === epoch.current && AppState.currentState === "active" &&
       useWorkspace.getState().mediaAccount === account && !useWorkspace.getState().locked;
     wait(true); setMessage("");
     try {
@@ -75,7 +81,7 @@ export function PrivateCopies() {
       if (action === "add") {
         close();
         const file = await getDocumentAsync({copyToCacheDirectory:false,multiple:false});
-        if (file.canceled || useWorkspace.getState().mediaAccount !== account) return;
+        if (mounted.current?.aborted || file.canceled || useWorkspace.getState().mediaAccount !== account) return;
         ticket = epoch.current;
         args.uri = file.assets[0].uri; args.name = file.assets[0].name;
         setMode("start");

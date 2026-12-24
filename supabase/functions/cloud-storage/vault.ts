@@ -49,8 +49,8 @@ export async function vault(tx: postgres.TransactionSql, owner:string, data:Reco
   const path=owner+"/.projectcloud/vault/"+id+".enc";
   if (op==="delete") {
     if (row && !row.deleted) {
-      await b2.cleanup(path);
-      await tx`update cloud_private.vault_files set deleted=true where user_id=${owner} and id=${id}`;
+      // The cloud worker can only erase the object after this transaction commits.
+      await tx`update cloud_private.vault_files set deleted=true,cleanup_after=now() where user_id=${owner} and id=${id}`;
     }
     return {};
   }

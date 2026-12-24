@@ -1,5 +1,7 @@
 # ProjectCloud testing notes
 
+See the [24 December Android and backend audit](android-backend-audit-2026-12-24.md) for regression results, deployed migrations and outstanding phone checks.
+
 ## Navigation
 Open Account settings, Appearance, Notifications and Transfers from Profile. Go back using the top control, system Back and an edge swipe where supported. Look for a stationary wordmark and no duplicate header. Check the notification settings shortcut, photo selection toolbar and full-screen previews. Expo web at 340 px kept the same wordmark mounted at the same coordinates for Account settings and Appearance in both directions. Native gesture animation still needs a device check.
 

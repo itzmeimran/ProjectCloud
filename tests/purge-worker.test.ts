@@ -2,7 +2,7 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import Module, { createRequire } from "node:module";
 
-test("signed worker only releases a claimed file after successful provider cleanup", async () => {
+test("hosted worker only releases a claimed file after successful provider cleanup", async () => {
   const loader = Module as unknown as {
     _load: (name: string, ...args: unknown[]) => unknown;
   };
@@ -15,12 +15,18 @@ test("signed worker only releases a claimed file after successful provider clean
   };
   const calls: string[] = [];
   let fail = true;
+  let vaultDue = false;
   mock.method(
     loader,
     "_load",
     function (this: unknown, name: string, ...rest: unknown[]) {
       if (name === "./b2.ts")
         return {
+          cleanup: async (key: string) => {
+            assert.equal(key, claim.subject + "/.projectcloud/vault/" + claim.file_id + ".enc");
+            calls.push("vault cleanup");
+            if (fail) throw Error("provider unavailable");
+          },
           purgeVersion: async (key: string, receipt: string) => {
             assert.equal(receipt, claim.receipt);
             assert.equal(key, claim.locator);
@@ -33,12 +39,20 @@ test("signed worker only releases a claimed file after successful provider clean
   );
   try {
     const load = createRequire(__filename);
-    const { worker } = load("../supabase/functions/cloud-storage/jobs.ts");
+    const { worker, runJob } = load("../supabase/functions/cloud-storage/jobs.ts");
     const { signJob } = load(
       "../supabase/functions/cloud-storage/workerAuth.ts",
     );
     const tx = async (sql: TemplateStringsArray, ...params: unknown[]) => {
       const q = sql.join("?");
+      if (q.includes("set cleanup_after=now()")) {
+        assert.match(q, /where deleted and cleanup_after<=now\(\)/);
+        return vaultDue ? [{ user_id: claim.subject, id: claim.file_id }] : [];
+      }
+      if (q.includes("set cleanup_after=null")) {
+        assert.deepEqual(params, [claim.subject, claim.file_id]);
+        calls.push("vault finish");
+      }
       if (q.includes("claim_library_purge")) return [claim];
       if (q.includes("finish_library_purge")) {
         assert.deepEqual(params, [
@@ -72,11 +86,20 @@ test("signed worker only releases a claimed file after successful provider clean
       );
     }
     await assert.rejects(run(false), /Denied/);
-    await assert.rejects(run(), /provider unavailable/);
+    await assert.rejects(run(), /Hosted jobs only/);
+    assert.deepEqual(calls, []);
+    const claimJob = () => runJob(db, roots, "fixture", { op: "claim" });
+    await assert.rejects(claimJob(), /provider unavailable/);
     assert.deepEqual(calls, ["cleanup"]);
     fail = false;
-    await run();
+    await claimJob();
     assert.deepEqual(calls, ["cleanup", "cleanup", "finish"]);
+    vaultDue = fail = true;
+    await assert.rejects(claimJob(), /provider unavailable/);
+    assert.equal(calls.at(-1), "vault cleanup");
+    fail = false;
+    await claimJob();
+    assert.deepEqual(calls.slice(3), ["vault cleanup", "vault cleanup", "vault finish"]);
   } finally {
     mock.restoreAll();
   }

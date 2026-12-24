@@ -27,7 +27,7 @@ export function StorageScreen({
   const [selected, setSelected] = useState<Entry>();
   const focused = useIsFocused();
   const c = useColors();
-  const largest = useLibraryPage({ scope: "uploads", ordering: "Size" }, focused, true, 10);
+  const largest = useLibraryPage({ scope: "uploads", ordering: "Size" }, focused, true, 10, true);
   const files = inventory?.error ? undefined : inventory?.files;
   const insights = useMemo(() => files && storageInsights(files), [files]);
   const go = (page: Props<"Utility">["route"]["params"]["page"]) => navigation.push("Utility", { page });

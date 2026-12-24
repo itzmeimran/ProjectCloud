@@ -92,19 +92,18 @@ const layoutIcons = { "Basic grid": LayoutGrid, Waterfall: Columns2, List };
 export function Workspace(props: Props<"Workspace">) {
   const c = useColors();
   const { route } = props;
-  const focused=useIsFocused();
   const folder=route.params.folder;
   const guarded=useWorkspace(s=>!!folder && !!s.personal.guards?.includes(folder));
   const [verified,unlock]=useState<string>();
   useEffect(()=>{
-    if(!guarded||!focused||!folder)return;
+    if(!guarded||!folder)return;
     const sub=AppState.addEventListener("change",state=>{if(state==="background")unlock(undefined)});
     return ()=>sub.remove();
-  },[guarded,focused,folder]);
+  },[guarded,folder]);
   if(guarded && verified!==folder)return <SafeAreaView style={{flex:1,justifyContent:"center",padding:24,gap:14,backgroundColor:c.bg}}>
     <Label strong center>Folder locked</Label>
     <Label muted center>Unlock this folder on this device. Files can still appear in search and other views.</Label>
-    <Action primary icon={Folder} title="Unlock folder" onPress={()=>auth.verifyDevice().then(()=>unlock(folder)).catch(report)}/>
+    <Action primary icon={Folder} title="Unlock folder" onPress={()=>auth.verifyDevice().then(()=>{if(AppState.currentState==="active")unlock(folder)}).catch(report)}/>
     <Action plain icon={ChevronLeft} title="Back" onPress={()=>props.navigation.goBack()}/>
   </SafeAreaView>;
   return (
@@ -219,9 +218,9 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const history = useWorkspace((s) => s.searches);
   const recent = useLibraryPage(
     { scope: "recent", ordering: "Accessed" },
-    browsing && tab === "Home", false, 50,
+    browsing && tab === "Home", false, 50, tab === "Home",
   );
-  const favorites = useLibraryPage({ scope: "favorites" }, browsing && tab === "Home", false, 3);
+  const favorites = useLibraryPage({ scope: "favorites" }, browsing && tab === "Home", false, 3, tab === "Home");
   const photoOrdering = photoSort ?? (collection === "Recent" ? "Accessed" : photoSorts[0]);
   const groupByDate = photo && (photoOrdering.startsWith("Date taken") || photoOrdering === "Accessed");
   const smart=photo && ["Camera","WhatsApp","Downloads"].includes(collection);
@@ -285,10 +284,10 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
       until_at: to != null ? new Date(tomorrow(to)).toISOString() : undefined,
     },
     browsing, tab !== "Home", tab === "Home" ? 3 : groupMedia && mediaMode === "Compact thumbnails" ? 100 : 50,
-    !!folder && !focused && !queue && !account,
+    !focused && !queue && !account && tab !== "Profile",
   );
   const scrollProps = usePageScroll(page.more);
-  const path = usePath(folder, browsing);
+  const path = usePath(folder, browsing, tab === "Files");
   const homeLoadError = recent.error || favorites.error;
   const mediaAccount=useWorkspace(s=>s.mediaAccount);
   const extension = route.params.search ? extensionQuery(query) : "";
@@ -734,7 +733,9 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           ListFooterComponent={
             page.loadingMore ? <ActivityIndicator accessibilityLabel="Loading more" style={{ padding: 14 }} color={c.accent} />
               : tab === "Home" ? <PageNavigation page={{ error: homeLoadError || page.error, refresh: page.refresh }} />
-              : page.error ? <PageNavigation page={page} /> : undefined
+              : page.error ? <PageNavigation page={page} />
+              : page.more && listing.length < page.entries.length
+                ? <Action plain icon={ChevronDown} title="Check more files" onPress={page.more} /> : undefined
           }
           keyExtractor={(r) => r.items[0].id}
           ListHeaderComponent={<>{page.refreshing && <RefreshMark/>}{header}</>}
@@ -756,6 +757,8 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
                 <Label muted center>Reconnect to refresh ProjectCloud. Downloaded files are still available.</Label>
                 <Action outline icon={Folder} title="Offline files" onPress={()=>utility("Offline files")}/>
               </View>
+            ) : page.hasMore ? (
+              <Label muted center>No matches in the files loaded so far.</Label>
             ) : tab === "Files" ? (
               <FilesEmptyState query={query} filtered={count > 0} folder={!!folder} searching={!!route.params.search}
                 clear={() => { setQuery(""); update(empty); }}
