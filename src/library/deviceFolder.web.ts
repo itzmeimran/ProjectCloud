@@ -6,7 +6,7 @@ function kind(file: File): Kind {
     ? "document"
     : "other";
 }
-export async function pickFolder(parent: string | null): Promise<Entry[]> {
+export async function pickFolder(_account: string | undefined, parent: string | null): Promise<Entry[]> {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.multiple = true;

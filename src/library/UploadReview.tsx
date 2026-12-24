@@ -76,7 +76,7 @@ function Comparison({ matches, index, owner, target, show, decide, close }: Revi
   const remaining = matches.filter(m => !m.decision && m.reason === reason).length;
   const bulk = !decision && reason !== "folder" && remaining > 1;
   useEffect(() => {
-    if (peer.origin !== "cloud") return;
+    if (peer.origin !== "cloud" || peer.photoId) return;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     void uploadConflictFile(owner, target, peer.name, controller.signal)
@@ -84,7 +84,7 @@ function Comparison({ matches, index, owner, target, show, decide, close }: Revi
       .then(file => setRemote({ file }))
       .finally(() => clearTimeout(timer));
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [owner, target, peer.name, peer.origin]);
+  }, [owner, target, peer.name, peer.origin, peer.photoId]);
   return (
       <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
         <View style={[layout.row, { paddingHorizontal: 16, paddingVertical: 6 }]}>
@@ -105,7 +105,7 @@ function Comparison({ matches, index, owner, target, show, decide, close }: Revi
               "These files share a name. Their contents may differ."}</Label>
           </View>
           <Preview owner={owner} file={peer.file ?? remote?.file} name={peer.name}
-            title={source[peer.origin]} loading={peer.origin === "cloud" && !remote} />
+            title={peer.photoId ? "Already in your library" : source[peer.origin]} loading={peer.origin === "cloud" && !peer.photoId && !remote} />
           <Preview owner={owner} file={incoming} name={incoming.name} title="New selection" />
           <Label muted size={14}>{proposed === incoming.name
             ? "Choose Keep both to upload a second copy, or Skip to leave out the new file."

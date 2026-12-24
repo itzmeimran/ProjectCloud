@@ -1,5 +1,4 @@
 import {PriorityHandle} from "./PriorityHandle";
-import {transferInsights} from "./transferInsights";
 import { NetworkSplit, RetryCountdown, SpeedMeter } from "./TransferCharts";
 import { useConfirmation } from "../ConfirmationSheet";
 import React, { useEffect, useMemo, useState } from "react";
@@ -32,9 +31,13 @@ import { prioritizeUpload, observeUploadProgress, readUploadActivity, type Uploa
 import { aggregate, TransferMeter } from "./transferMeter";
 import { networkWaitLabels, useWorkspace, workspace, type Transfer } from "../services/workspace";
 import { ButtonSurface, Label, Action, layout, fonts, typeSize, Sheet, notify, report, useColors } from "../ui";
+import { pickFolder } from "./deviceFolder";
 import { chooseDocuments } from "./chooseDocuments";
 import { Import } from "./Import";
-import { RecoverUploads } from "./RecoverUploads";
+import { FailedTransfersScreen } from "./FailedTransfersScreen";
+import { useLibraryRevision } from "../services/library";
+import { api } from "../services/supabase";
+import { useOffline } from "../services/connection";
 import { uploadBatches, uploadProgress, uploadTime, type BatchAction } from "./uploadProgress";
 import { formatSize, type Entry } from "./model";
 import { mediaColumns } from "./browseLayouts";
@@ -79,7 +82,7 @@ function useUploadActivity(account?: string) {
 function UploadConnections({ activity }: { activity?: UploadActivity }) {
   const c = useColors();
   if (!activity) return null;
-  const { wifi, mobile, other, photos, photoLimit, others, otherLimit } = activity;
+  const { wifi, mobile, other } = activity;
   function network(title: string, Icon: typeof Wifi, amount: number) {
     return (
       <View style={{ flex: 1, gap: 4 }}>
@@ -101,7 +104,6 @@ function UploadConnections({ activity }: { activity?: UploadActivity }) {
       <NetworkSplit wifi={wifi} mobile={mobile} other={other} />
       {activity.sharedSeconds > 0 && <Label strong size={12}>Both networks sent data in the same second</Label>}
       {other > 0 && <Label muted size={12}>Default or VPN connection · {bytes(other)}</Label>}
-      <Label muted size={12}>Slots in use · {photos}/{photoLimit} photos · {others}/{otherLimit} videos or other files</Label>
     </View>
   );
 }
@@ -383,7 +385,7 @@ function UploadTime({ uploadedAt }: { uploadedAt?: number }) {
 function tabFor(job: Transfer) {
   if (job.direction === "Upload" && (job.status === "Complete" || (job.status === "Running" && job.verifying))) return "Uploaded";
   if (job.status === "Complete") return "Downloaded";
-  if (job.status === "Failed" || job.status === "Cancelled") return "Failed";
+  if (job.status === "Failed" || job.status === "Cancelled") return job.status;
   return "Active";
 }
 
@@ -396,12 +398,7 @@ function UploadProgressCard({ overall, reduce, busy, children }: {
   const c = useColors();
   const account = useWorkspace(state => state.mediaAccount);
   const traffic = useUploadActivity(account);
-  const consumed = useWorkspace(state => state.consumed);
   const [expandedProgress, setExpandedProgress] = useState(false);
-  const jobs=useWorkspace(s=>expandedProgress?s.jobs:undefined);
-  const {totals,rate}=useMemo(()=>transferInsights(jobs??[]),[jobs]);
-  const {remaining}=aggregate(overall.batch);
-  const retries=overall.batch.filter(j=>j.status==="Running"&&!!j.retryAt).length;
   return (
     <TransferCard>
       <View style={layout.row}>
@@ -412,12 +409,7 @@ function UploadProgressCard({ overall, reduce, busy, children }: {
       </View>
       <Progress networkRate={traffic?.bytesPerSecond} jobs={overall.batch} reduce={reduce} />
       <Label muted size={12}>Completed in this queue · {bytes(overall.completedBytes)}</Label>
-      <Label muted size={12}>Total cloud storage used · {formatSize(consumed)}</Label>
       {expandedProgress && <><UploadConnections activity={traffic} />
-        <Label strong size={13}>Completed uploads in saved history</Label>
-        <Label muted size={12}>Today {bytes(totals[0])} · 7 days {bytes(totals[1])} · 30 days {bytes(totals[2])}</Label>
-        {rate>0&&remaining>0&&<Label muted size={12}>At the median file rate including queue time · {timeLeft(remaining,rate)}</Label>}
-        <Label muted size={12}>{retries?retries+" waiting to retry":overall.batch.some(j=>j.verifying)?"Checking uploaded data":traffic?.photos===traffic?.photoLimit&&traffic?.photos?"Photo slots full":"No active retry delay"}</Label>
         {children}</>}
       {!!busy && <Label muted size={12}>Updating uploads…</Label>}
       <ButtonSurface accessibilityRole="button" accessibilityState={{ expanded: expandedProgress }}
@@ -442,6 +434,42 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
   const [expanded, set] = useState<string[]>([]),
     [pending, choose] = useState<Entry[]>([]);
   const [tab, setTab] = useState<TransferTab>("Active");
+  const revision=useLibraryRevision();
+  const offline=useOffline();
+  const focused=useIsFocused();
+  const [history,setHistory]=useState<{account:string; missing:Set<string>; failed?:boolean}>();
+  const [retryHistory,retry]=useState(0);
+  useEffect(()=>{
+    if(!account || !focused || tab!=="Uploaded" || offline)return;
+    const controller=new AbortController();
+    const ids=[...new Set(useWorkspace.getState().jobs.filter(j=>j.direction==="Upload" && j.status==="Complete" &&
+      (!j.file.owner || j.file.owner===account)).map(j=>j.file.id))];
+    async function check(owner:string){
+      const missing=new Set<string>();
+      for(let i=0;i<ids.length;i+=2000){
+        if(controller.signal.aborted)return;
+        const {data,error}=await api.rpc("cloud_missing_uploads",{file_ids:ids.slice(i,i+2000)}).abortSignal(controller.signal);
+        if(error || !Array.isArray(data))throw Error("History unavailable");
+        for(const id of data)missing.add(id);
+      }
+      if(!controller.signal.aborted)setHistory({account:owner,missing});
+    }
+    void check(account).catch(()=>{
+      if(!controller.signal.aborted)setHistory(prev=>({account,missing:prev?.account===account?prev.missing:new Set<string>(),failed:true}));
+    });
+    return ()=>controller.abort();
+  },[account,focused,tab,revision,offline,retryHistory]);
+  const [readingFolder, setReadingFolder] = useState(false);
+  async function chooseFolder() {
+    setReadingFolder(true);
+    try {
+      choose(await pickFolder(account, null));
+    } catch (error) {
+      report(error);
+    } finally {
+      setReadingFolder(false);
+    }
+  }
   function pickFiles() {
     void chooseDocuments().then(entries => choose(entries ?? [])).catch(report);
   }
@@ -473,10 +501,13 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
     return ()=>clearInterval(timer);
   },[prune]);
   const visible = useMemo(() => {
-    const matches = jobs.filter(job => tabFor(job) === tab && !(prune && job.status==="Complete" && transferTime(job)>0 && transferTime(job)<now-30*86400000));
+    const matches = jobs.filter(job => tabFor(job) === tab &&
+      !(tab==="Uploaded" && job.status==="Complete" && (job.file.trashed || job.file.deletionPending ||
+        (history?.account===account && history?.missing.has(job.file.id)))) &&
+      !(prune && job.status==="Complete" && transferTime(job)>0 && transferTime(job)<now-30*86400000));
     return tab === "Active" ? matches.sort((a, b) =>
       Number(a.waitingFor === "queue") - Number(b.waitingFor === "queue") || (b.priorityAt ?? 0) - (a.priorityAt ?? 0)) : matches;
-  }, [jobs, tab,prune,now]);
+  }, [jobs, tab,prune,now,history,account]);
   const totals=useMemo(()=>({...historyTotals(visible),last:latestSummary(visible)}),[visible]);
   const data = useMemo(() => transferRows(visible, expanded, tab !== "Active", columns),
     [visible, expanded, tab, columns]);
@@ -565,6 +596,12 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
       </View>
     );
   }
+  if (tab === "Failed" && account) return (
+    <FailedTransfersScreen key={account} account={account} header={<>
+      <Label size={28} strong>Transfers</Label>
+      <TransferTabs selected={tab} onChange={value => { showDetail(undefined); setTab(value); }} />
+    </>} />
+  );
   return (
     <>
       <FlatList
@@ -583,18 +620,22 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
                 <Action small icon={FilePlus2} title="Add files" onPress={pickFiles} />
               )}
             </View>
+            {tab === "Active" && (
+              <Action small outline icon={FolderOpen} disabled={readingFolder}
+                title={readingFolder ? "Reading folder…" : "Upload a folder"} onPress={chooseFolder} />
+            )}
             <TransferTabs selected={tab} onChange={value => { showDetail(undefined); setTab(value); }} />
             {(tab==="Uploaded"||tab==="Downloaded") && <TransferCard>
               <Label strong size={14}>Completed transfers</Label>
+              {tab==="Uploaded" && (offline ? <Label muted>Offline · Showing saved history</Label> :
+                history?.failed && <Action small outline icon={Upload} title="Could not check Trash. Retry" onPress={()=>retry(n=>n+1)} />)}
               {totals.last && <Label muted size={13}>Latest · {formatSize(totals.last.size)} in {totals.last.seconds}s · {formatSize(totals.last.speed)}/s including queue time</Label>}
               <Label muted size={13}>Today · {totals.day.count} files · {formatSize(totals.day.bytes)}</Label>
               <Label muted size={13}>Last 7 days · {totals.seven.count} files · {formatSize(totals.seven.bytes)}</Label>
               <Label muted size={13}>Last 30 days · {totals.thirty.count} files · {formatSize(totals.thirty.bytes)}</Label>
             </TransferCard>}
-            {tab === "Failed" && account && <RecoverUploads key={account} account={account} />}
             {showProgress && (
               <UploadProgressCard overall={overall} reduce={reduce} busy={!!busy}>
-                {!!overall.details && <Label muted size={13}>{overall.details}</Label>}
                 {batches.map(({ key, rows, running, paused }) => (
                   <View key={key} style={{ gap: 8, borderTopWidth: 1, borderColor: c.line, paddingTop: 12 }}>
                     <Label strong size={13} lines={1}>

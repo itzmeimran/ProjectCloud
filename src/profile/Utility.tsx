@@ -14,7 +14,9 @@ import { Notifications } from "./Notifications";
 import { Security } from "./Security";
 
 import { StorageScreen } from "./StorageScreen";
-import { possibleDuplicates } from "../library/storageInsights";
+import { api } from "../services/supabase";
+import { invalidateLibrary } from "../services/library";
+import { Trash2 as RemoveCopies, X as CloseReview, RotateCcw as RetryScan } from "lucide-react-native";
 import { TrashScreen } from "./TrashScreen";
 
 import React, { useMemo } from "react";
@@ -78,6 +80,24 @@ export function Utility({ route, navigation }: Props<"Utility">) {
   const live = useMemo(() => page === "Duplicates"
     ? activeFiles(inventory?.files ?? state.files) : [], [inventory?.files, state.files, page]);
   const used = state.consumed;
+  const owner=useWorkspace(s=>s.mediaAccount);
+  const [scan,setScan]=React.useState<{files:Entry[];ids:Set<string>;error?:string}>();
+  const [confirming,confirm]=React.useState(false);
+  const [removing,remove]=React.useState(false);
+  const [retry,reload]=React.useReducer(n=>n+1,0);
+  const photoFiles=inventory?.error ? undefined : inventory?.files;
+  React.useEffect(()=>{
+    confirm(false);
+    setScan(undefined);
+    const files=photoFiles;
+    if(!focused || page!=="Duplicates" || !files || !owner)return;
+    const controller=new AbortController();
+    void api.rpc("cloud_photo_duplicates").abortSignal(controller.signal).then(({data,error})=>{
+      if(controller.signal.aborted)return;
+      setScan({files,ids:new Set(Array.isArray(data)?data:[]),error:error||!Array.isArray(data)?"Could not check duplicate photos.":undefined});
+    });
+    return ()=>controller.abort();
+  },[focused,page,photoFiles,owner,retry]);
 
   const open = (f: Entry, localOnly = false) => {
     if (f.kind === "folder")
@@ -111,7 +131,18 @@ export function Utility({ route, navigation }: Props<"Utility">) {
   </ProfilePageFrame>;
 
   if (remote || page === "Duplicates") {
-    const data = remote ? library.entries : possibleDuplicates(live);
+    const ready=scan && scan.files===inventory?.files ? scan : undefined;
+    const data = remote ? library.entries : live.filter(file=>ready?.ids.has(file.id));
+    async function trashCopies(){
+      if(!ready || !owner || owner!==useWorkspace.getState().mediaAccount || !data.length || removing)return;
+      remove(true);
+      try{
+        const {error}=await api.rpc("cloud_photo_duplicates",{remove_ids:data.map(f=>f.id)});
+        if(error)throw Error("Could not remove copies. Refresh and review the list again.");
+        invalidateLibrary();
+        reload();
+      }catch(error){report(error);}finally{remove(false);confirm(false);}
+    }
 
     return (
       <ProfilePageFrame navigation={navigation}>
@@ -123,7 +154,14 @@ export function Utility({ route, navigation }: Props<"Utility">) {
         contentContainerStyle={[layout.body, { gap: 6, width: "100%", maxWidth: 800, alignSelf: "center" }]}
         data={browseRows(data, columns)}
         ListHeaderComponent={page === "Duplicates" && data.length > 0
-          ? <Label muted size={13}>These files match another file by name and size. Check the contents before removing a copy.</Label>
+          ? <View style={{gap:10,paddingBottom:12}}>
+              <Label strong>{data.length} extra photos · {formatSize(data.reduce((n,f)=>n+f.size,0))}</Label>
+              <Label muted>These are exact copies across all folders. The earliest upload of each photo stays in place. Space is freed after permanent deletion.</Label>
+              {confirming && <Label>Move all {data.length} listed copies to Trash? Sharing links for those copies will stop working.</Label>}
+              <Action icon={RemoveCopies} disabled={removing} title={removing?"Moving…":confirming?"Confirm move to Trash":"Remove all duplicate photos"}
+                onPress={()=>confirming?void trashCopies():confirm(true)} />
+              {confirming && <Action plain disabled={removing} icon={CloseReview} title="Cancel" onPress={()=>confirm(false)} />}
+            </View>
           : undefined}
         refreshing={remote && (library.busy || library.refreshing)}
         onRefresh={remote ? library.refresh : undefined}
@@ -133,7 +171,9 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           : remote && library.error ? <PageNavigation page={library} /> : undefined}
         keyExtractor={row => row.items[0].id}
         ListEmptyComponent={
-          library.error ? undefined : library.busy || (page === "Duplicates" && !inventory)
+          page==="Duplicates" && (inventory?.error || ready?.error) ?
+            <Action icon={RetryScan} title="Check failed. Tap to retry" onPress={()=>{invalidateLibrary();reload();}} />
+          : library.error ? undefined : library.busy || (page === "Duplicates" && !ready)
             ? <FileSkeleton />
             : <Label muted>{inventory?.error ?? "No matching files."}</Label>
         }

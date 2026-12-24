@@ -42,7 +42,7 @@ function unfinished(job: Transfer) {
   return job.status === "Running" || job.status === "Paused" || job.status === "Cancelling";
 }
 
-export type BatchAction = "pause" | "resume" | "cancel";
+export type BatchAction = "pause" | "resume" | "cancel" | "retry";
 export interface BatchResult {
   changes: Record<string, { state: "paused" | "running" | "cancelled" | "cancelling"; generation: number }>;
   failures: number;
@@ -70,9 +70,11 @@ export function applyBatchChanges(jobs: Transfer[], changes: BatchResult["change
   const states = { paused: "Paused", running: "Running", cancelled: "Cancelled", cancelling: "Cancelling" } as const;
   return jobs.map(job => {
     const change = changes[job.id];
-    if (!change || !isUpload(job) || job.verifying || !["Running", "Paused"].includes(job.status) ||
+    if (!change || !isUpload(job) || job.verifying || (!["Running", "Paused"].includes(job.status) &&
+        !(job.status==="Failed" && change.state==="running")) ||
         (job.generation ?? 1) >= change.generation) return job;
     return { ...job, generation: change.generation, status: states[change.state],
+      ...(job.status==="Failed" ? {error:undefined,finishedAt:undefined} : {}),
       batchPaused: change.state === "paused" || undefined, speed: 0,
       waitingFor: change.state === "running" ? "queue" : undefined };
   });

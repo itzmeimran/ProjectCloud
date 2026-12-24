@@ -4,6 +4,7 @@ export type Peer = {
   origin: "cloud" | "queue" | "selection" | "device";
   name: string;
   file?: Entry;
+  photoId?: string;
 };
 export type Decision = "keep" | "skip";
 export type Match = {
@@ -33,6 +34,7 @@ export async function sourceGroups(
   entries: Entry[],
   fingerprint?: (uri: string) => Promise<string>,
   signal?: AbortSignal,
+  photos?: Map<string,string>,
 ) {
   const files = entries.filter(file => file.kind !== "folder" && file.uri);
   const sizes = new Map<number, number>();
@@ -44,9 +46,12 @@ export async function sourceGroups(
     if (signal?.aborted) break;
     const uri = file.uri!;
     let group = sources.get(uri);
-    if (!group && fingerprint && (sizes.has(0) || sizes.get(file.size)! > 1)) {
+    const photo = photos && file.kind === "image";
+    if ((!group || photo) && fingerprint && (photo || sizes.has(0) || sizes.get(file.size)! > 1)) {
       const hash = await fingerprint(uri).catch(() => undefined);
+      if (photo && !hash) throw Error("Could not read " + file.name);
       if (hash) {
+        if (photo) photos.set(file.id, hash);
         group = hashes.get(hash) ?? file.id;
         hashes.set(hash, group);
       }
@@ -64,6 +69,7 @@ export function planUploads(
   groups: Map<string, string>,
   existing: Peer[],
   choices: Map<string, Decision>,
+  saved?: Map<string,Peer>,
 ) {
   const folders = new Set(entries.filter(f => f.kind === "folder").map(f => f.id));
   const destination = (file: Entry) => file.parent && folders.has(file.parent) ? file.parent : target;
@@ -91,13 +97,13 @@ export function planUploads(
     const names = siblings.get(parent) ?? new Map<string, Peer>();
     siblings.set(parent, names);
     const group = groups.get(incoming.id);
-    const identical = group ? retained.get(group) : undefined;
+    const identical = saved?.get(incoming.id) ?? (group ? retained.get(group) : undefined);
     const collision = names.get(incoming.name.toLowerCase());
     const peer = identical ?? collision;
     let name = incoming.name;
     if (peer) {
       const reason = identical ? "identical" : incoming.kind === "folder" ? "folder" : "name";
-      const key = JSON.stringify([incoming.id, reason, peer.origin, peer.file?.id, peer.name]);
+      const key = JSON.stringify([incoming.id, reason, peer.origin, peer.file?.id ?? peer.photoId, peer.name]);
       const decision = choices.get(key);
       const dot = incoming.kind === "folder" ? -1 : name.lastIndexOf(".");
       const base = dot > 0 ? name.slice(0, dot) : name;

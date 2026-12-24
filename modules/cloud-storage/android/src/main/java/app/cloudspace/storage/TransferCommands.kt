@@ -8,6 +8,7 @@ internal fun batchEligible(job: JSONObject, account: String, generation: Int, ac
     job.optString("account") == account && job.optString("direction") == "upload" &&
         job.getInt("generation") == generation && !job.optBoolean("verifying") &&
         when (action) {
+            "retry" -> job.optString("state") == "failed"
             "pause" -> job.optString("state") == "running"
             "resume" -> job.optString("state") == "paused" && job.optBoolean("batchPaused")
             "cancel" -> job.optString("state") in listOf("running", "paused")

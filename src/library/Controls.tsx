@@ -20,7 +20,7 @@ import {
   Image as ImageIcon,
   ScanLine,
   FolderPlus,
-  Upload,
+  Check, Upload,
   Camera,
   ArrowUpDown,
   Copy,
@@ -46,6 +46,7 @@ import {
 import { useWorkspace, workspace } from "../services/workspace";
 type Mode =
   | "info"
+  | "queued"
   | "destination"
   | "share"
   | "gallery"
@@ -100,6 +101,7 @@ export function Controls({
   const live = activeFiles(files);
   const selected = live.filter((f) => ids.includes(f.id));
   const first = selected[0];
+  const [queued, setQueued] = useState({ count: 0, destination: parent });
   const [pending, setPending] = useState<Entry[]>([]);
   const [name, setName] = useState("");
   const [dest, setDest] = useState<string | null>(null);
@@ -206,6 +208,7 @@ export function Controls({
               ? "File information"
               : mode === "destination"
                 ? "Upload destination"
+                : mode === "queued" ? "Upload queued"
                 : mode === "share"
                   ? "Share file"
                   : mode === "gallery"
@@ -286,14 +289,27 @@ export function Controls({
           />
         </>
       )}
+      {mode === "queued" && (
+        <>
+          <Label strong>{queued.count} {queued.count === 1 ? "file" : "files"} queued</Label>
+          <Action primary icon={Upload} title="Add more files" onPress={upload} />
+          <Action outline icon={Check} title="Done" onPress={done} />
+        </>
+      )}
       {mode === "destination" && (
         <Import
           entries={pending}
           cancel={close}
-          parent={parent}
-          finish={() => {
-            done();
-            notify?.("Upload started. You can keep using CloudSpace.");
+          parent={queued.destination}
+          finish={(count, destination) => {
+            if (!count) {
+              done();
+              notify?.("Folder created.");
+              return;
+            }
+            setPending([]);
+            setQueued({ count, destination });
+            setMode("queued");
           }}
         />
       )}

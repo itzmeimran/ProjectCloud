@@ -79,11 +79,13 @@ export function Options({
   );
 }
 export function Choice({
+  selectedLabel,
   title,
   options,
   value,
   change,
 }: {
+  selectedLabel?: string;
   title: string;
   options: { id: string; label: string }[];
   value: string;
@@ -114,7 +116,7 @@ export function Choice({
       >
         <View style={{ flex: 1 }}>
           <Label strong lines={1}>
-            {options.find((o) => o.id === value)?.label ?? options[0]?.label}
+            {selectedLabel ?? options.find((o) => o.id === value)?.label ?? options[0]?.label}
           </Label>
         </View>
         <ChevronDown color={c.ink} size={17} />

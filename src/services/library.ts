@@ -97,6 +97,9 @@ function cachedPage(request: string) {
   return hit?.page;
 }
 const version = create(() => ({ value: 0, owner: "", refresh: 0, manual: 0, access: 0 }));
+export function useLibraryRevision() {
+  return version(s=>s.value);
+}
 type Totals = ReturnType<typeof storageTotals>;
 type StorageStamp = { owner: string; revision: number; refresh: number; time: number };
 let summary: StorageResult | undefined;

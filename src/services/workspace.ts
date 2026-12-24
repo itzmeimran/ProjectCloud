@@ -73,6 +73,7 @@ export function personalize(update:(p:Personal)=>Personal) {
   return commit(s=>({personal:update(s.personal)}));
 }
 interface Snapshot {
+  dismissedFailures?: Record<string, number>;
   personal: Personal;
   concurrency: number;
   positions: Record<string, number>;
@@ -97,6 +98,7 @@ interface Snapshot {
 }
 function initial(): Snapshot {
   return {
+    dismissedFailures: undefined,
     personal: {}, positions: {},
     searches: [],
     consumed: 0,
@@ -211,6 +213,7 @@ function localData(snapshot: Snapshot, endingSession = false) {
       )
     : snapshot.jobs;
   return {
+    dismissedFailures: snapshot.dismissedFailures,
     files,
     avatar,
     theme,
@@ -313,6 +316,18 @@ function commit(
   });
   queue = task.catch(() => {});
   return task;
+}
+export function dismissFailures(account: string, rows: Transfer[]) {
+  if (!account || owner !== account) throw Error("Account changed.");
+  const selected = new Map(rows.map(j=>[j.id,j.generation ?? 1]));
+  return commit(s=>{
+    const dismissedFailures = {...s.dismissedFailures};
+    for (const j of s.jobs) {
+      if (j.status==="Failed" && selected.get(j.id)===(j.generation ?? 1))
+        dismissedFailures[j.id]=j.generation ?? 1;
+    }
+    return {dismissedFailures};
+  });
 }
 export interface WorkspaceService {
   savePosition(account: string, id: string, seconds: number): Promise<void>;
@@ -603,12 +618,12 @@ export const workspace: WorkspaceService = {
         const existing = new Set(s.jobs.map(job => job.id));
         return { jobs: [...batch.filter(job => !existing.has(job.id)), ...s.jobs] };
       });
-      count += batch.length;
-      onQueued?.(count);
     }
     async function remember(job: Transfer) {
       if (owner !== account || generation !== ticket) throw Error("Account changed.");
       accepted.push({ ...job, session });
+      // Native storage has accepted this file, independently of the UI cache flush.
+      onQueued?.(++count);
       if (job.file.backupVersion && useWorkspace.getState().prefs !== policy) throw Error("Backup settings changed.");
       if (accepted.length >= (job.file.backupVersion ? 100 : 25)) await flush();
     }

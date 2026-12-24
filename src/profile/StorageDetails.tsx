@@ -68,14 +68,11 @@ export function CleanupSuggestions({ insights, open }: {
   insights?: Insights;
   open: (page: "Duplicates" | "Trash") => void;
 }) {
-  const copies = insights?.duplicates;
   const trash = insights?.trash;
   return (
     <SettingsGroup title="Cleanup suggestions">
-      <SettingsRow icon={Copy} title="Possible duplicates" onPress={() => open("Duplicates")}
-        detail={!copies ? "Review files with matching names and sizes." : copies.count
-          ? `${fileCount(copies.count)} · ${formatSize(copies.size)} with matching names and sizes`
-          : "No matching files found"} />
+      <SettingsRow icon={Copy} title="Duplicate photos" onPress={() => open("Duplicates")}
+        detail="Find identical photos, even with different names." />
       <SettingsRow icon={Trash2} title="Review Trash" onPress={() => open("Trash")}
         detail={!insights ? "Check items before removal." : trash
           ? `${fileCount(trash.count)} · ${formatSize(trash.size)} in Trash` : "No files in Trash"} />

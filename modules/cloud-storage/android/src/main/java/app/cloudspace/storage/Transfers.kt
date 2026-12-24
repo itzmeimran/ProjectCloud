@@ -605,7 +605,7 @@ object Transfers {
     // Hold admission until the entire selection is checkpointed. Otherwise
     // pausing the first file can start the very next file we're about to pause.
     @Synchronized fun commandUploads(c: Context, account: String, targets: String, action: String): String {
-        require(action in listOf("pause", "resume", "cancel"))
+        require(action in listOf("pause", "resume", "cancel", "retry"))
         val rows = JSONArray(targets)
         val changes = JSONObject()
         var failures = 0
@@ -625,7 +625,7 @@ object Transfers {
                     .put("generation", job.getInt("generation")))
                 // No remote reservation means no network cleanup. Invalidate an
                 // admitted worker, but never create hundreds of empty workers.
-                if (action != "resume") {
+                if (action != "resume" && action != "retry") {
                     if (job.optBoolean("requested")) schedule(c, id, job, ExistingWorkPolicy.REPLACE)
                     else if (!wasQueued && id in running)
                         WorkManager.getInstance(c).cancelUniqueWork("cloud-storage-" + id)
@@ -636,7 +636,7 @@ object Transfers {
         }
         if (last != null) {
             fillUploadSlots(c, account)
-            if (action == "resume") startTransfers(c, account)
+            if (action == "resume" || action == "retry") startTransfers(c, account)
             TransferNotifications.uploads(c, last, slots)
         }
         return JSONObject().put("changes", changes).put("failures", failures).toString()

@@ -158,10 +158,33 @@ export async function setUploadNotifications(account: string, enabled: boolean) 
   await optionalQueue()?.setUploadNotifications?.(account, enabled);
 }
 
-export function findDuplicateUploads(account: string | undefined, entries: Entry[], signal?: AbortSignal) {
+export async function findDuplicateUploads(account: string | undefined, entries: Entry[], signal?: AbortSignal) {
   const native = optionalQueue();
-  return sourceGroups(entries, account && native?.uploadFingerprint
-    ? uri => native.uploadFingerprint!(account, uri) : undefined, signal);
+  const photos = new Map<string,string>();
+  const fingerprint = account && native?.uploadFingerprint
+    ? (uri:string) => native.uploadFingerprint!(account, uri)
+    : typeof window !== "undefined" && typeof crypto !== "undefined" && crypto.subtle
+    ? async (uri:string) => {
+        if (!uri.startsWith("blob:") && !uri.startsWith("data:")) throw Error("Local image required");
+        const bytes = await (await fetch(uri,{signal})).arrayBuffer();
+        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)), b=>b.toString(16).padStart(2,"0")).join("");
+      } : undefined;
+  if (!fingerprint && entries.some(e=>e.kind==="image" && e.uri)) throw Error("Update the app to compare photos.");
+  const groups=await sourceGroups(entries,fingerprint,signal,photos);
+  async function lookup(abort?:AbortSignal) {
+    const saved=new Map<string,import("../library/uploadMatches").Peer>();
+    const rows=[...photos];
+    for(let i=0;i<rows.length;i+=500){
+      const batch=rows.slice(i,i+500);
+      const request=api.rpc("cloud_photo_matches",{hashes:batch.map(row=>row[1])});
+      if(abort) request.abortSignal(abort);
+      const {data,error}=await request;
+      if(error || !Array.isArray(data)) throw Error("Could not check cloud photos.");
+      for(const match of data) saved.set(batch[match.position-1][0],{origin:"cloud",name:match.name,photoId:match.id});
+    }
+    return saved;
+  }
+  return {groups,lookup,saved:await lookup(signal)};
 }
 export async function enqueueCopies(
   account: string,
@@ -304,6 +327,31 @@ async function statusFor(native: NativeQueue, id: string): Promise<QueueStatus |
   return value === null ? null : JSON.parse(value);
 }
 
+// Read Android's persisted evidence on demand. Never write fingerprints to
+// the workspace, send local paths to the server or download cloud originals.
+export async function failedEvidence(account:string, job:Transfer, signal:AbortSignal, replacement?: string) {
+  const native=queue();
+  const state=await statusFor(native,job.id);
+  if (!state || state.account!==account || state.version!==job.file.id ||
+      state.state!=="failed" || (state.generation??1)!==(job.generation??1))
+    throw Error("Transfer changed");
+  let digest=state.sourceDigest;
+  let missing=!!state.sourceUnavailable;
+  if (replacement) {
+    if (!native.uploadFingerprint || signal.aborted) throw Error("Unable to check original.");
+    const actual = await native.uploadFingerprint(account, replacement);
+    if (digest && digest !== actual) throw Error("Original content changed.");
+    return {digest:actual,missing:false,space:false};
+  }
+  if (!digest && !state.localInput && state.source && native.uploadFingerprint && !signal.aborted) {
+    try {
+      digest=await native.uploadFingerprint(account,state.source);
+      missing=false;
+    } catch { missing=true; }
+  }
+  return {digest,missing,space:!!state.needsSpace};
+}
+
 async function readNative(job: Transfer): Promise<Transfer> {
   const status = await statusFor(queue(), job.id).catch(error => {
     if (!job.verifying) throw error;
@@ -414,7 +462,7 @@ function fromNative(job: Transfer, s: QueueStatus, restoring = false): Transfer 
     error: s.state === "failed" && s.needsSpace
       ? "Not enough phone storage. Free space, then reconnect the original."
       : s.state === "failed" && s.sourceUnavailable
-      ? "Android couldn’t open the original file. Choose the originals above to recover failed uploads."
+      ? "Original unavailable"
       : undefined,
     priorityAt: s.queued ? s.priorityAt : undefined,
     retryAt: s.state === "running" && !s.queued ? s.retryAt : undefined,

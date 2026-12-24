@@ -211,6 +211,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
       selection: requests[3].selection,
       direction: "upload",
       copyFrom: "original",
+      size: 100,
       parent: "server-folder-id",
       name: "one.pdf",
       kind: "document",
@@ -242,7 +243,7 @@ test("secure queue preserves accepted jobs and reports a later network failure",
     waitingFor = undefined;
     const inaccessible = await readQueue(jobs[0]);
     assert.equal(inaccessible.status, "Failed");
-    assert.match(inaccessible.error ?? "", /Choose the originals.*recover/);
+    assert.equal(inaccessible.error, "Original unavailable");
     assert.equal(inaccessible.file.uri, one.uri);
     sourceUnavailable = false;
     assert.equal((await readQueue(inaccessible)).error, undefined);

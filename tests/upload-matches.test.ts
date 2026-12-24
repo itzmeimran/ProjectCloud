@@ -8,6 +8,19 @@ function photo(name: string, uri = name, parent: string | null = null) {
   return { ...makeEntry(name, "image", parent, 1200), uri: "file:///" + uri };
 }
 
+test("a single renamed photo matches cloud content and can be skipped or kept", async () => {
+  const incoming = photo("renamed.jpg");
+  const fingerprints = new Map<string,string>();
+  const groups = await sourceGroups([incoming], async () => "same", undefined, fingerprints);
+  assert.equal(fingerprints.get(incoming.id), "same");
+  const saved = new Map<string,Peer>([[incoming.id,{origin:"cloud",name:"original.jpg",photoId:"original"}]]);
+  const plan = (choices = new Map()) => planUploads([incoming],null,groups,[],choices,saved);
+  const [match] = plan().matches;
+  assert.equal(match.reason,"identical");
+  assert.equal(plan(new Map([[match.key,"skip"]])).files,0);
+  assert.equal(plan(new Map([[match.key,"keep"]])).batch[0].name,"renamed.jpg");
+});
+
 test("774 selected files, skipping identical copies and keeping a different same-name photo", async () => {
   const files = Array.from({ length: 774 }, (_, i) => photo(i + ".jpg"));
   files[771] = photo("copy.jpg", "1.jpg");
@@ -68,4 +81,15 @@ test("a skipped folder drops its children, with no bulk skipping of other folder
   assert.equal(updated.files, 1);
   assert.equal(updated.matches[1].decision, undefined);
   assert.equal(updated.batch[1].parent, b.id);
+});
+
+test("changing destination keeps the named folder and nested files together", () => {
+  const root = makeEntry("Holiday", "folder", null);
+  const nested = makeEntry("Beach", "folder", root.id);
+  const entries = [root, nested, photo("a.jpg", "a", root.id), photo("b.jpg", "b", nested.id)];
+  const plan = planUploads(entries, "destination", new Map(), [], new Map());
+  assert.equal(plan.files, 2);
+  assert.deepEqual(plan.batch.map(f => [f.name, f.parent]), [
+    ["Holiday", "destination"], ["Beach", root.id], ["a.jpg", root.id], ["b.jpg", nested.id],
+  ]);
 });

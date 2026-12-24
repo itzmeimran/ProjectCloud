@@ -1,12 +1,12 @@
 import { api } from "../services/supabase";
-import { useLibraryPage, usePath } from "../services/library";
+import { invalidateLibrary, useLibraryPage, usePath } from "../services/library";
 import { Choice } from "./Browse";
 import { PageNavigation } from "./PageNavigation";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Images, RotateCcw, Upload, X } from "lucide-react-native";
+import { FolderPlus, Images, RotateCcw, Upload, X } from "lucide-react-native";
 import { Entry, formatSize } from "./model";
-import { View } from "react-native";
-import { Action, Label, layout, report, useColors } from "../ui";
+import { ActivityIndicator, View } from "react-native";
+import { Action, Field, Label, layout, report, useColors } from "../ui";
 import { useWorkspace, workspace } from "../services/workspace";
 import { findDuplicateUploads } from "../services/libraryQueue";
 import { chooseMatches, planUploads, type Decision, type Peer } from "./uploadMatches";
@@ -45,7 +45,7 @@ export function Import({
 }: {
   entries: Entry[];
   parent: string | null;
-  finish: () => void;
+  finish: (count: number, destination: string | null, queued: Entry[]) => void;
   cancel: () => void;
 }) {
   const c = useColors();
@@ -62,14 +62,17 @@ export function Import({
     const folders = new Set(entries.filter(f => f.kind === "folder").map(f => f.id));
     return [...new Set(entries.filter(f => !f.parent || !folders.has(f.parent)).map(f => f.name))];
   }, [entries]);
-  const [sources, setSources] = useState<{ entries: Entry[]; groups: Map<string, string> }>();
+  const [sources, setSources] = useState<{ entries: Entry[]; account?:string; attempt:number;
+    result?:Awaited<ReturnType<typeof findDuplicateUploads>>; error?:string }>();
   useEffect(() => {
     const controller = new AbortController();
-    void findDuplicateUploads(account, entries, controller.signal).then(groups => {
-      if (!controller.signal.aborted) setSources({ entries, groups });
+    void findDuplicateUploads(account, entries, controller.signal).then(result => {
+      if (!controller.signal.aborted) setSources({ entries, account, attempt, result });
+    }).catch(error=>{
+      if(!controller.signal.aborted)setSources({entries,account,attempt,error:error.message || "Could not check photos."});
     });
     return () => controller.abort();
-  }, [account, entries]);
+  }, [account, entries,attempt]);
   const [destination, setDestination] = useState<{
     target: string | null; entries: Entry[]; attempt: number; peers?: Peer[];
   }>();
@@ -85,12 +88,15 @@ export function Import({
     return () => { active = false; clearTimeout(timer); controller.abort(); };
   }, [entries, rootNames, target, attempt]);
 
-  const groups = sources?.entries === entries ? sources.groups : undefined;
+  const sourceCheck = sources?.entries === entries && sources.account === account && sources.attempt === attempt ? sources : undefined;
+  const scan = sourceCheck?.result;
+  const checkError = sourceCheck?.error;
+  const groups=scan?.groups;
   const checked = destination?.target === target && destination.entries === entries &&
     destination.attempt === attempt ? destination : undefined;
   const peers = checked?.peers;
-  const plan = useMemo(() => groups && peers ? planUploads(entries, target, groups, peers, choices) : undefined,
-    [entries, target, groups, peers, choices]);
+  const plan = useMemo(() => groups && peers ? planUploads(entries, target, groups, peers, choices,scan?.saved) : undefined,
+    [entries, target, groups, peers, choices,scan]);
   const matches = plan?.matches ?? [];
   const pending = matches.filter(match => !match.decision);
   const index = matches.findIndex(match => match.key === review);
@@ -102,7 +108,7 @@ export function Import({
   function decide(choice: Decision, all: boolean) {
     if (!peers || !groups || index < 0) return;
     const next = chooseMatches(choices, matches, matches[index], choice, all);
-    const remaining = planUploads(entries, target, groups, peers, next).matches;
+    const remaining = planUploads(entries, target, groups, peers, next,scan?.saved).matches;
     setChoices(next);
     setReview(remaining.find(match => !match.decision)?.key);
     setMessage("");
@@ -118,7 +124,9 @@ export function Import({
       const names = new Set([...rootNames, ...plan.renamed]);
       const found = await findExisting(target, [...names]);
       const fresh = [...reserved(target), ...found];
-      let updated = planUploads(entries, target, groups, fresh, choices);
+      if(!scan)return;
+      const saved=await scan.lookup();
+      let updated = planUploads(entries, target, groups, fresh, choices,saved);
       while (true) {
         const extra = updated.renamed.filter(name => !names.has(name));
         if (!extra.length) break;
@@ -126,19 +134,37 @@ export function Import({
         const occupied = await findExisting(target, extra);
         if (!occupied.length) break;
         fresh.push(...occupied);
-        updated = planUploads(entries, target, groups, fresh, choices);
+        updated = planUploads(entries, target, groups, fresh, choices,saved);
       }
       if (updated.matches.some(m => !m.decision) || updated.batch.length !== plan.batch.length ||
           updated.batch.some((file, i) => file.id !== plan.batch[i].id || file.name !== plan.batch[i].name)) {
         setDestination({ target, entries, attempt, peers: fresh });
+        setSources({entries,account,attempt,result:{...scan,saved}});
         setMessage("The destination changed. Check the updated upload summary.");
         return;
       }
       if (account !== useWorkspace.getState().mediaAccount) throw Error("Account changed.");
       const total = updated.files;
       setQueued({ count: 0, total });
-      await workspace.transfer("Upload", updated.batch, count => setQueued({ count, total }));
-      finish();
+      let latest = 0;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await workspace.transfer("Upload", updated.batch, count => {
+          latest = count;
+          if (count === 1 || count === total) {
+            clearTimeout(timer);
+            setQueued({ count, total });
+          } else if (!timer) {
+            timer = setTimeout(() => {
+              timer = undefined;
+              setQueued({ count: latest, total });
+            }, 120);
+          }
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      finish(total, target, updated.batch);
     } catch (e) {
       report(e);
     } finally {
@@ -146,50 +172,92 @@ export function Import({
       setBusy(false);
     }
   }
-  const selected = entries.filter(file => file.kind !== "folder").length;
-  const wifiOnly=useWorkspace(s=>s.prefs["Wi-Fi only"]);
-  const totalBytes = entries.reduce((sum, file) => sum + file.size, 0);
+  const [newName, setNewName] = useState<string>();
+  const [creating, setCreating] = useState(false);
+  const [targetName, setTargetName] = useState("");
+  function selectFolder(id: string | null, name: string) {
+    setTarget(id);
+    setTargetName(name);
+    setChoices(new Map());
+    setReview(undefined);
+    setMessage("");
+    setNewName(undefined);
+  }
+  async function createFolder() {
+    const name = newName?.trim();
+    if (!name || creating || busy) return;
+    setCreating(true);
+    try {
+      const { data, error } = await api.rpc("cloud_add_folder", { parent: target, label: name });
+      if (error || !data) throw Error(error?.message ?? "Could not create folder.");
+      invalidateLibrary();
+      selectFolder(data, name);
+    } catch (error) {
+      report(error);
+    } finally {
+      setCreating(false);
+    }
+  }
+  if (busy) return (
+    <View style={{ gap: 12, paddingVertical: 16, alignItems: "center" }}>
+      <ActivityIndicator color={c.accent} />
+      <Label strong>{queued.total ? `Queued ${queued.count} of ${queued.total} files` : "Preparing upload…"}</Label>
+      {queued.total > 0 && (
+        <View style={{ width: "100%", height: 6, backgroundColor: c.tint, borderRadius: 3 }}>
+          <View style={{ width: `${100 * queued.count / queued.total}%`, height: 6, backgroundColor: c.accent, borderRadius: 3 }} />
+        </View>
+      )}
+      <Label muted size={13}>{queued.total && queued.count === queued.total ? "Finishing queue…" : "Keep the app open while files are added."}</Label>
+    </View>
+  );
+  const files = plan ? plan.batch : entries;
+  const selected = plan?.files ?? entries.filter(file => file.kind !== "folder").length;
+  const totalBytes = files.reduce((sum, file) => sum + (file.kind === "folder" ? 0 : file.size), 0);
+  // The picker supplies the root first. Only its parent is selectable in the cloud.
+  const root = entries[0]?.kind === "folder" ? entries[0] : undefined;
+  const rootName = root && (files.find(file => file.id === root.id)?.name ?? root.name);
+  const current = path.length ? path.map(p => p.name).join(" / ") : targetName || "Current folder";
+  const options = [
+    { id: "", label: "My files" },
+    ...path.slice(0, -1).map(p => ({ id: p.id, label: p.name })),
+    ...(target ? [{ id: target, label: current }] : []),
+    ...destinations.entries.map(f => ({ id: f.id, label: f.name })),
+  ];
   return (
     <>
-      {!wifiOnly && totalBytes>=50000000 && <Label muted size={13}>If sent entirely over mobile, these files use about {formatSize(totalBytes)} plus overhead and retries.</Label>}
-      <Label muted size={14}>
-        {selected} {selected === 1 ? "file" : "files"} selected · {formatSize(totalBytes)}
+      <Label strong size={16}>
+        {selected} {selected === 1 ? "file" : "files"} · {formatSize(totalBytes)}
       </Label>
-      {entries.some(file => file.uri && !file.uri.includes("/tree/")) && (
-        <Label muted size={12}>Keep the app open while files are copied into the queue. Temporary copies use phone storage until upload or cancellation.</Label>
-      )}
-      <View pointerEvents={busy ? "none" : "auto"}>
+      <View pointerEvents={creating ? "none" : "auto"} style={{ gap: 8 }}>
         <Choice
-          title={
-            "Destination · " +
-            ["My files", ...path.map((p) => p.name)].join(" / ")
-          }
+          title="Destination"
           value={target ?? ""}
-          change={(id) => { setChoices(new Map()); setTarget(id || null); setMessage(""); }}
-          options={[
-            { id: "", label: "All files" },
-            ...(target
-              ? [
-                  {
-                    id: target,
-                    label: path[path.length - 1]?.name ?? "Current folder",
-                  },
-                ]
-              : []),
-            ...destinations.entries.map((f) => ({ id: f.id, label: f.name })),
-          ]}
+          change={id => selectFolder(id || null, options.find(o => o.id === id)?.label ?? "")}
+          options={options}
+          selectedLabel={rootName && (target ? current + " / " + rootName : rootName)}
         />
-        <PageNavigation page={destinations} />
+        {(destinations.error || destinations.previous || destinations.next) && <PageNavigation page={destinations} />}
+        {newName === undefined ? (
+          <Action small plain icon={FolderPlus} title="New folder" onPress={() => setNewName("")} />
+        ) : (
+          <>
+            <Field hint="Folder name" value={newName} onChangeText={setNewName} />
+            <View style={layout.row}>
+              <Action small plain icon={X} title="Dismiss" onPress={() => setNewName(undefined)} />
+              <Action small outline icon={FolderPlus} title={creating ? "Creating…" : "Create folder"}
+                disabled={creating || !newName.trim()} onPress={createFolder} />
+            </View>
+          </>
+        )}
       </View>
-      {checked && !peers ? (
+      {checkError || (checked && !peers) ? (
         <View style={{ gap: 6 }}>
-          <Label muted>Couldn’t check the destination for matching names.</Label>
+          <Label muted>{checkError || "Couldn’t check the destination for matching names."}</Label>
           <Action outline icon={RotateCcw} title="Try again" onPress={() => setAttempt(n => n + 1)} />
         </View>
-      ) : !plan && <Label muted>Checking for matching files…</Label>}
+      ) : null}
       {!!message && <Label muted>{message}</Label>}
-      {busy && <Label muted>{queued.total ? `Queued ${queued.count} of ${queued.total} files…` : "Preparing upload…"}</Label>}
-      {!busy && plan && matches.length > 0 && (
+      {plan && matches.length > 0 && (
         <View style={[layout.card, { backgroundColor: c.tint, gap: 8 }]}>
           <Label strong size={17}>{pending.length ? "Review before uploading" : "Upload summary"}</Label>
           <Label muted size={14}>
@@ -201,9 +269,9 @@ export function Import({
         </View>
       )}
       <View style={layout.row}>
-        <Action outline icon={X} title={plan && !plan.batch.length ? "Done" : "Cancel"} style={{ flex: 1 }} disabled={busy} onPress={cancel} />
-        <Action primary icon={Upload} title={plan?.files && !pending.length ? "Upload " + plan.files : "Upload"}
-          style={{ flex: 1 }} disabled={busy || !plan?.batch.length || !!pending.length} onPress={submit} />
+        <Action outline icon={X} title={plan && !plan.batch.length ? "Done" : "Cancel"} style={{ flex: 1 }} disabled={creating} onPress={cancel} />
+        <Action primary icon={Upload} title={!checked || !groups ? "Checking…" : "Upload"}
+          style={{ flex: 1 }} disabled={creating || newName !== undefined || !plan?.batch.length || !!pending.length} onPress={submit} />
       </View>
       {account && index >= 0 && <UploadReview
         owner={account} target={target} matches={matches} index={index} decide={decide}

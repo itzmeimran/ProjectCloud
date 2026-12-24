@@ -14,7 +14,7 @@ const tabs = {
   Downloaded: { icon: Download, illustration: FolderDown, title: "No downloads yet",
     detail: "Files you download to this device will appear here." },
   Failed: { icon: AlertCircle, illustration: CircleCheck, title: "No failed transfers",
-    detail: "Failed or cancelled transfers will appear here." },
+    detail: "Nothing needs attention." },
 };
 export type TransferTab = keyof typeof tabs;
 
