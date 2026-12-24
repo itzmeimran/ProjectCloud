@@ -32,10 +32,10 @@ Deno.test("one-part uploads verify the GET version, publish once and recover a l
   const {bytes,sha}=await fixture();
   const r={object_key:key,source_sha256:sha};
   const upload={checked_parts:0,digest:null,mime:null};
-  let pinned="", responseVersion="source+1", committed=false;
+  let pinned="", responseVersion="source+1", committed=false, leased=true;
   const tx=(async (sql:TemplateStringsArray,...args:unknown[])=>{
     const query=sql.join("?");
-    if (query.startsWith("select temp_key")) return [{temp_key:temp,source_version:pinned}];
+    if (query.startsWith("select temp_key")) return [{temp_key:temp,source_version:pinned,leased}];
     if (query.includes("set copied_etag")) {
       assert.equal(args[0],null);
       pinned=String(args[1]);
@@ -85,10 +85,11 @@ Deno.test("one-part uploads verify the GET version, publish once and recover a l
     assert.equal(pinned,"source+1");
     responseVersion="later-put";
     await run("verifyPart");
-    assert.deepEqual(await run("stage"),{status:"complete",cleanStaged:id});
+    assert.deepEqual(await run("stage"),{status:"complete",cleanStaged:null});
     assert.deepEqual(calls,["GET","HeadObjectCommand","CopyObjectCommand","HeadObjectCommand"]);
     assert.ok(committed);
-    await run("stage");
+    leased=false;
+    assert.deepEqual(await run("stage"),{status:"complete",cleanStaged:id});
     assert.equal(calls.length,5);
     assert.equal(calls[4],"HeadObjectCommand");
     committed=false;

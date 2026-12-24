@@ -100,8 +100,29 @@ let summary: StorageResult | undefined;
 let inventory: StorageResult | undefined;
 const storageFreshMs = 60000;
 const uploadRefreshMs = 30000;
+let nextUploadRefresh = 0;
+let pendingUploads: ReturnType<typeof setTimeout> | undefined;
+function resetUploadRefresh() {
+  clearTimeout(pendingUploads);
+  pendingUploads = undefined;
+  nextUploadRefresh = 0;
+}
 export function refreshLibrary(manual = false) {
+  resetUploadRefresh();
   version.setState(s => ({ refresh: s.refresh + 1, manual: s.manual + Number(manual) }));
+}
+// A single completion can refresh several Home sections. Show the first one
+// immediately and coalesce subsequent changes, including the final upload.
+export function refreshAfterUpload() {
+  if (pendingUploads !== undefined) return;
+  const wait = nextUploadRefresh - Date.now();
+  const notify = () => {
+    pendingUploads = undefined;
+    nextUploadRefresh = Date.now() + 10_000;
+    version.setState(s => ({ refresh: s.refresh + 1 }));
+  };
+  if (wait > 0 && wait <= 10_000) pendingUploads = setTimeout(notify, wait);
+  else notify();
 }
 // A device lock hides the current owner without discarding their scoped cache.
 let cacheOwner = "";
@@ -113,6 +134,7 @@ export function setLibraryOwner(owner: string) {
     if (version.getState().owner !== owner) version.setState({ owner });
     return;
   }
+  resetUploadRefresh();
   cacheOwner = owner;
   pages.clear();
   galleryPool.clear();
@@ -369,6 +391,16 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
 // inventory, which can also populate Home without a second scan.
 async function scanStorage(owner: string, signal: AbortSignal, details: boolean) {
   const files: Entry[] = [];
+  if (!details) {
+    const { data, error } = await api.rpc("cloud_storage_totals").abortSignal(signal);
+    if (!error) {
+      if (data?.length !== 1) throw Error("Storage unavailable");
+      return { files, totals: data[0] as Totals };
+    }
+    // Only older servers need the paged fallback. Never retry a permission
+    // failure or an overloaded server by requesting the entire library.
+    if (error.code !== "PGRST202") throw error;
+  }
   const items: Parameters<typeof storageTotals>[0] = [];
   let cursor: string | undefined;
   while (!signal.aborted) {

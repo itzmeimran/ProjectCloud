@@ -120,3 +120,18 @@ test("failed and paused files stay in the denominator, cancelled and skipped fil
     assert.equal(result.completed, status === "Complete" ? 2 : 1);
   }
 });
+
+test("restored completions count once per cloud version without merging live jobs", () => {
+  const first = upload(1);
+  const restored = upload(2, { file: { ...first.file } });
+  const live = upload(3, { file: first.file, status: "Running", verifying: true });
+  const other = upload(4, { file: { ...first.file, id: "different" } });
+  const jobs = [first, restored, live, other];
+  const result = uploadProgress(jobs);
+  assert.deepEqual(result.batch, [first, live, other]);
+  assert.equal(result.completedBytes, 2048);
+  assert.equal(result.completed, 2);
+  assert.equal(result.total, 3);
+  assert.equal(result.details, "1 verifying");
+  assert.equal(jobs.length, 4);
+});

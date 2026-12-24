@@ -268,6 +268,8 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             check(Transfers.checkpoint(c,id,job))
         }
         val fresh = !job.optBoolean("reserved") && !job.optBoolean("requested")
+        // A lease contains a signed URL and key. Keep it only in this invocation.
+        var firstLease: JSONObject? = null
         if (!job.optBoolean("reserved")) {
             // A pause can arrive after the server committed reserve but before its reply.
             if (job.optBoolean("requested") && api("status").getString("status")=="paused") {
@@ -293,6 +295,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 }
             }
             val fields = JSONObject().put("total",total).put("sha256",sha).put("protocol","staged-v1")
+            if (fresh && job.getInt("next") == 1) fields.put("firstPart", true)
             if (job.has("backupVersion")) fields.put("backup", true)
             for (k in listOf("parent","name","kind","partSize","segment")) fields.put(k,job.get(k))
             if (!job.has("capturedAt") && job.has("source")) {
@@ -319,6 +322,8 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
                 }
             }
             job.put("reserved",true).put("total",total).put("count",manifest.getInt("count"))
+            if (fresh && manifest.optBoolean("staged") && manifest.has("url") && manifest.has("dek"))
+                firstLease = manifest
             check(Transfers.checkpoint(c,id,job))
         }
         // A new reservation already authorizes part one. Reconcile every
@@ -369,7 +374,7 @@ class PartWorker(private val c: Context, params: WorkerParameters) : Worker(c,pa
             }
         }
         val part = JSONObject().put("number",n)
-        val lease = api("part",part)
+        val lease = if (n == 1 && firstLease != null) firstLease else api("part",part)
         val staged = lease.optBoolean("staged")
         val spec = PartSpec(lease,n)
         val start = SystemClock.elapsedRealtime()

@@ -5,7 +5,7 @@ import { mediaRequest } from "./media.ts";
 import { verifierTopic } from "./workerAuth.ts";
 import { worker } from "./jobs.ts";
 import postgres from "npm:postgres@3.4.7";
-import { createClient } from "npm:@supabase/supabase-js@2.99.1";
+import { storageActor } from "./actor.ts";
 import { layout, encode, generate, open, seal } from "./format.mjs";
 import * as b2 from "./b2.ts";
 import { vault } from "./vault.ts";
@@ -17,15 +17,6 @@ const db = postgres((Deno.env.get("CLOUD_STORAGE_DATABASE_URL") || Deno.env.get(
 const roots = JSON.parse(Deno.env.get("CLOUD_STORAGE_ROOTS") || "{}");
 const activeKey = Deno.env.get("CLOUD_STORAGE_ACTIVE_KEY")!;
 const response = (status:number, data:unknown) => Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
-async function actor(token:string) {
-  const auth = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!,
-    {global:{headers:{Authorization:"Bearer "+token}},auth:{persistSession:false,autoRefreshToken:false}});
-  const user = await auth.auth.getUser(token);
-  if (!user.data.user || user.error) throw Error("Denied");
-  const account = await auth.rpc("cloud_account").single();
-  if (account.error || !account.data) throw Error("Denied");
-  return user.data.user.id;
-}
 async function keyFor(f:ReturnType<typeof layout>, row:postgres.Row) {
   const raw = new Uint8Array(await crypto.subtle.exportKey("raw",await open(roots[row.key_id],row.key_id,f,row.wrapped)));
   try { return encode(raw); } finally { raw.fill(0); }
@@ -47,12 +38,13 @@ Deno.serve(async req => {
     if(req.headers.has("x-worker"))return response(200,await worker(db,roots,activeKey,req));
     const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
     if (!token) return response(401,{});
-    const subject = await actor(token);
     const data = await req.json();
     const id = data.version;
-    if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) return response(400,{});
-    const action = data.action;
+    if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)) return response(400,{});
+    const subject = await storageActor(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, token);
     const result = await db.begin(async tx => {
+      let action = data.action;
+      let reservationName: string | undefined;
       await tx`set local role service_role`;
       await tx`select pg_advisory_xact_lock(hashtextextended(${id},341))`;
       if (action === "vault") return vault(tx,subject,data);
@@ -94,8 +86,14 @@ Deno.serve(async req => {
           if (f.partSize%64!==0) throw Error("Unaligned staged layout");
           await tx`insert into cloud_private.staged_uploads(transfer_id) values(${id})`;
         }
-        const [staged]=await tx`select 1 from cloud_private.staged_uploads where transfer_id=${id}`;
-        return {...spec(f),staged:!!staged,name:filename};
+        // Only issue the first lease for a brand-new staged upload. Retries
+        // keep the ordinary manifest and reconcile the server cursor first.
+        if (rows.length || data.protocol!=="staged-v1" || data.firstPart!==true) {
+          const [staged]=await tx`select 1 from cloud_private.staged_uploads where transfer_id=${id}`;
+          return {...spec(f),staged:!!staged,name:filename};
+        }
+        reservationName=filename;
+        action="part";
       }
       const [r] = await tx`select e.*,t.user_id,t.total_bytes,t.status,u.object_key,u.parent_id,u.expires_at,u.multipart_id,
         u.verified_version from cloud_private.file_envelopes e join cloud_private.uploads u on u.transfer_id=e.version_id
@@ -175,7 +173,13 @@ Deno.serve(async req => {
         return {};
       }
       const [staged]=await tx`select * from cloud_private.staged_uploads where transfer_id=${id}`;
-      if (staged) return await stagedRequest(tx,r,staged,f,action,data.number,ttl,()=>keyFor(f,r));
+      if (staged) {
+        // Use the same destination, contribution, quota and expiry gates as a separate part request.
+        const part=await stagedRequest(tx,r,staged,f,action,reservationName===undefined?data.number:1,ttl,()=>keyFor(f,r));
+        if (reservationName!==undefined && "url" in part) return {...part,name:reservationName};
+        return part;
+      }
+      if (reservationName!==undefined) throw Error("Missing staged reservation");
       if (r.candidate_version) throw Error("Awaiting verification");
       if (action==="stage") {
         const prior=await b2.existing(r.object_key,id,f.storedBytes);
@@ -229,10 +233,10 @@ Deno.serve(async req => {
       }
     }
     if ("cleanStaged" in result) {
-      EdgeRuntime.waitUntil(cleanupStaged(db,id).catch(()=>{}));
+      if (result.cleanStaged) EdgeRuntime.waitUntil(cleanupStaged(db,id).catch(()=>{}));
       return response(200,{status:"complete"});
     }
-    if (action === "stage" && "verifying" in result) {
+    if (data.action === "stage" && "verifying" in result) {
       // Only wake after the transaction publishes the candidate. Missed events
       // are recovered by the worker's periodic claim.
       try {

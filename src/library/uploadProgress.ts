@@ -103,14 +103,27 @@ export function uploadProgress(jobs: Transfer[]) {
     }
     if (latest) sessions.add(latest);
   }
-  const batch = uploads.filter(job => job.session ? sessions.has(job.session) : unfinished(job));
+  // Only completed uploads have a stable cloud version. Separate selections
+  // can share a source, so never merge live jobs by URI, name or size.
+  const versions = new Set<string>();
+  const batch = uploads.filter(job => {
+    if (job.session ? !sessions.has(job.session) : !unfinished(job)) return false;
+    if (job.status !== "Complete" || !job.file.id) return true;
+    if (versions.has(job.file.id)) return false;
+    versions.add(job.file.id);
+    return true;
+  });
   const counts = {
     completed: 0, uploading: 0, verifying: 0, queued: 0, retrying: 0, waiting: 0,
     paused: 0, failed: 0, cancelling: 0,
   };
+  let completedBytes = 0;
   for (const job of batch) {
     switch (job.status) {
-      case "Complete": counts.completed++; break;
+      case "Complete":
+        counts.completed++;
+        completedBytes += job.file.size;
+        break;
       case "Failed": counts.failed++; break;
       case "Paused": counts.paused++; break;
       case "Cancelling": counts.cancelling++; break;
@@ -127,5 +140,5 @@ export function uploadProgress(jobs: Transfer[]) {
     .filter(([, count]) => count > 0)
     .map(([label, count]) => count + " " + label)
     .join(" · ");
-  return { batch, completed, total: batch.length, details, active: pending.length > 0 };
+  return { batch, completed, completedBytes, total: batch.length, details, active: pending.length > 0 };
 }

@@ -21,8 +21,17 @@ test("Storage, Duplicates and Home reuse the same account inventory until stale 
     useEffect: (effect: () => () => void) => { cleanup = effect(); },
   };
   const reads: string[] = [];
+  let totalsReads = 0;
   const api = {
-    async rpc() { return { error: null }; },
+    rpc(name: string) {
+      if (name === "cloud_storage_totals") return {
+        async abortSignal() {
+          totalsReads++;
+          return { data: [{ image: 42, video: 0, audio: 0, document: 0, other: 0, trash: 6 }] };
+        },
+      };
+      return { error: null };
+    },
     from() {
       let owner = "";
       return {
@@ -77,6 +86,14 @@ test("Storage, Duplicates and Home reuse the same account inventory until stale 
     assert.equal(mount(), undefined);
     await flushStorageRead();
     assert.equal(mount()?.files[0].id, "bob");
+    cleanup?.();
+    library.setLibraryOwner("carol");
+    assert.equal(library.useHomeStorage(true).totals, undefined);
+    await wait(370);
+    await flushStorageRead();
+    cleanup?.();
+    assert.equal(library.useHomeStorage(true).totals?.image, 42);
+    assert.equal(totalsReads, 1, "Home gets one summary without downloading the inventory");
     assert.deepEqual(reads, ["alice", "alice", "alice", "bob"]);
   } finally {
     cleanup?.();

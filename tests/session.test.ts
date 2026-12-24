@@ -79,7 +79,7 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     },
   );
   const loadService = createRequire(__filename);
-  const { api } = loadService(
+  const { api, sessionFetch } = loadService(
     "../src/services/supabase",
   ) as typeof import("../src/services/supabase");
   const { auth, workspace, useWorkspace, observeSession } = loadService(
@@ -117,8 +117,12 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     ].join("."),
     refresh_token: "synthetic-refresh",
   });
-  mock.method(globalThis, "fetch", async (url: string) => {
+  mock.method(globalThis, "fetch", async (url: string, options?: RequestInit) => {
     const path = new URL(url).pathname;
+    if (path.endsWith("/user") || path.endsWith("/token") || path.endsWith("/cloud_account")) {
+      assert.ok(options?.signal);
+      if (options.signal.aborted) throw Error("aborted");
+    }
     if (path.endsWith("/user")) {
       userChecks++;
       return Response.json(user());
@@ -150,6 +154,9 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
     throw Error("Unexpected test endpoint");
   });
   try {
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await assert.rejects(sessionFetch("https://example.test/auth/v1/user", {signal: cancelled.signal}), /aborted/);
     await api.auth.getSession();
     secure.set(
       "cloudspace.session",
@@ -260,7 +267,9 @@ test("restoration, refresh, MFA gate, cache isolation and logout", async () => {
       assert.equal(state().cacheAccount, "alice");
       assert.equal(snapshots.get("alice"), beforeSnapshot);
       credentialAccepted = true;
+      const beforeUnlock = userChecks;
       await auth.unlock();
+      assert.equal(userChecks, beforeUnlock + 1, "device unlock validates the live user once");
       assert.equal(state().signedIn, true);
       assert.equal(state().searches, beforeSearches);
       assert.equal(state().jobs, beforeJobs);

@@ -27,7 +27,7 @@ export async function reviewBackup(account:string, signal:AbortSignal) {
   while(true) {
     current();
     let query=api.from("cloud_items").select("id,name,kind,size_bytes").eq("owner_id",account)
-      .is("trashed_at",null).in("kind",videos?["image","video"]:["image"]).order("id").limit(500);
+      .is("trashed_at",null).in("kind",videos?["image","video"]:["image"]).order("id").limit(1000);
     if(cursor) query=query.gt("id",cursor);
     const {data,error}=await query.abortSignal(signal);
     if(error || !data)throw Error("Could not check cloud files. Reconnect and try again.");

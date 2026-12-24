@@ -463,7 +463,7 @@ export async function recoverTransfers(account: string) {
     scheduleThumbnails(account, jobs);
     if (jobs.some(job =>
       job.direction === "Upload" && job.status === "Complete" && previous.get(job.id)?.status !== "Complete")) {
-      library.refreshLibrary();
+      library.refreshAfterUpload();
     }
   }
 }
@@ -664,7 +664,7 @@ export const workspace: WorkspaceService = {
     }
     if (account === owner && [...updates.values()].some(j =>
       j.direction === "Upload" && j.status === "Complete"))
-      library.refreshLibrary();
+      library.refreshAfterUpload();
   },
   async controlUploads(jobs, action) {
     const account = owner;
@@ -865,7 +865,7 @@ async function verifyAccount(ticket: number) {
     // A slow preferences read must not stall the verified account or its queue.
     if (newAccountSession) void api.rpc("cloud_record_login").then(() => {}, () => {});
     void syncModes(owner).catch(() => { /* Retry on the next account check. */ });
-    if (changedUsage) library.refreshLibrary();
+    if (changedUsage) library.refreshAfterUpload();
   } catch {
     if (ticket !== validation) return;
     // A failed request can arrive before Android's connectivity callback.
@@ -979,10 +979,13 @@ export const auth = {
     useWorkspace.setState({ lockMinutes: minutes });
   },
   async unlock() {
-    const { user } = checked(await api.auth.getUser());
-    if (!user) throw Error("Sign in again.");
+    // The lock is bound to the previously verified account. validate() checks
+    // the live user, MFA and account access before restoring any workspace.
+    const account = sessionOwner;
+    if (!account) throw Error("Sign in again.");
     await deviceCredential();
-    unlocked = user.id;
+    if (sessionOwner !== account) throw Error("Account changed.");
+    unlocked = account;
     await validate();
   },
   async logout() {

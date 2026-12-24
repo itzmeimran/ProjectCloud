@@ -19,7 +19,11 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
     return await run(tx);
   });
   const job=await transaction(async tx=>{
-    await tx`delete from cloud_private.worker_requests where used_at<now()-interval '5 minutes'`;
+    // Never make concurrent claims queue behind a DELETE in another worker's
+    // transaction. The unique nonce insert is mandatory even when GC skips.
+    const [gc]=await tx`select pg_try_advisory_xact_lock(2140615,514) as acquired`;
+    if (gc?.acquired)
+      await tx`delete from cloud_private.worker_requests where used_at<now()-interval '5 minutes'`;
     await tx`insert into cloud_private.worker_requests(nonce) values(${nonce})`;
     if (op==="thumbnailBatch" || op==="thumbnailPublish") return {task:"thumbnail"};
     if(op==="check"){

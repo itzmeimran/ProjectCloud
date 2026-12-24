@@ -21,9 +21,13 @@ export async function stagedRequest(tx:Tx,r:postgres.Row,upload:postgres.Row,f:F
     if (upload.checked_parts!==f.count || !upload.digest || upload.digest!==r.source_sha256 ||
         (!single && !r.multipart_id)) throw Error("Verification incomplete");
     let version:string|null;
+    let cleanupNow=true;
     if (single) {
-      const [part]=await tx`select temp_key,source_version from cloud_private.staged_parts where transfer_id=${id} and part_no=1`;
+      const [part]=await tx`select temp_key,source_version,lease_until>=now() as leased
+        from cloud_private.staged_parts where transfer_id=${id} and part_no=1`;
       if (part?.temp_key!==b2.stagedKey(f.owner,id,1) || !part.source_version) throw Error("Missing verified source");
+      // A signed PUT can still be replayed. The scheduled sweep cleans it once after expiry.
+      cleanupNow=!part.leased;
       version=await b2.publishSingle(r.object_key,f.owner,id,f.storedBytes,part.source_version);
     } else version=await b2.existing(r.object_key,id,f.storedBytes);
     if (!version) {
@@ -39,7 +43,7 @@ export async function stagedRequest(tx:Tx,r:postgres.Row,upload:postgres.Row,f:F
     await tx`update cloud_private.uploads set verified_mime=${upload.mime} where transfer_id=${id}`;
     const [result]=await tx`select cloud_private.finish(${f.owner},${id},${r.object_key},${version},${f.storedBytes},true) as committed`;
     if (!result.committed) return {status:"failed"};
-    return {status:"complete",cleanStaged:id};
+    return {status:"complete",cleanStaged:cleanupNow?id:null};
   }
   if (!["part","verifyPart"].includes(action)) throw Error("Invalid staged operation");
   const size=f.partBytes(number);
@@ -98,17 +102,41 @@ export async function stagedRequest(tx:Tx,r:postgres.Row,upload:postgres.Row,f:F
 }
 
 export async function cleanupStaged(db:postgres.Sql,id?:string) {
-  return db.begin(async tx=>{
+  // Claim only expired, terminal parts. Reuse their expired lease as a short
+  // retry deadline so a crash never strands an object or holds a DB connection.
+  const rows=await db.begin(async tx=>{
     await tx`set local role service_role`;
-    const rows=await tx`select p.* from cloud_private.staged_parts p join public.cloud_transfers t on t.id=p.transfer_id
+    return await tx`with due as (
+      select p.transfer_id,p.part_no from cloud_private.staged_parts p join public.cloud_transfers t on t.id=p.transfer_id
       join cloud_private.uploads u on u.transfer_id=t.id
-      where (${id??null}::uuid is null or t.id=${id??null}) and (t.status in ('failed','cancelled','complete') or u.expires_at<now())
-      order by p.lease_until limit 12 for update of p skip locked`;
-    for (const p of rows) {
-      if (await b2.clearStaged(p.temp_key) && new Date(p.lease_until).getTime()<Date.now()) {
-        await tx`delete from cloud_private.staged_parts where transfer_id=${p.transfer_id} and part_no=${p.part_no}`;
-      }
-    }
-    return rows.length;
+      where p.lease_until<now() and (${id??null}::uuid is null or t.id=${id??null})
+        and (t.status in ('failed','cancelled','complete') or u.expires_at<now())
+      order by p.lease_until limit 36 for update of p skip locked
+    ) update cloud_private.staged_parts p set lease_until=now()+interval '3 minutes'
+      from due where p.transfer_id=due.transfer_id and p.part_no=due.part_no
+      returning p.temp_key,p.lease_until::text as claim`;
   });
+  if (!rows.length) return 0;
+  const cleared:string[]=[];
+  let failure:unknown;
+  for (let i=0;i<rows.length;i+=3) {
+    const batch=await Promise.allSettled(rows.slice(i,i+3).map(p=>b2.clearStaged(p.temp_key)));
+    batch.forEach((result,j)=>{
+      if (result.status==="rejected") failure=result.reason;
+      else if (result.value) cleared.push(rows[i+j].temp_key);
+    });
+    if (failure) break;
+  }
+  const processed=cleared.length ? await db.begin(async tx=>{
+    await tx`set local role service_role`;
+    // Bind as text before casting in Postgres. A JS Date conversion loses
+    // microseconds and would keep the same completed jobs in the queue.
+    const removed=await tx`delete from cloud_private.staged_parts
+      where lease_until=${rows[0].claim}::text::timestamptz
+        and temp_key in (select jsonb_array_elements_text(${JSON.stringify(cleared)}::text::jsonb))
+      returning 1`;
+    return removed.length;
+  }) : 0;
+  if (failure) throw failure;
+  return processed;
 }

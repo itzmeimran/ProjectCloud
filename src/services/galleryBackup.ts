@@ -62,7 +62,7 @@ async function cloudIds(account: string, allowed: () => boolean) {
   let after = "";
   while (allowed()) {
     let query = api.from("cloud_items").select("id").eq("owner_id", account)
-      .is("trashed_at", null).neq("kind", "folder").order("id").limit(500);
+      .is("trashed_at", null).neq("kind", "folder").order("id").limit(1000);
     if (after) query = query.gt("id", after);
     const { data, error } = await query;
     if (error || !data) return undefined;

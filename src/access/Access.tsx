@@ -62,6 +62,7 @@ export function Access({ route, navigation }: Props<"Access">) {
     }
   }
   async function submit() {
+    if (busy || resending) return;
     setError("");
     setUnverifiedEmail(undefined);
     setBusy(true);

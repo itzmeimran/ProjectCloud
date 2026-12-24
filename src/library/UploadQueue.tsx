@@ -310,7 +310,9 @@ function Progress({
           : AlertCircle;
   const activity = label === "uploaded" ? "Uploading" : "Downloading";
   const bar = <Meter active={transferring} percent={percent} color={color} reduce={reduce} />;
-  const amount = <Label muted size={12}>{bytes(done)} of {bytes(total)} {label}</Label>;
+  const amount = <Label muted size={12}>{single
+    ? bytes(done) + " of " + bytes(total) + " " + (jobs[0].verifying ? "sent" : label)
+    : "Queue progress · " + bytes(done) + " of " + bytes(total)}</Label>;
   const finalizing = transferring && !calculating && total > 0 && !remaining;
   const title = verifying ? "Verifying upload" : finalizing ? "Finalizing transfer" : waiting ?? (active ? activity : status);
   const showSpeed = transferring && !finalizing && speed > 0;
@@ -394,6 +396,7 @@ function UploadProgressCard({ overall, reduce, busy, children }: {
   const c = useColors();
   const account = useWorkspace(state => state.mediaAccount);
   const traffic = useUploadActivity(account);
+  const consumed = useWorkspace(state => state.consumed);
   const [expandedProgress, setExpandedProgress] = useState(false);
   const jobs=useWorkspace(s=>expandedProgress?s.jobs:undefined);
   const {totals,rate}=useMemo(()=>transferInsights(jobs??[]),[jobs]);
@@ -408,6 +411,8 @@ function UploadProgressCard({ overall, reduce, busy, children }: {
         </Text>
       </View>
       <Progress networkRate={traffic?.bytesPerSecond} jobs={overall.batch} reduce={reduce} />
+      <Label muted size={12}>Completed in this queue · {bytes(overall.completedBytes)}</Label>
+      <Label muted size={12}>Total cloud storage used · {formatSize(consumed)}</Label>
       {expandedProgress && <><UploadConnections activity={traffic} />
         <Label strong size={13}>Completed uploads in saved history</Label>
         <Label muted size={12}>Today {bytes(totals[0])} · 7 days {bytes(totals[1])} · 30 days {bytes(totals[2])}</Label>

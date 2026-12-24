@@ -36,6 +36,11 @@ async function verify(r: { owner: string; id: string; total: number; partSize: n
   const result=await call("finish",{id:r.id,version:r.version,digest,...(mime ? {mime} : {})});
   if(!result.committed)throw Error("Commit rejected");
 }
+// One listener owns the idle scan. Keep streaming independent of claims so
+// another file can start even while a large object is being verified.
+const streams=new Set<Promise<void>>();
+let streamFailure:unknown;
+const watching=Deno.args.includes("--watch");
 async function drain() {
   if(Deno.args.includes("--check")){
     const proof=await call("check");
@@ -46,11 +51,23 @@ async function drain() {
     return;
   }
   for(let i=0;i<10 && !stopping.signal.aborted;i++){
+    if (streams.size>=4) await Promise.race(streams);
+    if (stopping.signal.aborted) return;
+    if (streamFailure) {
+      const error=streamFailure;
+      streamFailure=undefined;
+      throw error;
+    }
     const r=await call("claim");
     if(r.idle)return true;
     if(r.task!=="verify" || inFlight.has(r.id))continue;
     inFlight.add(r.id);
-    try { await verify(r); } finally { inFlight.delete(r.id); }
+    const work=verify(r).finally(()=>inFlight.delete(r.id));
+    if (!watching) await work;
+    else {
+      const stream=work.catch(error=>{ streamFailure=error; }).finally(()=>streams.delete(stream));
+      streams.add(stream);
+    }
   }
 }
 
@@ -58,7 +75,7 @@ try {
   if (Deno.args[0]==="--thumbnails") {
     const { backfill } = await import("./thumbnails.ts");
     await backfill(call, roots, active, Deno.args);
-  } else if (Deno.args.includes("--watch")) {
+  } else if (watching) {
     const { watchVerifier } = await import("./watch.ts");
     const stop = () => stopping.abort();
     Deno.addSignalListener("SIGINT", stop);
@@ -66,14 +83,11 @@ try {
       const endpoint = "wss://eoneamhdbajbgvetxdav.supabase.co/realtime/v1";
       const apiKey = Deno.env.get("CLOUD_GATEWAY_ANON")!;
       const topic = await verifierTopic(roots[active]);
-      // Independent claims let smaller files proceed while other files are streaming.
-      const watch = () => watchVerifier(endpoint, apiKey, topic, drain, stopping.signal)
-        .catch(error => { stopping.abort(); throw error; });
-      const results = await Promise.allSettled(Array.from({ length: 4 }, watch));
-      for (const result of results) {
-        if (result.status === "rejected") throw result.reason;
-      }
-    } finally { Deno.removeSignalListener("SIGINT", stop); }
+      await watchVerifier(endpoint, apiKey, topic, drain, stopping.signal);
+    } finally {
+      await Promise.all(streams);
+      Deno.removeSignalListener("SIGINT", stop);
+    }
   }
   else await drain();
 } catch(e) {

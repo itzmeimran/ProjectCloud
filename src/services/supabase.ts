@@ -14,7 +14,27 @@ if (!url.startsWith("https://") || !key.startsWith("sb_publishable_")) {
 }
 export const storageEndpoint = new URL("/functions/v1/cloud-storage",url).toString();
 const native = Platform.OS !== "web";
+// Bound the requests that can hold the sign-in form or startup screen open.
+// Leave storage transfers and unrelated requests on their own time budgets.
+export const sessionFetch: typeof fetch = async (input, init) => {
+  const target = typeof input === "string" ? input : "url" in input ? input.url : input.href;
+  if (!/\/(?:auth\/v1\/(?:token|user|factors|logout)|rest\/v1\/rpc\/(?:cloud_account|cloud_device_control))(?:[/?]|$)/.test(target))
+    return fetch(input, init);
+  const signal = init?.signal ?? (typeof input !== "string" && "signal" in input ? input.signal : undefined);
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener("abort", cancel);
+  const timer = setTimeout(cancel, 20_000);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
+  }
+};
 export const api = createClient(url, key, {
+  global: { fetch: sessionFetch },
   auth: {
     storageKey: "cloudspace.session",
     lock: processLock,
@@ -32,6 +52,7 @@ export const api = createClient(url, key, {
 });
 export function temporaryClient() {
   return createClient(url, key, {
+    global: { fetch: sessionFetch },
     auth: {
       storageKey: "cloudspace.temporary." + Math.random(),
       persistSession: false,
@@ -50,6 +71,8 @@ export function checked(result: { data?: unknown; error: Failure | null }) {
     throw Error(
       result.error.status === 429
         ? "Too many attempts. Try again later."
+        : result.error.status === 0 || (result.error.status ?? 0) >= 500
+        ? "The service isn’t responding. Please try again in a moment."
         : "Could not complete the request. Check your details and try again.",
     );
   return result.data;
