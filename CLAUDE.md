@@ -1,5 +1,11 @@
 # CloudSpace repository instructions
 
+## Application workers must run independently of Windows
+
+Never create, install, enable, or use an application worker that requires Windows or runs on a personal PC. Keep the legacy CloudSpace encrypted storage verifier scheduled task disabled. Do not use it as a fallback.
+
+Run backend jobs such as upload verification, thumbnail generation, and cleanup on cloud infrastructure that requires no Windows host. Verify that these jobs work with the PC switched off before declaring them operational.
+
 ## Required handoff to main
 
 Every worktree must update the local main branch whenever a session finishes or work winds down, including when the broader phase continues.
