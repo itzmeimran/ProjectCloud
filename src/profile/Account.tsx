@@ -1,4 +1,5 @@
 import { ProfileHeader, StorageSummary } from "./ProfileHeader";
+import { UpdateRow } from "../updates/AppUpdates";
 import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 import React from "react";
 import { ConfirmationSheet } from "../ConfirmationSheet";
@@ -69,6 +70,7 @@ export function Account({ go }: { go: (p: Destination) => void }) {
       <StorageSummary onPress={() => go("Storage")} />
       {groups.map(({ title, items }) => (
         <SettingsGroup key={title} title={title}>
+          {title === "Support" && <UpdateRow />}
           {items.map(([label, page, icon]) => (
             <SettingsRow key={page} title={label} icon={icon} onPress={() => go(page)} />
           ))}

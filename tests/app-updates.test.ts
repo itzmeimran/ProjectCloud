@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { AndroidUpdates, updateController } from "../src/updates/controller";
+
+function device() {
+  const release = { code: 6, version: "1.3.1", bytes: 1000, notes: "", compatible: true, dismissed: false, ready: false };
+  const calls: string[] = [];
+  let allowed = false;
+  const native: AndroidUpdates = {
+    version: "1.3.0",
+    check: async () => release,
+    seen: code => calls.push("seen " + code),
+    dismiss: () => { release.dismissed = true; },
+    addListener: () => ({ remove: () => {} }),
+    cancel: () => calls.push("cancel"),
+    download: async () => { calls.push("download"); },
+    canInstall: () => allowed,
+    openSettings: async () => { calls.push("settings"); },
+    install: async () => { calls.push("install"); },
+  };
+  const client = updateController(native);
+  return { native, release, client, calls, allow: () => { allowed = true; }, phase: () => client.state.getState().phase };
+}
+
+test("automatic checks respect version dismissal, manual checks can reopen it", async () => {
+  const { native, release, client, phase, calls } = device();
+  await client.check();
+  assert.equal(phase(), "available");
+  client.close();
+  assert.equal(release.dismissed, true);
+  const relaunched = updateController(native);
+  await relaunched.check();
+  assert.equal(relaunched.state.getState().phase, "hidden");
+  await relaunched.check(true);
+  assert.equal(relaunched.state.getState().phase, "available");
+  assert.deepEqual(calls, ["seen 6", "seen 6"]);
+});
+
+test("download and return from Android permission settings both wait for user confirmation", async () => {
+  const { client, phase, allow, calls } = device();
+  await client.check();
+  await client.download();
+  assert.equal(phase(), "permission");
+  await client.install();
+  allow();
+  client.resume();
+  assert.equal(phase(), "ready");
+  assert.deepEqual(calls, ["seen 6", "download", "settings"]);
+  await client.install();
+  assert.equal(phase(), "ready");
+  assert.equal(calls.at(-1), "install");
+});
+
+test("cancel ignores late completion and never opens installer", async () => {
+  const { client, phase, calls } = device();
+  await client.check();
+  const pending = client.download();
+  client.close();
+  await pending;
+  assert.equal(phase(), "hidden");
+  assert.deepEqual(calls, ["seen 6", "download", "cancel"]);
+});
+
+test("failed verification prevents installation and retries with a fresh check", async () => {
+  const { native, client, phase, calls } = device();
+  native.download = async () => { throw Error("digest mismatch"); };
+  await client.check();
+  await client.download();
+  await client.install();
+  assert.equal(phase(), "retry");
+  assert.deepEqual(calls, ["seen 6"]);
+  native.check = async () => null;
+  client.retry();
+  await Promise.resolve();
+  assert.equal(phase(), "current");
+});
+
+test("network failures and incompatible releases are silent unless requested", async () => {
+  const { native, client, release, phase } = device();
+  native.check = async () => { throw Error("offline"); };
+  await client.check();
+  assert.equal(phase(), "hidden");
+  await client.check(true);
+  assert.equal(phase(), "failed");
+  client.close();
+  native.check = async () => ({ ...release, compatible: false });
+  await client.check();
+  assert.equal(phase(), "hidden");
+  await client.check(true);
+  assert.equal(phase(), "incompatible");
+});

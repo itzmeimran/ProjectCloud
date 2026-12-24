@@ -15,6 +15,7 @@ import { useFonts } from "expo-font";
 import { fontAssets, fonts as typography } from "./src/fonts";
 import * as Network from "expo-network";
 import { ConnectionBanner } from "./src/ConnectionBanner";
+import { AppUpdates, checkForUpdates } from "./src/updates/AppUpdates";
 import { WorkspaceHeader } from "./src/WorkspaceHeader";
 import { BrandHeader, BrandTitle } from "./src/BrandTitle";
 import { useOffline } from "./src/services/connection";
@@ -161,6 +162,7 @@ function Shell() {
     let active = true;
     const receive = (url: string) => {
       if (!active || !url.startsWith("cloudspace://")) return;
+      if (url === "cloudspace://open/updates") return checkForUpdates();
       const shortcut=url.match(/^cloudspace:\/\/open\/(files|transfers|backup|home)$/);
       if(shortcut){setShortcut(shortcut[1]);return}
       const invite=url.slice("cloudspace://invite/".length);
@@ -370,6 +372,7 @@ function Shell() {
       >
         {ticket && signed && !showingSplash && !locked && <Redeem key={ticket} ticket={ticket} close={()=>setTicket(undefined)} accepted={id=>{setTicket(undefined);setPendingLink(id)}}/>}
         <SplashFinished.Provider value={!showingSplash}>{navigation}</SplashFinished.Provider>
+        {!showingSplash && !locked && !ticket && <AppUpdates />}
         {!showingSplash && signed && mediaAccount && <IncomingUploads key={mediaAccount} account={mediaAccount} />}
       </View>
       {showingSplash && (

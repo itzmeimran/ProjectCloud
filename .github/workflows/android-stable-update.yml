@@ -1,0 +1,106 @@
+name: Project Cloud Android stable update
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: What's new for users (up to 1000 characters)
+        type: string
+        required: true
+      publish:
+        description: Publish to installed apps after verification
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: project-cloud-android-stable
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: android-stable
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      NODE_OPTIONS: --max-old-space-size=3072
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Set release paths
+        run: |
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test -x "$tools/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          echo "ANDROID_BUILD_TOOLS=$tools" >> "$GITHUB_ENV"
+          version=$(node -p "require('./app.json').expo.version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir -p "$RUNNER_TEMP/release"
+          echo "APK=$RUNNER_TEMP/release/ProjectCloud_v$version.apk" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run type-check
+      - run: npx tsx --test tests/app-updates.test.ts tests/publish-update.test.mjs
+      - run: npx expo prebuild --platform android --no-install
+      - name: Build standalone ARM64 app
+        working-directory: android
+        env:
+          NODE_ENV: production
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=2 \
+            -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx4g \
+            -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true
+      - name: Sign with the stable release key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE:?Set ANDROID_KEYSTORE_BASE64}" "${STORE_PASS:?Set ANDROID_STORE_PASSWORD}"
+          : "${KEY_PASS:?Set ANDROID_KEY_PASSWORD}" "${KEY_ALIAS:?Set ANDROID_KEY_ALIAS}"
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          "$ANDROID_BUILD_TOOLS/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --v4-signing-enabled false \
+            --out "$APK" android/app/build/outputs/apk/release/app-release.apk
+          unzip -tq "$APK"
+          unzip -Z1 "$APK" > "$RUNNER_TEMP/files.txt"
+          grep -qx 'assets/index.android.bundle' "$RUNNER_TEMP/files.txt"
+      - name: Verify signature, package, version and checksum
+        env:
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: node scripts/publish-update.mjs "$APK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProjectCloud-stable
+          path: ${{ runner.temp }}/release/
+          retention-days: 14
+      - name: Publish APK, verify public bytes, then switch the feed
+        if: inputs.publish
+        env:
+          RELEASE_NOTES: ${{ inputs.notes }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          APK_PUBLIC_BASE_URL: ${{ vars.APK_PUBLIC_BASE_URL }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: node scripts/publish-update.mjs "$APK" --publish

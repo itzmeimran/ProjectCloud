@@ -1,1 +1,1 @@
-{"platforms":["android"],"android":{"modules":["app.cloudspace.storage.CloudStorageModule"]}}
+{"platforms":["android"],"android":{"modules":["app.cloudspace.storage.CloudStorageModule","app.cloudspace.storage.AppUpdatesModule"]}}

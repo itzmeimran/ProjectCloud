@@ -4,6 +4,8 @@ Project Cloud is an Android-first React Native and TypeScript application for ex
 
 ## Run locally
 
+For store-free Android releases, follow [Direct Android updates](docs/android-updates.md). It covers the stable signing key, first manual install, GitHub Actions publisher, update notifications, installation and recovery.
+
 Use Node 22.13 or newer in the Node 22 line and npm. Native Android builds also require a compatible JDK and the Android SDK. Connect a device with USB debugging or start an Android Virtual Device to install a native debug build.
 
 ```sh

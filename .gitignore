@@ -5,6 +5,9 @@ dist/
 android/
 ios/
 *.log
+*.p12
+*.jks
+*.keystore
 supabase/.temp/
 .vercel/
 
