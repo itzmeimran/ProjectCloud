@@ -285,9 +285,10 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
       until_at: to != null ? new Date(tomorrow(to)).toISOString() : undefined,
     },
     browsing, tab !== "Home", tab === "Home" ? 3 : groupMedia && mediaMode === "Compact thumbnails" ? 100 : 50,
+    !!folder && !focused && !queue && !account,
   );
   const scrollProps = usePageScroll(page.more);
-  const path = usePath(browsing ? folder : undefined);
+  const path = usePath(folder, browsing);
   const homeLoadError = recent.error || favorites.error;
   const mediaAccount=useWorkspace(s=>s.mediaAccount);
   const extension = route.params.search ? extensionQuery(query) : "";
@@ -372,7 +373,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
       ? "Your workspace"
       : tab === "Files"
         ? (path[path.length - 1]?.name ??
-          (route.params.search ? "Search" : "All files"))
+          (route.params.search ? "Search" : folder ? "Folder" : "All files"))
         : sharedRoot ? "Shared files" : tab;
   const header =
     tab === "Home" ? (

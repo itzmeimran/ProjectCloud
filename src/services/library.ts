@@ -262,7 +262,7 @@ type Query = {
   since_at?: string;
   until_at?: string;
 };
-export function useLibraryPage(query: Query, enabled = true, infinite = false, limit = pageSize) {
+export function useLibraryPage(query: Query, enabled = true, infinite = false, limit = pageSize, retainOnBlur = false) {
   const offline = useOffline();
   const revision = version(s => s.value);
   const owner = version(s => s.owner);
@@ -353,10 +353,12 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
     };
   }, [key, request, pageKey, photo, enabled, owner, offset, delay, cacheable, revision, sharedPage, browseRpc, offline, infinite, limit, byAccess]);
 
-  const state = enabled && result?.request === request ? result : undefined;
+  // Keep the outgoing screen visible while its network subscription is paused.
+  const visible = enabled || retainOnBlur;
+  const state = visible && result?.request === request ? result : undefined;
   const current = offline
-    ? enabled && cacheable ? state?.page ?? pages.get(pageKey)?.page : undefined
-    : state ? state.page : enabled ? cachedPage(pageKey) : undefined;
+    ? visible && cacheable ? state?.page ?? pages.get(pageKey)?.page : undefined
+    : state ? state.page : visible ? cachedPage(pageKey) : undefined;
   async function selectAll(): Promise<Entry[]> {
     const items = new Map<string, Entry>();
     for (let start = 0; start < 500; start += 100) {
@@ -504,7 +506,7 @@ export function useStorageFiles(enabled: boolean) {
   if (result?.failed) return { files: [], error: "Could not load storage details." };
   return result?.files ? { files: result.files } : undefined;
 }
-export function usePath(id?: string) {
+export function usePath(id?: string, enabled = true) {
   const [path, setPath] = useState<{
     id: string;
     revision: number;
@@ -512,13 +514,13 @@ export function usePath(id?: string) {
   }>();
   const revision = version((s) => s.value);
   useEffect(() => {
-    if (!id) return;
+    if (!enabled || !id) return;
     const controller = new AbortController();
     void api.rpc("cloud_breadcrumbs", { item_id: id }).abortSignal(controller.signal).then(({ data }) => {
       if (!controller.signal.aborted) setPath({ id, revision, entries: data ?? [] });
     });
     return () => controller.abort();
-  }, [id, revision]);
+  }, [id, revision, enabled]);
   return path && path.id === id && path.revision === revision ? path.entries : [];
 }
 export type LibraryServices = {
