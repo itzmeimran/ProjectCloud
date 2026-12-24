@@ -31,7 +31,6 @@ export function MediaRow({
 }) {
   const c = useColors();
   const owner = useWorkspace(s => s.mediaAccount);
-  const [held,hold]=React.useState<string>();
   const compact = mode === "Compact thumbnails";
   const placements = mode === "Waterfall" ? waterfall(items) : undefined;
   const gap = compact ? compactGap : 6;
@@ -63,8 +62,7 @@ export function MediaRow({
           accessibilityState={{ selected: checked, disabled: file.deletionPending }}
           disabled={file.deletionPending}
           onPress={() => open(file)}
-          onPressOut={()=>hold(undefined)}
-          onLongPress={longPress ? () => previewVideos && file.kind==="video" && file.owner===owner && !file.shared ? hold(file.id) : longPress(file) : undefined}
+          onLongPress={longPress ? () => longPress(file) : undefined}
           style={{
             width: "100%", aspectRatio: aspect, overflow: "hidden",
             borderRadius: compact ? 0 : 7, backgroundColor: c.card,
@@ -81,7 +79,7 @@ export function MediaRow({
               )} />
           ) : icon}
           {(file.kind === "image" || file.kind === "video") && <ThumbnailAnchor id={file.id} />}
-          {previewVideos && (held===file.id || autoVideo===file.id) && <HoldPreview file={file} automatic={held!==file.id}/>}
+          {previewVideos && autoVideo===file.id && !file.shared && <HoldPreview file={file} automatic/>}
           {compact && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: 1, borderColor: c.line }]} />}
           {checked ? <SelectionMark /> : file.favorite && (
             <View pointerEvents="none" style={[styles.badge, { backgroundColor: "#ffffffec" }]}>

@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { api } from "./supabase";
@@ -44,7 +45,7 @@ function entry({
     deletionPending: deletion_pending,
     owner: i.owner_id,
     shareAccess: permission ? { permission, inherited, recipients: recipient_count, expires: expires_at } : undefined,
-    sharingSummary: permission ? [received ? "Owner " + recipientCode(i.owner_id) : recipient_count + (recipient_count === 1 ? " recipient" : " recipients"), permission, inherited ? "Inherited" : "Direct", shared_at && new Date(shared_at).toLocaleDateString(), expires_at ? "Expires " + new Date(expires_at).toLocaleString() : "No expiry"].filter(Boolean).join(" · ") : undefined,
+    sharingSummary: permission ? [received ? "Owner " + recipientCode(i.owner_id) : recipient_count + (recipient_count === 1 ? " recipient" : " recipients"), permission, inherited ? "Inherited" : "Direct", shared_at && formatDate(shared_at), expires_at ? "Expires " + formatDate(expires_at) : "No expiry"].filter(Boolean).join(" · ") : undefined,
     mime: i.mime_type ?? undefined,
     name: i.name,
     shared: received ? "with" : undefined,

@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import React, { useState } from "react";
 import { View } from "react-native";
 import {
@@ -8,7 +9,7 @@ import {
   Download,
   Copy,
 } from "lucide-react-native";
-import { Action, Field, Label, notify, report } from "../ui";
+import { Action, Field, Label, MenuItem, notify, report } from "../ui";
 import { folderContents } from "../services/library";
 import {
   personalize,
@@ -46,12 +47,11 @@ export function VersionTools({
   }
   const prefix = "Version-" + file.id + "-";
   return (
-    <View style={{ gap: 6 }}>
-      <Action
-        small
-        plain
+    <View style={{ gap: editing || versions ? 6 : 0 }}>
+      <MenuItem
+        expanded={editing}
         icon={Tags}
-        title={tags?.length ? tags.join(" · ") : "Add tags"}
+        title={tags?.length ? "Edit tags" : "Add tags"}
         onPress={() => edit(!editing)}
       />
       {editing && (
@@ -89,12 +89,10 @@ export function VersionTools({
       )}
       {file.kind === "folder" ? (
         <>
-          <Action
-            small
-            plain
+          <MenuItem
             disabled={busy}
             icon={RefreshCw}
-            title="Sync missing files to Downloads"
+            title="Download missing files"
             onPress={() =>
               run(async () => {
                 await workspace.transfer(
@@ -109,16 +107,14 @@ export function VersionTools({
               })
             }
           />
-          <Label muted size={12}>
-            One-way sync. Keeps local files and skips available downloads in
-            transfer history.
-          </Label>
+          <View style={{ paddingLeft: 36, paddingRight: 10, paddingBottom: 8 }}>
+            <Label muted size={12}>Keeps existing files in Downloads.</Label>
+          </View>
         </>
       ) : (
         <>
-          <Action
-            small
-            plain
+          <MenuItem
+            expanded={!!versions}
             disabled={busy}
             icon={History}
             title="Version history"
@@ -177,7 +173,7 @@ export function VersionTools({
                   icon={Download}
                   title={
                     "Download · " +
-                    new Date(v.created ?? v.modified).toLocaleString()
+                    formatDate(v.created ?? v.modified)
                   }
                   disabled={busy}
                   onPress={() =>

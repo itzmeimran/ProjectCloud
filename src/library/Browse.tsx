@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { formatDate } from "../dates";
 import { View, Text } from "react-native";
 import {
   X, FilterX, ListFilter,
@@ -163,15 +164,17 @@ export function tomorrow(value: number) {
   const d = new Date(value);
   return d.setDate(d.getDate() + 1);
 }
-function Calendar({
+export function Calendar({
   value,
   choose,
+  minimum,
 }: {
   value?: number;
   choose: (v?: number) => void;
+  minimum?: number;
 }) {
   const c = useColors(),
-    [date, set] = useState(() => new Date(value ?? Date.now())),
+    [date, set] = useState(() => new Date(Math.max(value ?? Date.now(), minimum ?? -Infinity))),
     y = date.getFullYear(),
     m = date.getMonth(),
     today = new Date().setHours(0, 0, 0, 0),
@@ -194,6 +197,7 @@ function Calendar({
           plain
           icon={ChevronLeft}
           title="Previous month"
+          disabled={minimum !== undefined && new Date(y, m, 1).getTime() <= minimum}
           onPress={() => set(new Date(y, m - 1, 1))}
         />
         <Label strong>
@@ -217,17 +221,21 @@ function Calendar({
         ))}
         {Array.from({ length: offset + end }, (_, i) => {
           const day = i - offset + 1,
-            t = new Date(y, m, day).getTime();
+            t = new Date(y, m, day).getTime(),
+            disabled = day < 1 || (minimum !== undefined && t < minimum);
+          if (day < 1) return <View key={i} style={{ width: "14.28%", height: 46 }} />;
           return (
             <ButtonSurface
               key={i}
               accessibilityRole="button"
-              accessibilityState={{ selected: t === value }}
-              disabled={day < 1}
+              accessibilityLabel={formatDate(t)}
+              accessibilityState={{ selected: t === value, disabled }}
+              disabled={disabled}
               onPress={() => choose(t)}
               style={{
                 width: "14.28%",
                 height: 46,
+                opacity: disabled ? 0.35 : 1,
                 justifyContent: "center",
                 borderRadius: 12,
                 backgroundColor: t === value ? c.tint : "transparent",
@@ -354,7 +362,7 @@ export function FilterSheet({
                 <Label muted={draft[key] == null}>
                   {draft[key] == null
                     ? "Select date"
-                    : new Date(draft[key]).toLocaleDateString()}
+                    : formatDate(draft[key])}
                 </Label>
                 <CalendarDays color={c.muted} size={17} />
               </ButtonSurface>

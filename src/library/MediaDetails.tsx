@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import React, { useContext } from "react";
 import { View } from "react-native";
 import { CalendarDays, Clock3, Folder, Frame, HardDrive, Scan, UserRound, Video, type LucideIcon } from "lucide-react-native";
@@ -7,9 +8,7 @@ import { Label, layout, useColors } from "../ui";
 import type { Entry } from "./model";
 
 function date(value?: number) {
-  return value && Number.isFinite(value) ? new Date(value).toLocaleString(undefined, {
-    month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
-  }) : undefined;
+  return value && Number.isFinite(value) ? formatDate(value) : undefined;
 }
 
 export function MediaDetails({ file, path }: { file: Entry; path: { id: string; name: string }[] }) {

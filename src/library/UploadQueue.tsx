@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import {PriorityHandle} from "./PriorityHandle";
 import { NetworkSplit, RetryCountdown, SpeedMeter } from "./TransferCharts";
 import { useConfirmation } from "../ConfirmationSheet";
@@ -574,7 +575,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
           <RetryCountdown key={j.retryAt} until={j.retryAt} />}
         {j.direction === "Upload" && j.status === "Running" && j.waitingFor === "queue" &&
           <PriorityHandle disabled={!!busy} priority={!!j.priorityAt} promote={()=>promote(j).catch(report)}/>}
-        {tab !== "Active" && <Label muted size={12}>{[formatSize(j.file.size), time ? new Date(time).toLocaleString() : ""].filter(Boolean).join(" · ")}</Label>}
+        {tab !== "Active" && <Label muted size={12}>{[formatSize(j.file.size), time ? formatDate(time) : ""].filter(Boolean).join(" · ")}</Label>}
         {j.status === "Failed" && !!j.error && <Label muted>{j.error}</Label>}
         {(f || j.status === "Failed") && <View style={[layout.row, { flexWrap: "wrap", gap: 8 }]}>
           {f && (

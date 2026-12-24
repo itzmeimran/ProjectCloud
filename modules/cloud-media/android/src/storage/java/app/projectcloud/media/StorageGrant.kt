@@ -8,7 +8,7 @@ import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
 object StorageGrant {
-  fun open(context:android.content.Context,account:String,item:String,allowed:()->Unit):SeekableStorageSource {
+  fun open(context:android.content.Context,account:String,item:String,previewId:String?=null,allowed:()->Unit):SeekableStorageSource {
     val subject=UUID.fromString(account)
     val version=UUID.fromString(item)
     val session=requireNotNull(Transfers.session ?: PlaybackSession.active)
@@ -23,7 +23,8 @@ object StorageGrant {
         c.connectTimeout=8000;c.readTimeout=15000
         c.setRequestProperty("Authorization","Bearer "+requireNotNull(session.accessTokenFor(subject)))
         c.setRequestProperty("Content-Type","application/json")
-        c.outputStream.use { it.write(JSONObject().put("action","read").put("version",item).toString().toByteArray()) }
+        val request=JSONObject().put("action","read").put("version",item).put("previewId",previewId)
+        c.outputStream.use { it.write(request.toString().toByteArray()) }
         check(c.responseCode==200){"File access unavailable"}
         val data=JSONObject(c.inputStream.bufferedReader().use {it.readText()})
         require(data.getString("version")==item)

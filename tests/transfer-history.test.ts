@@ -16,7 +16,7 @@ test("history uses local transfer days and keeps unknown dates last", () => {
     transfer("sent", { status: "Running", verifying: true }), transfer("later", { uploadedAt: second })];
   const rows = transferRows(jobs, [], true, 3);
   assert.deepEqual(rows.flatMap(row => "day" in row ? [[row.day, row.count]] : []),
-    [["23 December 2022", 1], ["22 December 2022", 2], ["Date unavailable", 1]]);
+    [["23 Dec 2022", 1], ["22 Dec 2022", 2], ["Date unavailable", 1]]);
   assert.equal(transferTime(transfer("failed", { status: "Failed", finishedAt: second })), second);
   assert.equal(transferTime(transfer("download", { direction: "Download", finishedAt: second })), second);
 });
@@ -25,7 +25,7 @@ test("collapsed folders contribute their files once and expand independently per
   const group = { id: "trip", name: "Trip" };
   const jobs = [transfer("one", { group }), transfer("two", { group, uploadedAt: second }),
     transfer("folder", { group, file: makeEntry("Trip", "folder", null) })];
-  const rows = transferRows(jobs, ["22 December 2022:trip"], true, 3);
+  const rows = transferRows(jobs, ["22 Dec 2022:trip"], true, 3);
   assert.deepEqual(rows.flatMap(row => "day" in row ? [row.count] : []), [1, 1]);
   assert.deepEqual(rows.flatMap(row => "media" in row ? row.media.map(job => job.id) : []), ["one"]);
 });

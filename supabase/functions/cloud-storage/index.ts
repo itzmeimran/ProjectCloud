@@ -149,7 +149,12 @@ Deno.serve(async req => {
             await tx`select cloud_private.record_shared_read(${subject},${r.user_id},${id},${action})`;
           return result;
         }
-        if(r.user_id !== subject) await tx`select cloud_private.record_shared_read(${subject},${r.user_id},${id},${action})`;
+        if(r.user_id !== subject) {
+          if (typeof data.previewId === "string") {
+            await tx`select set_config('projectcloud.preview_id',${data.previewId}::uuid::text,true)`;
+          }
+          await tx`select cloud_private.record_shared_read(${subject},${r.user_id},${id},${action})`;
+        }
         return {...spec(f),sha256:r.source_sha256,dek:await keyFor(f,r),url:await b2.signRead(r.object_key,r.verified_version,ttl)};
       }
       let grantTtl = 180;

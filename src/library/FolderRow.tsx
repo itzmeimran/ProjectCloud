@@ -1,4 +1,7 @@
+import { formatDate } from "../dates";
 import {Match} from "./SearchTools";
+import { SwipeFileCard } from "./SwipeFileCard";
+import { FileViewers, type ViewStatus } from "./FileViewers";
 import { ThumbnailAnchor } from "../media/ThumbnailZoom";
 import React from "react";
 import { StyleSheet, View } from "react-native";
@@ -11,11 +14,11 @@ import { waterfall, type FileLayout } from "./browseLayouts";
 import { formatSize, type Entry } from "./model";
 
 const kindNames = { folder: "Folder", image: "Photo", video: "Video", document: "Document", audio: "Audio", other: "File" };
-const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 export function FolderRow({
-  items, mode, first, last, choosing, ids, open, longPress, actions,
+  items, mode, first, last, choosing, ids, open, longPress, actions, viewers,
 }: {
+  viewers?: Map<string, ViewStatus>;
   items: Entry[];
   mode: FileLayout;
   first: boolean;
@@ -33,6 +36,7 @@ export function FolderRow({
   const masonry = mode === "Waterfall";
 
   function cell(file: Entry, aspect = 1) {
+    const status = viewers?.get(file.id);
     const selected = ids.includes(file.id);
     const folder = file.kind === "folder";
     const timestamp = folder ? file.created : file.modified;
@@ -83,9 +87,10 @@ export function FolderRow({
         <View style={[styles.caption, list && { flex: 1 }, masonry && styles.cardCaption]}>
           <Label size={13} center={grid} strong lines={list ? 1 : 2}><Match name={file.name}/></Label>
           <Label size={11} center={grid} muted lines={1}>
-            {list ? kindNames[file.kind] + (timestamp != null && Number.isFinite(timestamp) ? " · " + date.format(timestamp) : "") : detail}
+            {list ? kindNames[file.kind] + (timestamp != null && Number.isFinite(timestamp) ? " · " + formatDate(timestamp) : "") : detail}
           </Label>
           {file.sharingSummary && <Label muted size={11} lines={2}>{file.sharingSummary}</Label>}
+          {status && !choosing && <FileViewers status={status} />}
         </View>
         {list && <Label size={11} muted lines={1}>{detail}</Label>}
         {list ? menu : <View style={styles.corner}>{menu}</View>}
@@ -110,7 +115,8 @@ export function FolderRow({
       styles.joined, { borderColor: c.line, backgroundColor: c.line },
       first && styles.first, last && styles.last,
     ]}>
-      {list ? cell(items[0]) : (
+      {list ? <SwipeFileCard joined disabled={choosing} actions={() => actions(items[0])}
+        select={() => longPress(items[0])}>{cell(items[0])}</SwipeFileCard> : (
         <View style={{ flexDirection: "row", gap: 1 }}>
           <View style={{ flex: 1 }}>{cell(items[0])}</View>
           <View style={{ flex: 1 }}>{items[1] && cell(items[1])}</View>

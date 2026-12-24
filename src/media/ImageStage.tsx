@@ -7,6 +7,15 @@ import { Animated, Easing, Platform, ActivityIndicator, View, StyleSheet, Text }
 import type { ImageSourcePropType, GestureResponderEvent } from "react-native";
 import { Action, ButtonSurface } from "../ui";
 
+export function PhotoProgress() {
+  const [visible, show] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => show(true), 350);
+    return () => clearTimeout(timer);
+  }, []);
+  return visible ? <ActivityIndicator size="large" color="white" accessibilityLabel="Loading photo" /> : null;
+}
+
 export function ImageStage({
   source,
   toggle,
@@ -269,7 +278,7 @@ export function ImageStage({
               }}
             />
             {loaded !== loadKey && <View style={[StyleSheet.absoluteFill, { justifyContent: "center" }]}>
-              <ActivityIndicator size="large" color="white" accessibilityLabel="Loading photo" />
+              <PhotoProgress />
             </View>}
           </View>
         )}

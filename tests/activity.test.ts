@@ -47,7 +47,7 @@ test("includes today and the previous six local days in descending order", () =>
     notice("now", +now), notice("future", +now + 1), notice("bad", NaN),
   ], [], now);
   assert.deepEqual(sections.map(day => [day.title, day.data.map(n => n.id)]), [
-    ["3 January 2026", ["now", "morning"]], ["28 December 2025", ["earliest"]],
+    ["3 Jan 2026", ["now", "morning"]], ["28 Dec 2025", ["earliest"]],
   ]);
 });
 

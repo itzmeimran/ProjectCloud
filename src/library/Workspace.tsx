@@ -1,5 +1,9 @@
+import { formatDate } from "../dates";
 import { PhotoReview } from "./PhotoReview";
 import { ScreenHeader } from "../WorkspaceHeader";
+import { useFileViewers } from "./FileViewers";
+import { singleView } from "../services/sharing";
+import { ConfirmationSheet } from "../ConfirmationSheet";
 import {extensionQuery} from "./organizationRules";
 import {SearchTerm,SearchTools} from "./SearchTools";
 import {useFileDrop} from "./FileTools";
@@ -12,8 +16,7 @@ import { GalleryList } from "./GalleryList";
 import { useLibraryPage, usePath } from "../services/library";
 import { mediaWindow } from "../media/paging";
 import { Heart as FavoriteIcon,
-  Inbox, Send, ArrowDownWideNarrow, ListChecks, ChevronLeft,
-  Check,
+  Inbox, Send, ArrowDownWideNarrow, ListChecks, ChevronLeft, Eye,
   Ellipsis,
   ChevronDown,
   Columns2,
@@ -129,7 +132,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   }
   const [group, setGroup] = useState<(typeof groups)[number]>("Month");
   const [photoSort, setPhotoSort] = useState<(typeof photoSorts)[number]>();
-  const [panel, show] = useState<"view" | "sort" | "filters" | "selection" | null>(
+  const [panel, show] = useState<"view" | "sort" | "filters" | null>(
     null,
   );
   const [criteria, update] = useState<Criteria>({
@@ -290,12 +293,15 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const path = usePath(folder, browsing, tab === "Files");
   const homeLoadError = recent.error || favorites.error;
   const mediaAccount=useWorkspace(s=>s.mediaAccount);
+  const [pendingView, setPendingView] = useState<Entry>();
+  const showViewers = (sharedRoot && shareTab === "By me") || tab === "Files" || tab === "Favorites";
+  const viewers = useFileViewers(browsing && showViewers ? mediaAccount : undefined);
   const extension = route.params.search ? extensionQuery(query) : "";
-  const listing = useMemo(() =>
+  const visibleItems = React.useCallback((entries: Entry[]) =>
     tab === "Home"
       ? []
       : photo
-        ? page.entries.filter(
+        ? entries.filter(
             (f) =>
               (!f.parent || !guards?.includes(f.parent) || (album===f.parent && unlockedAlbum===album)) &&
               (!smart || smartIds.has(f.id) || (collection==="WhatsApp"?/whatsapp|[-_]wa[0-9]+/i.test(f.name):collection==="Camera"?/^(img|vid|dsc|pxl)[-_]?[0-9]/i.test(f.name):/^download/i.test(f.name))) &&
@@ -304,8 +310,9 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               (collection !== "Screenshots" || /screenshot/i.test(f.name)) &&
               (collection !== "Albums" || f.parent === album),
           )
-        : extension ? page.entries.filter(f=>f.kind!=="folder" && f.name.toLowerCase().endsWith(extension))
-        : folderView && pins?.length ? [...page.entries].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))) : page.entries, [tab, photo, page.entries, collection, album,pins,folderView,smart,smartIds,extension,guards,unlockedAlbum]);
+        : extension ? entries.filter(f=>f.kind!=="folder" && f.name.toLowerCase().endsWith(extension))
+        : folderView && pins?.length ? [...entries].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))) : entries, [tab, photo, collection, album,pins,folderView,smart,smartIds,extension,guards,unlockedAlbum]);
+  const listing = useMemo(() => visibleItems(page.entries), [visibleItems, page.entries]);
   const utility = (page: Props<"Utility">["route"]["params"]["page"]) =>
     page === "Profile"
       ? navigation.push("Workspace", { tab: "Profile", account: true })
@@ -314,11 +321,21 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         : navigation.navigate("Utility", { page });
   const openShared = () => navigation.push("Workspace", { tab: "Shared" });
   function toggle(id: string) {
+    if (ids.length === 1 && ids[0] === id) { clear(); return; }
     setIds((current) =>
       current.includes(id) ? current.filter((x) => x !== id) : [...current, id],
     );
   }
-  function open(f: Entry, localOnly = false, carousel?:Entry[]) {
+  function open(f: Entry, localOnly = false, carousel?:Entry[], checked = false) {
+    if (!checked && !ids.length && !selecting && f.shared === "with" && f.kind !== "folder" && mediaAccount) {
+      void singleView(f.id, mediaAccount).then(limit => {
+        if (!navigation.isFocused() || useWorkspace.getState().mediaAccount !== mediaAccount) return;
+        if (limit === "used") notify("Already viewed. This file can only be opened once.");
+        else if (limit) setPendingView(f);
+        else open(f, localOnly, carousel, true);
+      }).catch(report);
+      return;
+    }
     if(!ids.length && !selecting && !localOnly)recordVisit(f);
     if (ids.length || selecting) toggle(f.id);
     else if (f.kind === "folder")
@@ -359,12 +376,31 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
     return browseRows(listing, mediaBlock, fileBlockSize(fileMode),
       formatter ? file => {
         const date = photoOrdering === "Accessed" ? file.accessed : file.capturedAt;
-        return date ? relativeGroup(date, group, formatter.format(date), now) : "Date unavailable";
+        return date ? relativeGroup(date, group, group === "Day" ? formatDate(date) : formatter.format(date), now) : "Date unavailable";
       } : undefined);
   }, [listing, groupByDate, photoOrdering, group, mediaMode, columns, fileMode, groupMedia, tab, folderView, showCards]);
   const picked=useMemo(()=>new Set(ids),[ids]);
   const pair=ids.length===2 ? listing.filter(f=>ids.includes(f.id)&&f.kind==="image" && f.shared!=="with") : [];
   const choosing = selecting || (ids.length > 0 && (photo || !sheet));
+  const receivedSelection = choosing && listing.concat(bulk).some(f => picked.has(f.id) && f.shared === "with");
+  const [pendingSelection, setPendingSelection] = useState<string[]>();
+  const selectingAll = pendingSelection === ids;
+  const selectionRequest = React.useRef(0);
+  useEffect(() => () => { selectionRequest.current++; }, [ids, tab, folder, query, shareTab]);
+  async function selectAll() {
+    const request = ++selectionRequest.current;
+    setPendingSelection(ids);
+    try {
+      const items = visibleItems(await page.selectAll());
+      if (request !== selectionRequest.current) return;
+      setBulk(items);
+      setIds(items.map(item => item.id));
+    } catch (error) {
+      if (request === selectionRequest.current) report(error);
+    } finally {
+      setPendingSelection(current => current === ids ? undefined : current);
+    }
+  }
   const emptyFolder = tab === "Files" && !listing.length && !query.trim() && !count &&
     !route.params.search && !page.busy && !page.error && !page.offline;
   const title =
@@ -584,7 +620,6 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
                 <Label size={12} strong>{fileMode}</Label>
                 <ChevronDown size={14} color={c.muted} />
               </ButtonSurface>
-              {listing.length > 0 && <Action small plain icon={ListChecks} title="Select" style={{ paddingHorizontal: 2 }} onPress={() => setSelecting(true)} />}
             </View>
           ) : !choosing && !photo ? (
             <View
@@ -608,7 +643,6 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
                 <Tool icon={ArrowDownWideNarrow} title={sort} onPress={() => show("sort")} />
               )}
               <View style={{ flex: 1 }} />
-              <Tool title="Select" icon={Check} onPress={() => setSelecting(true)} />
             </View>
           ) : null}
         </>
@@ -617,61 +651,60 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   const homeScreen = tab === "Home" && !queue && !account;
   return (
     <>
-      {choosing && <ScreenHeader hidden />}
+      {choosing && <ScreenHeader back={clear}
+        notifications={() => utility("Notifications")} />}
       {choosing ? (
         <View
           style={[
             layout.row,
             {
-              gap: 0,
-              marginHorizontal: 12,
-              minHeight: 48,
-              backgroundColor:c.card,borderRadius:20,elevation:6,position:"absolute",left:0,right:0,top:6,zIndex:5,
+              gap: 0, flexWrap: "wrap",
+              minHeight: 48, backgroundColor: c.card, borderRadius: 16, marginTop: 6,
+              maxWidth: 780, width: "94%", alignSelf: "center",
               borderWidth: 1,
               borderColor: c.line,
             },
           ]}
         >
           <Action plain title="Exit selection" iconOnly icon={X} onPress={clear} />
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 86 }}>
             <Label strong size={15} lines={1}>
               {ids.length ? ids.length + " selected" : "Select items"}
             </Label>
           </View>
-          {pair.length===2 && <Action plain iconOnly title="Compare photos" icon={Columns2} onPress={()=>setCompare(true)}/>}
-          <Action plain iconOnly icon={ListChecks} title="Selection options" onPress={() => show("selection")} />
+          <Action small plain icon={ListChecks} title={selectingAll ? "Selecting…" : "Select all"} disabled={selectingAll} onPress={selectAll} />
           {!!ids.length && (
-            <>
+            <View style={[layout.row, { width: "100%", gap: 0, flexWrap: "wrap", borderTopWidth: 1, borderColor: c.line }]}>
+              {pair.length===2 && <Action plain small title="Compare" icon={Columns2} onPress={()=>setCompare(true)}/>}
               {ids.length === 1 && (
                 <Action
                   plain
-                  iconOnly
-                  title="Share"
-                  icon={Share2}
+                  small
+                  title={receivedSelection ? "Details" : "Share"}
+                  icon={receivedSelection ? Eye : Share2}
                   onPress={() => setSheet("share")}
                 />
               )}
-              {!listing.concat(bulk).some(f => ids.includes(f.id) && f.shared === "with") && <Action
+              {!receivedSelection && <Action
                 plain
-                iconOnly
+                small
                 title="Move"
                 icon={Folder}
                 onPress={() => setSheet("move")}
               />}
               <Action
                 plain
-                iconOnly
-                title="Actions"
+                small
+                title="More"
                 icon={Ellipsis}
                 onPress={() => setSheet("actions")}
               />
-            </>
+            </View>
           )}
         </View>
       ) : (
         <ScreenHeader back={folder || queue || account || tab === "Shared" ? navigation.goBack : undefined}
           notifications={() => utility("Notifications")}>
-          {photo && !queue && !account && <Action plain iconOnly icon={ListChecks} title="Select photos or videos" onPress={()=>setSelecting(true)}/>}
           {homeScreen && (
             <ButtonSurface
               accessibilityRole="button"
@@ -741,7 +774,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           ListHeaderComponent={<>{page.refreshing && <RefreshMark/>}{header}</>}
           contentContainerStyle={{
             paddingHorizontal: homeScreen ? 20 : 22,
-            paddingTop: choosing ? 66 : homeScreen ? 10 : 12,
+            paddingTop: homeScreen ? 10 : 12,
             paddingBottom: 90,
             width: "100%",
             maxWidth: 800,
@@ -809,6 +842,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
             if (showCards || (filesList && !row.media)) {
               const file = row.items[0];
               const card=(<LibraryFileCard
+                    viewers={viewers.get(file.id)}
                     sharing={sharedRoot || file.shared === "with" ? () => { setIds([file.id]); setSheet("share"); } : undefined}
                     file={file} choosing={choosing} selected={picked.has(file.id)}
                     open={() => open(file)} notify={notify}
@@ -832,7 +866,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
             return (
               <>
                 {heading}
-                <FolderRow items={row.items} mode={fileMode} first={first} last={last}
+                <FolderRow items={row.items} mode={fileMode} first={first} last={last} viewers={viewers}
                   choosing={choosing} ids={ids} open={open}
                   longPress={file => {
                     setSelecting(true);
@@ -876,13 +910,16 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         </View>
       )}
       {compare && <Compare files={pair} close={()=>setCompare(false)}/>}
+      {pendingView && <ConfirmationSheet title="View once" icon={Eye} danger={false}
+        message={"Opening " + pendingView.name + " uses your only view. You can’t reopen it after closing."}
+        confirmLabel="Open once" onCancel={() => setPendingView(undefined)}
+        onConfirm={() => {
+          const confirmed = { ...pendingView, singleViewConfirmed: true };
+          setPendingView(undefined);
+          open(confirmed, false, [confirmed], true);
+        }} />}
       {sheet && (
         <Controls
-          select={photo ? undefined : (id) => {
-            setIds([id]);
-            setSelecting(true);
-            setSheet(null);
-          }}
           items={[
             ...new Map(
               [...bulk, ...page.entries].map((f) => [f.id, f]),
@@ -910,22 +947,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           close={() => show(null)}
         />
       )}
-      {panel === "selection" && (
-        <Sheet dense title="Selection options" close={() => show(null)}>
-          <Tool title={listing.length > 500 ? "Select first 500" : "Select loaded items"} icon={ListChecks} onPress={() => {
-            setIds(listing.slice(0, 500).map(file => file.id));
-            show(null);
-          }} />
-          <Tool title="Select all" icon={ListChecks} onPress={() => {
-            page.selectAll().then(items => {
-              setBulk(items);
-              setIds(items.map(file => file.id));
-              show(null);
-            }).catch(report);
-          }} />
-        </Sheet>
-      )}
-      {panel && panel !== "filters" && panel !== "selection" && (
+      {panel && panel !== "filters" && (
         <Sheet
           dense
           title={

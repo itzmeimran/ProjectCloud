@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import type { Entry } from "./model";
 
 export const fileLayouts = ["Basic grid", "Waterfall", "List"] as const;
@@ -49,7 +50,6 @@ export function folderRows(entries: Entry[], layout: FileLayout): BrowseRow[] {
 // Use the device's calendar day. Keep each day's folders together even if
 // another sort order or a page boundary separates them in the response.
 export function datedFolderRows(entries: Entry[], layout: FileLayout, mediaBlockSize?: number): BrowseRow[] {
-  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
   const days = new Map<string, Entry[]>();
   const files: Entry[] = [];
   for (const file of entries) {
@@ -58,7 +58,7 @@ export function datedFolderRows(entries: Entry[], layout: FileLayout, mediaBlock
       continue;
     }
     const day = file.created != null && Number.isFinite(file.created)
-      ? date.format(file.created) : "Date unavailable";
+      ? formatDate(file.created) : "Date unavailable";
     const group = days.get(day);
     if (group) group.push(file);
     else days.set(day, [file]);

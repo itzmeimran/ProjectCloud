@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import type { Entry } from "./model";
 
 export function timelineRange(viewport: number, content: number) {
@@ -9,13 +10,12 @@ export function fraction(position: number, range: number) {
   return range > 0 ? Math.max(0, Math.min(1, position / range)) : 0;
 }
 
-const calendar = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 export function timelineDate(file: Entry | undefined, recent: boolean) {
   if (!file) return "";
   const timestamp = recent ? file.accessed : file.capturedAt;
   if (!timestamp || !Number.isFinite(new Date(timestamp).getTime())) return "Date unavailable";
-  return calendar.format(timestamp);
+  return formatDate(timestamp);
 }
 
 export function relativeGroup(time: number, mode: string, fallback: string, now: Date) {

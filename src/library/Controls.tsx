@@ -1,5 +1,6 @@
-import {Organize,Location} from "./Organize";
-import { FolderStyle, reversible } from "./FileTools";
+import { formatDate } from "../dates";
+import {Location} from "./Organize";
+import { reversible } from "./FileTools";
 import { MediaDetails } from "./MediaDetails";
 import { useConfirmation } from "../ConfirmationSheet";
 import { invalidateLibrary, useLibraryPage, usePath } from "../services/library";
@@ -45,6 +46,7 @@ import {
 } from "./model";
 import { useWorkspace, workspace } from "../services/workspace";
 type Mode =
+  | "access"
   | "info"
   | "queued"
   | "destination"
@@ -73,7 +75,6 @@ export async function chooseGalleryMedia(parent: string | null): Promise<Entry[]
 export function Controls({
   rotatePhoto,
   items,
-  select,
   notify,
   initial,
   ids,
@@ -84,7 +85,6 @@ export function Controls({
 }: {
   items?: Entry[];
   rotatePhoto?: () => void;
-  select?: (id: string) => void;
   notify?: (message: string) => void;
   initial: "info" | "share" | "move" | "add" | "actions" | "folder" | "gallery" | "scan";
   ids: string[];
@@ -209,8 +209,9 @@ export function Controls({
               : mode === "destination"
                 ? "Upload destination"
                 : mode === "queued" ? "Upload queued"
+                : mode === "access" ? "Your access"
                 : mode === "share"
-                  ? "Share file"
+                  ? (first?.shared === "with" ? "Sharing details" : "Share file")
                   : mode === "gallery"
                     ? "Add photos"
                     : mode === "scan"
@@ -313,8 +314,8 @@ export function Controls({
           }}
         />
       )}
-      {mode === "share" && first && (
-        <Sharing key={first.id} file={first} />
+      {(mode === "share" || mode === "access") && first && (
+        <Sharing key={first.id} file={first} accessOnly={mode === "access"} />
       )}
       {mode==="info" && first && !first.previewOnly && <Location file={first} path={infoPath}/>}
       {mediaInfo && first && <MediaDetails file={first} path={infoPath} />}
@@ -324,7 +325,7 @@ export function Controls({
           <Label>Owner · {first.owner}</Label>
           <Label>
             Created ·{" "}
-            {new Date(first.created ?? first.modified).toLocaleString()}
+            {formatDate(first.created ?? first.modified)}
           </Label>
           <Label>
             {first.kind === "folder"
@@ -343,19 +344,16 @@ export function Controls({
             {first.kind === "folder" && bytes == null
               ? "Calculating size…"
               : formatSize(bytes ?? first.size)}{" "}
-            · {new Date(first.modified).toLocaleString()}
+            · {formatDate(first.modified)}
           </Label>
         </>
       )}
-      {mode==="actions" && first && <Organize files={selected} done={done}/>}
-      {mode==="actions" && selected.length===1 && first?.kind==="folder" && first.shared!=="with" && <FolderStyle file={first}/>}
       {mode === "actions" && first && (
-        <FileActions files={selected} busy={busy} download={download} run={run}
+        <FileActions files={selected} done={done} busy={busy} download={download} run={run}
           navigate={next => {
             if (next === "rename") setName(first.name);
             setMode(next);
           }}
-          select={select ? () => select(first.id) : undefined}
           rotate={rotatePhoto ? () => { rotatePhoto(); close(); } : undefined}
           favorite={() => run(async () => {
             await toggleFavorites(selected);

@@ -4,7 +4,7 @@ import { Folder, Briefcase, Camera, Music, Star, GripVertical, Palette, Check } 
 import { notify, report } from "../feedback";
 import { manage } from "../services/library";
 import { personalize, useWorkspace } from "../services/workspace";
-import { Action, ButtonSurface, layout, Label, useColors, tapFeedback } from "../ui";
+import { MenuItem, ButtonSurface, layout, Label, useColors, tapFeedback } from "../ui";
 import type { Entry, Change } from "./model";
 
 export async function reversible(command: Change, files: Entry[]) {
@@ -35,7 +35,7 @@ export function FolderStyle({ file }: { file: Entry }) {
     personalize((p) => ({ ...p, styles: { ...p.styles, [file.id]: { ...value, ...patch } } })).catch(report);
   return (
     <View style={{ gap: 8 }}>
-      <Action plain small icon={Palette} title="Folder appearance" onPress={() => show(!open)} />
+      <MenuItem expanded={open} icon={Palette} title="Folder appearance" onPress={() => show(!open)} />
       {open && (
         <>
           <View style={layout.row}>

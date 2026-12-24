@@ -3,14 +3,14 @@ import {LocalExport} from "./LocalExport";
 import React,{useState} from "react";
 import {Platform,Clipboard,TextInput,View} from "react-native";
 import {Fingerprint,Pin,PinOff,Image,Copy,Check,PenLine} from "lucide-react-native";
-import {Action,Label,layout,useColors,report,notify} from "../ui";
+import {Action,Label,MenuItem,useColors,report,notify} from "../ui";
 import {auth,useWorkspace,personalize} from "../services/workspace";
 import {api} from "../services/supabase";
 import {invalidateLibrary,visitedEntries} from "../services/library";
 import {GalleryThumbnail} from "../media/GalleryThumbnail";
 import {numbered,stem} from "./organizationRules";
 import type {Entry} from "./model";
-export function Organize({files,done}:{files:Entry[];done:()=>void}){
+export function Organize({files,done,extras=false}:{files:Entry[];done:()=>void;extras?:boolean}){
  const p=useWorkspace(s=>s.personal);
  const [edit,show]=useState(false);
  const input=React.useRef<React.ElementRef<typeof TextInput>>(null);
@@ -32,17 +32,17 @@ export function Organize({files,done}:{files:Entry[];done:()=>void}){
     invalidateLibrary();done();notify(many?"Items renamed":"Renamed");
    }catch(e){report(e)}finally{wait(false)}
  }
- return <View style={{gap:6}}>
-  <View style={[layout.row,{flexWrap:"wrap"}]}>
-   <Action plain small icon={PenLine} title={many?"Bulk rename":"Rename"} onPress={()=>show(!edit)}/>
-   {!many&&folder&&Platform.OS==="android"&&<Action small plain icon={Fingerprint} title={guarded?"Remove folder and album lock":"Lock folder and hide album"} onPress={async()=>{
+ if(extras)return <View>
+   {!many&&folder&&Platform.OS==="android"&&<MenuItem icon={Fingerprint} title={guarded?"Remove folder and album lock":"Lock folder and hide album"} onPress={async()=>{
      try{await auth.verifyDevice();await personalize(v=>({...v,guards:guarded?guards.filter(id=>id!==f.id):[...guards,f.id]}));done()}catch(e){report(e)}
    }}/>}
-   {!many&&folder&&<Action small plain icon={pinned?PinOff:Pin} title={pinned?"Unpin":"Pin folder"} onPress={()=>personalize(v=>({...v,pins:pinned?pins.filter(id=>id!==f.id):[f.id,...pins]})).then(done).catch(report)}/>}
-   {!many&&f.kind==="image"&&<Action small plain icon={Image} title="Use as album cover" onPress={()=>personalize(v=>({...v,covers:{...v.covers,[f.parent??"root"]:f.id}})).then(()=>{done();notify("Album cover updated")}).catch(report)}/>}
-  </View>
-  {!many&&<VersionTools key={f.id} file={f} done={done}/>}
+   {!many&&folder&&<MenuItem icon={pinned?PinOff:Pin} title={pinned?"Unpin folder":"Pin folder"} onPress={()=>personalize(v=>({...v,pins:pinned?pins.filter(id=>id!==f.id):[f.id,...pins]})).then(done).catch(report)}/>}
   {!many&&<LocalExport file={f} done={done}/>}
+   {!many&&f.kind==="image"&&<MenuItem icon={Image} title="Use as album cover" onPress={()=>personalize(v=>({...v,covers:{...v.covers,[f.parent??"root"]:f.id}})).then(()=>{done();notify("Album cover updated")}).catch(report)}/>}
+  {!many&&<VersionTools key={f.id} file={f} done={done}/>}
+ </View>
+ return <View style={{gap:6}}>
+  <MenuItem icon={PenLine} title={many?"Bulk rename":"Rename"} onPress={()=>show(!edit)}/>
   {edit&&<>
     <TextInput accessibilityLabel={many?"Filename prefix":"Filename"} placeholder="Prefix" placeholderTextColor={c.muted} value={name} autoFocus
       ref={input} onFocus={()=>{if(!many)input.current?.setSelection(0,stem(name,folder).length)}} onChangeText={set} onSubmitEditing={save}

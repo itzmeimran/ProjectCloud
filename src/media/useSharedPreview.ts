@@ -9,17 +9,22 @@ export function useSharedPreview(file?: Entry, attempt = 0) {
   const account = useWorkspace(state => state.mediaAccount);
   const id = file?.shared === "with" ? file.id : undefined;
   const key = JSON.stringify([account, id, attempt]);
-  const [permission, setPermission] = useState<{ key: string; allowed: boolean }>();
+  const [permission, setPermission] = useState<{ key: string; allowed: boolean; revision?: string }>();
   useEffect(() => {
     if (!account || !id) return;
     let active = true;
+    let started = false;
     let timer: ReturnType<typeof setTimeout>;
     let deadline: ReturnType<typeof setTimeout>;
     async function check() {
       try {
         const detail = await sharedDetail(id!);
+        if (!started && detail.once && (!file?.singleViewConfirmed || detail.once === "used")) {
+          throw Error("Open a view-once file directly from Shared.");
+        }
+        started = true;
         if (active) {
-          setPermission({ key, allowed: true });
+          setPermission({ key, allowed: true, revision: detail.passwordRevision });
           const remaining = detail.expiresAt
             ? Date.parse(detail.expiresAt) - Date.now()
             : 30000;
@@ -40,10 +45,11 @@ export function useSharedPreview(file?: Entry, attempt = 0) {
       clearTimeout(timer);
       clearTimeout(deadline);
     };
-  }, [account, id, key]);
+  }, [account, id, key, file?.singleViewConfirmed]);
   const current = permission?.key === key ? permission : undefined;
   return {
-    file: !id || current?.allowed ? file : undefined,
+    file: !id ? file : current?.allowed && file
+      ? { ...file, uri: undefined, passwordRevision: current.revision } : undefined,
     pending: !!id && !!account && !current,
   };
 }

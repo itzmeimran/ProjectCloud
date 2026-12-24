@@ -1,4 +1,5 @@
 import {SleepTimer,useSleep} from "./SleepTimer";
+import { FilePassword } from "../library/FilePassword";
 import { useVideoSession } from "./videoState";
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Animated, Easing, Platform, StyleSheet, Text, View } from "react-native";
@@ -62,7 +63,7 @@ export function openMusic(file: Entry, folder?: { entries: Entry[]; ordering: st
     return;
   }
   useVideoSession.getState().player?.pause();
-  if (track?.account === mediaAccount && track.file.id === file.id && player && status === "ready" && !useMusic.getState().closing) {
+  if (file.shared !== "with" && track?.account === mediaAccount && track.file.id === file.id && player && status === "ready" && !useMusic.getState().closing) {
     if (useMusic.getState().ended) player.replay();
     else player.play();
     useMusic.setState({ ended: false });
@@ -122,6 +123,7 @@ function ResolveTrack({ track }: { track: Track }) {
   useEffect(() => {
     if (failed) useMusic.setState({ status: "error" });
   }, [failed]);
+  if (remote.unlock) return <FilePassword key={remote.unlock.sourceId} {...remote.unlock} close={stopMusic} />;
   return source ? <AudioSession key={track.attempt} player={player} track={track}
     source={typeof source === "number" ? source : source.uri} /> : null;
 }

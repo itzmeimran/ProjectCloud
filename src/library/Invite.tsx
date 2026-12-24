@@ -1,39 +1,9 @@
 import React,{useEffect,useState} from "react";
-import {Lock,Copy,X} from "lucide-react-native";
-import {Clipboard} from "react-native";
+import {Lock} from "lucide-react-native";
 import {Action,Label,Field,Sheet} from "../ui";
 import {api} from "../services/supabase";
 import {invalidateLibrary} from "../services/library";
-export function Invite({target,recipient,expiry}:{target:string;recipient?:string;expiry:string}){
- const [open,show]=useState(false);
- const [password,set]=useState("");
- const [status,message]=useState("");
- const [busy,wait]=useState(false);
- async function create(){
-   if(!recipient||busy)return;
-   const until=expiry?Date.parse(expiry):Date.now()+86400000;
-   if(!Number.isFinite(until))return message("Check the expiration date.");
-   wait(true);
-   try{
-     const {data,error}=await api.rpc("cloud_invite",{target,person:recipient,passphrase:password,deadline:new Date(until).toISOString()});
-     if(error||!data)return message("Use a new recipient, a password of 12–72 bytes, and expiry within 30 days. Protected invitations require the updated service.");
-     Clipboard.setString("cloudspace://invite/"+data);
-     set("");message("One-time link copied. Send the password separately. Expires "+new Date(until).toLocaleString());
-   }finally{wait(false)}
- }
- return <>
-  <Action outline icon={Lock} title="Password-protected invitation" onPress={()=>show(!open)}/>
-  {open&&<>
-   <Label muted size={13}>Choose one new recipient above. This grants viewer access after redemption for 24 hours by default. Existing access is unchanged. Use this instead of Save access.</Label>
-   <Field hint="Invitation password" value={password} onChangeText={set} secret/>
-   <Action icon={Copy} title="Create and copy invitation" disabled={busy||!recipient||password.trim().length<12} onPress={create}/>
-   <Action plain icon={X} title="Cancel all pending invitations for this item" disabled={busy} onPress={async()=>{
-    const {error}=await api.rpc("cloud_cancel_invites",{target});message(error?"Could not cancel invitations":"Pending invitations cancelled");
-   }}/>
-   {!!status&&<Label muted>{status}</Label>}
-  </>}
- </>
-}
+// Continue to honor invitations issued before per-open file passwords.
 export function Redeem({ticket,close,accepted}:{ticket:string;close:()=>void;accepted:(id:string)=>void}){
  const [password,set]=useState("");
  const [busy,wait]=useState(false);

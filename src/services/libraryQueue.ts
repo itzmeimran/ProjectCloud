@@ -197,7 +197,9 @@ export async function enqueueCopies(
 ) {
   queue(); // Require native support before the server creates any folders.
   if (sharedSource && ids.length === 1) {
-    const { file } = await sharedDetail(ids[0]);
+    const { file, once, passwordRevision } = await sharedDetail(ids[0]);
+    if (passwordRevision) throw Error("Password-protected files can’t be copied.");
+    if (once) throw Error("View-once files can’t be copied.");
     if (file.kind === "folder") throw Error("Select an individual shared file to copy.");
     await enqueue(account, wifi, "Upload", [{ ...file, parent: destination }], remember, true, uploadBatch);
     return;

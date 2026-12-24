@@ -9,7 +9,7 @@ import {
   Contrast,
   Sun,
 } from "lucide-react-native";
-import { Action, Field, Label, layout, notify, report } from "../ui";
+import { Action, Field, Label, layout, MenuItem, notify, report } from "../ui";
 import { useWorkspace } from "../services/workspace";
 import type { Entry } from "./model";
 
@@ -55,9 +55,8 @@ export function LocalExport({ file, done }: { file: Entry; done: () => void }) {
       Number(end) < 86400);
   return (
     <View style={{ gap: 8 }}>
-      <Action
-        small
-        plain
+      <MenuItem
+        expanded={open}
         title={zip ? "Extract ZIP" : video ? "Trim video" : "Edit photo"}
         icon={zip ? FileArchive : video ? Scissors : Crop}
         onPress={() => show(!open)}

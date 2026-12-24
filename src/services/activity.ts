@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import type { Transfer } from "./workspace";
 
 export type Notice = { id: string; text: string; read: boolean; createdAt?: number };
@@ -17,7 +18,7 @@ export function activityDay(timestamp: number, now: Date) {
   if (timestamp >= today.getTime()) return "Today";
   today.setDate(today.getDate() - 1);
   if (timestamp >= today.getTime()) return "Yesterday";
-  return new Date(timestamp).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" });
+  return formatDate(timestamp);
 }
 
 export function unreadSections(sections: { title: string; data: Activity[] }[]) {
@@ -60,10 +61,9 @@ export function activitySections(notices: Notice[], jobs: Transfer[], now: Date,
     }
   }
   items.sort((a, b) => b.createdAt - a.createdAt);
-  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
   const days = new Map<string, Activity[]>();
   for (const item of items) {
-    const title = date.format(item.createdAt);
+    const title = formatDate(item.createdAt);
     const day = days.get(title);
     if (day) day.push(item);
     else days.set(title, [item]);

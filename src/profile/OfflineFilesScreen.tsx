@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import React, { useEffect, useState } from "react";
 import { AppState, FlatList, View } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
@@ -93,7 +94,7 @@ export function OfflineFilesScreen({ navigation, open }: Pick<Props<"Utility">, 
       />
       {detail && (
         <Sheet dense title={detail.file.name} close={() => select(undefined)}>
-          <Label muted size={13}>{formatSize(detail.file.size)}{detail.savedAt ? " · Downloaded " + new Date(detail.savedAt).toLocaleDateString() : ""}</Label>
+          <Label muted size={13}>{formatSize(detail.file.size)}{detail.savedAt ? " · Downloaded " + formatDate(detail.savedAt) : ""}</Label>
           <MenuItem title="Open file" icon={FolderOpen} onPress={() => { select(undefined); open(detail.file); }} />
           <MenuItem title="Open in another app" icon={ExternalLink} onPress={() => { select(undefined); external(detail); }} />
           {detail.file.uri.startsWith("content://") && <Label muted size={13}>Manage this copy in your device’s Downloads folder.</Label>}

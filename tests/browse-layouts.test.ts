@@ -32,7 +32,7 @@ test("Files uses local creation days, merges folders across pages, and separates
   const photo = makeEntry("View.jpg", "image", null);
   for (const layout of fileLayouts) {
     const rows = datedFolderRows([a, b, c, pdf, photo], layout);
-    assert.deepEqual(rows.map(r => r.label).filter(Boolean), ["22 December 2022", "21 December 2022", "Files"]);
+    assert.deepEqual(rows.map(r => r.label).filter(Boolean), ["22 Dec 2022", "21 Dec 2022", "Files"]);
     assert.deepEqual(rows.flatMap(r => r.items), [a, c, b, pdf, photo]);
     assert.ok(rows.every(row => !row.items.includes(b) || row.items.length === 1));
     assert.deepEqual(datedFolderRows([photo], layout), folderRows([photo], layout));

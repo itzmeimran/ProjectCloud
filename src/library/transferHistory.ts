@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import type { Transfer } from "../services/workspace";
 
 export type QueueRow =
@@ -48,11 +49,10 @@ export function transferRows(visible: Transfer[], expanded: string[], history: b
     append(visible, "");
     return data;
   }
-  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
   const days = new Map<string, Transfer[]>();
   for (const job of [...visible].sort((a, b) => transferTime(b) - transferTime(a))) {
     const time = transferTime(job);
-    const day = time ? date.format(time) : "Date unavailable";
+    const day = time ? formatDate(time) : "Date unavailable";
     const rows = days.get(day);
     if (rows) rows.push(job);
     else days.set(day, [job]);

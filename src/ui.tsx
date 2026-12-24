@@ -21,7 +21,7 @@ import {
   useColorScheme,
 } from "react-native";
 import type { LucideIcon } from "lucide-react-native";
-import { ChevronRight, X } from "lucide-react-native";
+import { ChevronDown, ChevronRight, ChevronUp, X } from "lucide-react-native";
 import { useSafeAreaInsets, SafeAreaView } from "react-native-safe-area-context";
 import { useWorkspace } from "./services/workspace";
 import { useMotionPreference } from "./useMotionPreference";
@@ -590,6 +590,8 @@ export function Sheet({
 export { notify, report } from "./feedback";
 
 export function MenuItem({
+  expanded,
+  disabled,
   title,
   icon: Icon,
   onPress,
@@ -603,6 +605,8 @@ export function MenuItem({
   divider?: boolean;
   filled?: boolean;
   danger?: boolean;
+  expanded?: boolean;
+  disabled?: boolean;
 }) {
   const c = useColors();
   return (
@@ -615,10 +619,13 @@ export function MenuItem({
     >
       <ButtonSurface
         accessibilityRole="button"
+        accessibilityState={{ expanded, disabled }}
+        disabled={disabled}
         onPress={onPress}
         style={({ pressed }) => [
           layout.row,
           {
+            opacity: disabled ? 0.5 : 1,
             paddingHorizontal: 10,
             minHeight: 44,
             borderRadius: 8,
@@ -634,6 +641,7 @@ export function MenuItem({
         />
         <Text
           style={{
+            flex: 1,
             fontFamily: fonts.medium,
             fontSize: typeSize(14),
             color: danger ? c.danger : c.ink,
@@ -641,6 +649,9 @@ export function MenuItem({
         >
           {title}
         </Text>
+        {expanded !== undefined && (expanded
+          ? <ChevronUp size={16} color={c.muted} />
+          : <ChevronDown size={16} color={c.muted} />)}
       </ButtonSurface>
     </View>
   );

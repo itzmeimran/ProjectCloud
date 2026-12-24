@@ -15,7 +15,7 @@ import {
 import { nativeMedia } from "../media/native";
 import { Action, Label, layout, report, useColors } from "../ui";
 
-type PdfProps = { uri?: string; onDownload: () => void; pending: boolean; retrySource: () => void };
+type PdfProps = { uri?: string; onDownload?: () => void; pending: boolean; retrySource: () => void };
 type Page = { uri: string; count: number };
 
 export function PdfPreview(props: PdfProps) {
@@ -75,7 +75,7 @@ function PdfReader({ uri, onDownload, pending, retrySource }: PdfProps) {
         )}
       </View>
       <View style={[styles.toolbar, { borderColor: c.line }]}>
-        <Action plain iconOnly icon={Download} title="Download file" onPress={onDownload} />
+        {onDownload && <Action plain iconOnly icon={Download} title="Download file" onPress={onDownload} />}
         <View style={styles.pageControls}>
           <Action
             plain

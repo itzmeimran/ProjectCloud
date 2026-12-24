@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { ShieldCheck, ShieldAlert } from "lucide-react-native";
@@ -51,7 +52,7 @@ export function DeviceGuard() {
       <Label muted size={13}>
         {enabled
           ? "Active until " +
-            new Date(value.expires!).toLocaleString() +
+            formatDate(value.expires!) +
             ". Refresh this page to see requests."
           : "Use this session to approve access to your workspace on other devices."}
       </Label>

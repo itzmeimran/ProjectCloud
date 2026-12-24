@@ -1,15 +1,19 @@
 import React from "react";
 import { View } from "react-native";
 import {
-  Check, Copy, Download, ExternalLink, EyeOff, FileArchive, FolderInput, Heart,
+  Copy, Download, Ellipsis, ExternalLink, EyeOff, FileArchive, FolderInput, Heart,
   Info,  RotateCw, Share2, Trash2, type LucideIcon,
 } from "lucide-react-native";
 import { ButtonSurface, Label, MenuItem, useColors } from "../ui";
-import { SettingsGroup, SettingsRow } from "../profile/SettingsGroup";
+import { Organize } from "./Organize";
+import { FolderStyle } from "./FileTools";
 import { nativeMedia } from "../media/native";
 import { useLocalOriginal } from "../media/useLocalOriginal";
 import type { Entry } from "./model";
 import { useFavoriteState } from "./favoriteSelection";
+import { api } from "../services/supabase";
+import { passwordStatus } from "../services/sharing";
+import { useWorkspace } from "../services/workspace";
 
 type Shortcut = {
   title: string;
@@ -38,21 +42,39 @@ export function ActionShortcuts({ items, disabled }: { items: Shortcut[]; disabl
   );
 }
 
-export function FileActions({ files, busy, navigate, download, favorite, remove, hide, rotate, select, run }: {
+export function FileActions({ files, done, busy, navigate, download, favorite, remove, hide, rotate, run }: {
+  done: () => void;
   files: Entry[];
   busy: boolean;
-  navigate: (mode: "move" | "copy" | "info" | "share" | "rename") => void;
+  navigate: (mode: "move" | "copy" | "info" | "share" | "access" | "rename") => void;
   download: (zip: boolean) => void;
   favorite: () => void;
   remove: () => void;
   hide: () => void;
   rotate?: () => void;
-  select?: () => void;
   run: (task: () => Promise<void>) => void;
 }) {
+  const [expanded, setExpanded] = React.useState(false);
+  const c = useColors();
   const first = files[0];
   const single = files.length === 1;
   const owned = files.every(file => file.shared !== "with");
+  const account = useWorkspace(s => s.mediaAccount);
+  const ids = JSON.stringify(files.filter(file => file.shared === "with").map(file => file.id));
+  const [allowed, setAllowed] = React.useState<string>();
+  React.useEffect(() => {
+    if (owned || !account) return;
+    let active = true;
+    const resources = JSON.parse(ids) as string[];
+    void Promise.all([
+      api.from("cloud_single_views").select("item_id").eq("recipient_id", account).in("item_id", resources).limit(1),
+      passwordStatus(resources),
+    ]).then(([{ data, error }, passwords]) => {
+      if (active && !error && !data.length && !passwords.length) setAllowed(ids);
+    }).catch(() => { /* Keep export actions hidden until verified. */ });
+    return () => { active = false; };
+  }, [ids, account, owned]);
+  const canExport = owned || allowed === ids;
   const folder = first.kind === "folder";
   const firstStarred = useFavoriteState(first);
   const starred = single ? firstStarred : files.every(file => file.favorite);
@@ -61,33 +83,38 @@ export function FileActions({ files, busy, navigate, download, favorite, remove,
   const external = nativeMedia && uri && /^(file|content):/.test(uri) && !uri.includes(".privateMedia/");
   const shortcuts: Shortcut[] = [];
   if (single) shortcuts.push({
-    title: owned ? "Share" : "Access", label: owned ? "Share and manage access" : "View sharing details",
-    icon: owned ? Share2 : Info, press: () => navigate("share"),
+    title: owned ? "Share" : "Access", label: owned ? "Share and manage access" : "View your permissions",
+    icon: owned ? Share2 : Info, press: () => navigate(owned ? "share" : "access"),
   });
-  shortcuts.push({ title: "Download", icon: Download, label: owned ? "Download for offline use" : "Download", press: () => download(false) });
-  if (!single || folder) shortcuts.push({ title: "Save ZIP", icon: FileArchive, press: () => download(true) });
+  if (canExport) shortcuts.push({ title: "Download", icon: Download, label: owned ? "Download for offline use" : "Download", press: () => download(false) });
+  if (canExport && (!single || folder)) shortcuts.push({ title: "Save ZIP", icon: FileArchive, press: () => download(true) });
   if (owned) {
     shortcuts.push({ title: starred ? "Favorited" : "Favorite", label: starred ? "Remove from favorites" : "Add to favorites",
       icon: Heart, filled: starred, press: favorite });
     if (single && !folder) shortcuts.push({ title: "Info", icon: Info, press: () => navigate("info") });
   }
   return (
-    <View style={{ gap: 18, paddingTop: 12, opacity: busy ? 0.6 : 1 }} pointerEvents={busy ? "none" : "auto"}>
-      <ActionShortcuts items={shortcuts} disabled={busy} />
-      {(owned || (single && !folder)) && (
-        <SettingsGroup title="Organize">
-          {owned && <SettingsRow icon={FolderInput} title="Move to folder" onPress={() => navigate("move")} />}
-          <SettingsRow icon={Copy} title={owned ? "Copy to folder" : "Save an independent copy"} onPress={() => navigate("copy")} />
-        </SettingsGroup>
+    <View style={{ opacity: busy ? 0.6 : 1 }} pointerEvents={busy ? "none" : "auto"}>
+      <View style={{ paddingVertical: 10 }}>
+        <ActionShortcuts items={shortcuts} disabled={busy} />
+      </View>
+      {owned && <Organize files={files} done={done} />}
+      {owned && <MenuItem icon={FolderInput} title="Move to folder" onPress={() => navigate("move")} />}
+      {canExport && (owned || (single && !folder)) &&
+        <MenuItem icon={Copy} title={owned ? "Copy to folder" : "Save an independent copy"} onPress={() => navigate("copy")} />}
+      {single && (owned || rotate || external) && (
+        <MenuItem title="More options" icon={Ellipsis} expanded={expanded}
+          onPress={() => setExpanded(value => !value)} />
       )}
-      {single && (rotate || external || select || (owned && folder)) && (
-        <SettingsGroup title="More options">
-          {owned && folder && <SettingsRow title="Folder information" icon={Info} onPress={() => navigate("info")} />}
-          {rotate && <SettingsRow title="Rotate photo" icon={RotateCw} onPress={rotate} />}
-          {external && <SettingsRow title="Open in another app" icon={ExternalLink}
+      {single && expanded && (
+        <View style={{ backgroundColor: c.tint, borderRadius: 14, padding: 4, marginBottom: 6 }}>
+          {owned && folder && <MenuItem title="Folder information" icon={Info} onPress={() => navigate("info")} />}
+          {rotate && <MenuItem title="Rotate photo" icon={RotateCw} onPress={rotate} />}
+          {external && <MenuItem title="Open in another app" icon={ExternalLink}
             onPress={() => run(() => nativeMedia!.openExternal(uri, first.name.split(".").pop() ?? ""))} />}
-          {select && <SettingsRow title="Select item" icon={Check} onPress={select} />}
-        </SettingsGroup>
+          {owned && folder && <FolderStyle file={first} />}
+          {owned && <Organize files={files} done={done} extras />}
+        </View>
       )}
       {owned ? <MenuItem divider danger title="Move to Trash" icon={Trash2} onPress={remove} />
         : single ? <MenuItem divider danger title="Hide from Shared" icon={EyeOff} onPress={hide} />

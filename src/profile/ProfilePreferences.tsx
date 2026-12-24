@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import {requireOptionalNativeModule} from "expo-modules-core";
 import {BackupReview} from "./BackupReview";
 import {StorageAccessFramework} from "expo-file-system/legacy";
@@ -36,7 +37,7 @@ export function ProfilePreferences({ page, navigation }: {
       if(job.status==="Failed")failed++;
       if(job.status==="Complete")last=Math.max(last,job.finishedAt??job.uploadedAt??0);
     }
-    return pending+" pending · "+failed+" failed · "+(last?"Last saved "+new Date(last).toLocaleString():"No completed backups yet");
+    return pending+" pending · "+failed+" failed · "+(last?"Last saved "+formatDate(last):"No completed backups yet");
   },[jobs]);
   const legacy = !prefs["Device media"] && folders.length > 0;
   const enabled = !!prefs["Automatic backup"];

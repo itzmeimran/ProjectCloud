@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import React from "react";
 import { View, StyleSheet } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
@@ -44,7 +45,7 @@ export function GalleryHint() {
     <View style={[layout.row, { backgroundColor: c.tint, padding: 10, borderRadius: 14 }]}>
       <View style={{ flex: 1 }}>
         <Label size={12}>
-          Pinch to resize. Hold a video to preview or a photo to select. Select two photos to compare.
+          Pinch to resize. Hold a photo or video to select it. Select two photos to compare.
         </Label>
       </View>
       <Action
@@ -83,7 +84,7 @@ export function Compare({ files, close }: { files: Entry[]; close: () => void })
               {f.name}
             </Label>
             <Label muted size={12}>
-              {formatSize(f.size)} · {new Date(f.capturedAt ?? f.modified).toLocaleString()}
+              {formatSize(f.size)} · {formatDate(f.capturedAt ?? f.modified)}
             </Label>
           </View>
         ))}

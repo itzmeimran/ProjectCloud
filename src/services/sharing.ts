@@ -6,6 +6,20 @@ export function sharedResourceFromLink(link: string) {
   const match = /^cloudspace:\/\/shared\/([^/?#]+)$/i.exec(link);
   return match && contactPattern.test(match[1]) ? match[1] : undefined;
 }
+export async function singleView(id: string, recipient: string) {
+  const { data, error } = await api.from("cloud_single_views").select("opened_at")
+    .eq("item_id", id).eq("recipient_id", recipient).maybeSingle();
+  if (error) throw Error(error.message);
+  return data ? (data.opened_at ? "used" : "available") : undefined;
+}
+
+type PasswordStatus = { item_id: string; recipient_id: string; revision: string };
+export async function passwordStatus(resources: string[]): Promise<PasswordStatus[]> {
+  const { data, error } = await api.rpc("cloud_password_status", { resources });
+  if (error) throw Error(error.message);
+  return data ?? [];
+}
+
 export async function sharedDetail(id: string) {
   const { data, error } = await api
     .rpc("cloud_shared_detail", { resource: id })
@@ -43,7 +57,15 @@ export async function sharedDetail(id: string) {
     trashed: false,
     shared: "with",
   };
+  const { data: session } = await api.auth.getSession();
+  if (!session.session) throw Error("Sign in to check access.");
+  const [once, passwords] = await Promise.all([
+    file.kind === "folder" ? undefined : singleView(id, session.session.user.id),
+    file.kind === "folder" ? [] : passwordStatus([id]),
+  ]);
   return {
+    once,
+    passwordRevision: passwords[0]?.revision,
     file,
     permission: row.permission,
     inherited: row.inherited,

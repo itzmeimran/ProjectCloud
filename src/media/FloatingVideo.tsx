@@ -1,4 +1,5 @@
 import {useSleep} from "./SleepTimer";
+import { FilePassword } from "../library/FilePassword";
 import { openMusic } from "./MusicBar";
 import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Animated, Easing, PanResponder, Platform, StyleSheet, View } from "react-native";
@@ -43,6 +44,7 @@ function ResolveVideo({ request }: { request: VideoRequest }) {
   const remote = useRemoteOriginal(local, attempt);
   const source = remote.file && playback(remote.file);
   const [stalled, setStalled] = useState(false);
+  if (remote.unlock && !stalled) return <FilePassword key={remote.unlock.sourceId} {...remote.unlock} close={() => setStalled(true)} />;
   if (!remote.file || !source || stalled) {
     const denied = !shared.pending && !shared.file;
     return <Publish error={denied || stalled || remote.failed || (!!remote.file && (!file.owner || !supportsCloudPreview) && !source)} />;

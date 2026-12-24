@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import {useReducedMotion} from "../useMotionPreference";
 import { Visits, BackupPrompt } from "./Dashboard";
 import { FileSkeleton } from "./FileSkeleton";
@@ -255,12 +256,7 @@ export function Home({
                 </Label>
                 <Label muted size={12}>
                   {type} ·{" "}
-                  {new Date(when).toLocaleString(undefined, {
-                    month: "short",
-                    day: "numeric",
-                    hour: "numeric",
-                    minute: "2-digit",
-                  })}
+                  {formatDate(when)}
                 </Label>
               </View>
               <ArrowRight size={15} color={c.muted} />

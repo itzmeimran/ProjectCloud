@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import { startOfWeekWindow, type Notice } from "./activity";
 import { withPlaybackPosition } from "../media/playbackPosition";
 import { applyBatchChanges, uploadSession, type BatchAction } from "../library/uploadProgress";
@@ -14,6 +15,7 @@ import { AppState, Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import * as LocalAuthentication from "expo-local-authentication";
 import { api, checked } from "./supabase";
+import { passwordStatus } from "./sharing";
 import { useOffline, watchConnection } from "./connection";
 import type { BackgroundTransfers } from "./libraryQueue";
 import type { RecoveryMatch } from "../library/uploadRecovery";
@@ -631,6 +633,15 @@ export const workspace: WorkspaceService = {
       const wifi = !!useWorkspace.getState().prefs["Wi-Fi only"];
       if (direction === "Download") {
         const plan = await downloadPlan(files, library.downloadChildren);
+        const shared = plan.files.filter(({ file }) => file.shared === "with").map(({ file }) => file.id);
+        for (let start = 0; start < shared.length; start += 100) {
+          const { data, error } = await api.from("cloud_single_views").select("item_id")
+            .eq("recipient_id", account).in("item_id", shared.slice(start, start + 100)).limit(1);
+          if (error) throw Error(error.message);
+          if (data.length) throw Error("View-once files can’t be downloaded.");
+          if ((await passwordStatus(shared.slice(start, start + 100))).length)
+            throw Error("Password-protected files can’t be downloaded.");
+        }
         if (owner !== account || generation !== ticket) throw Error("Account changed.");
         if(sync){
           const {nativeMedia}=await import("../media/native");
@@ -805,7 +816,7 @@ async function verifyAccount(ticket: number) {
       if(ticket!==validation)return;
       if(request.data?.code){
         clear();
-        useWorkspace.setState({ready:false,failure:"Approve code "+request.data.code+" in Connected devices on your trusted device, then tap Retry. Protection expires "+new Date(request.data.expires).toLocaleString()+"."});
+        useWorkspace.setState({ready:false,failure:"Approve code "+request.data.code+" in Connected devices on your trusted device, then tap Retry. Protection expires "+formatDate(request.data.expires)+"."});
         return;
       }
       await auth.logout();

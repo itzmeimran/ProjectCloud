@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import React, { useState } from "react";
 import { View } from "react-native";
 import { ChevronDown, ChevronUp, Copy, Ellipsis, Trash2 } from "lucide-react-native";
@@ -100,7 +101,7 @@ export function StorageFileRow({ file, open, actions }: {
         </View>
         <View style={{ flex: 1, gap: 3 }}>
           <Label strong size={14} lines={1}>{file.name}</Label>
-          <Label muted size={12}>{formatSize(file.size)} · {fileType(file)} · {new Date(file.modified).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</Label>
+          <Label muted size={12}>{formatSize(file.size)} · {fileType(file)} · {formatDate(file.modified)}</Label>
         </View>
       </ButtonSurface>
       <Action plain iconOnly icon={Ellipsis} title={"Actions for " + file.name} onPress={() => actions(file)} />

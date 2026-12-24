@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import { useConfirmation } from "../ConfirmationSheet";
 import React, { useState } from "react";
 import { ActivityIndicator, TextInput, FlatList, StyleSheet, AppState, View } from "react-native";
@@ -15,7 +16,7 @@ import { ProfilePageFrame } from "./ProfilePage";
 
 function trashDetail(item: Entry) {
   const { deadline, label } = trashRetention(item, Date.now());
-  return deadline === undefined ? label : "Deletion date: " + new Date(deadline).toLocaleDateString();
+  return deadline === undefined ? label : "Deletion date: " + formatDate(deadline);
 }
 
 export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">) {

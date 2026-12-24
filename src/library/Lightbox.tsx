@@ -3,14 +3,14 @@ import { MediaOverlay, MediaVisibility } from "../media/MediaChrome";
 import { useConfirmation } from "../ConfirmationSheet";
 import { supportsCloudPreview } from "../media/useRemoteOriginal";
 import { GalleryThumbnail } from "../media/GalleryThumbnail";
-import { ImageStage } from "../media/ImageStage";
+import { ImageStage, PhotoProgress } from "../media/ImageStage";
 import { MediaSlide } from "../media/MediaPager";
 import { manage } from "../services/library";
 import React, { useState } from "react";
-import { ActivityIndicator, View, Text } from "react-native";
+import { View, Text } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  RotateCcw,
+  RotateCcw, Info,
   Download,
   Share2,
   Trash2,
@@ -27,6 +27,7 @@ export function Lightbox({
   photos,
   navigation,
   sourceFailed,
+  waiting,
   retrySource,
   dismiss,
   menu,
@@ -36,6 +37,7 @@ export function Lightbox({
   photos: Entry[];
   navigation: Props<"Preview">["navigation"];
   sourceFailed: boolean;
+  waiting: boolean;
   retrySource: () => void;
   dismiss: () => void;
   menu: "share" | "actions" | "info" | null;
@@ -48,6 +50,15 @@ export function Lightbox({
   const turns = rotation.id === file.id ? rotation.turns : 0;
   const toggle = () => setVisible((v) => !v);
   const insets = useSafeAreaInsets();
+  if (waiting) {
+    return (
+      <View style={{ flex: 1, backgroundColor: "#090a0c" }}>
+        <MediaSlide loading>
+          <View style={{ flex: 1, justifyContent: "center" }}><PhotoProgress /></View>
+        </MediaSlide>
+      </View>
+    );
+  }
   const source = picture(file);
   const cloudPhoto = !!file.owner && !file.trashed && !file.deletionPending;
   const index = photos.findIndex((p) => p.id === file.id);
@@ -57,7 +68,7 @@ export function Lightbox({
   const ids = [file.id];
   return (
     <View style={{ flex: 1, backgroundColor: "#090a0c" }}>
-      <MediaSlide>
+      <MediaSlide loading={!source && cloudPhoto && supportsCloudPreview && !sourceFailed && file.shared === "with"}>
         {source ? (
           <ImageStage
             key={JSON.stringify([file.id, source, 0])}
@@ -80,7 +91,7 @@ export function Lightbox({
             {cloudPhoto && supportsCloudPreview && account && !sourceFailed ? (
               <>
                 <GalleryThumbnail owner={account} file={file} edge={512} square contain icon={null} />
-                <ActivityIndicator style={{ position: "absolute", alignSelf: "center" }} accessibilityLabel="Loading photo" size="large" color="white" />
+                <View style={{ position: "absolute", alignSelf: "center" }}><PhotoProgress /></View>
               </>
             ) : (
               <View style={{ alignItems: "center", gap: 12, paddingHorizontal: 20 }}>
@@ -114,7 +125,7 @@ export function Lightbox({
               { justifyContent: "space-around", paddingBottom: 4 },
             ]}
           >
-            <Action
+            {!file.singleViewConfirmed && !file.passwordRevision && <Action
               overlay
               plain
               iconOnly
@@ -126,15 +137,16 @@ export function Lightbox({
                   .then(queue)
                   .catch(report)
               }
-            />
+            />}
             <Action
               overlay
               plain
               iconOnly
-              title="Share"
-              icon={Share2}
+              title={file.shared === "with" ? "Sharing details" : "Share"}
+              icon={file.shared === "with" ? Info : Share2}
               onPress={() => open("share")}
             />
+            {file.shared !== "with" && <>
             <Action
               overlay
               plain
@@ -163,6 +175,7 @@ export function Lightbox({
                 )
               }
             />
+            </>}
           </View>}
         </View>
       </MediaOverlay>

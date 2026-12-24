@@ -1,3 +1,4 @@
+import { formatDate } from "../dates";
 import {DeviceGuard} from "./DeviceGuard";
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, AppState, Platform, View } from "react-native";
@@ -20,9 +21,6 @@ type DeviceSession = {
   ended?: boolean;
 };
 
-const date = new Intl.DateTimeFormat(undefined, {
-  day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit",
-});
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 function DeviceCard({ session }: { session: DeviceSession }) {
@@ -48,8 +46,8 @@ function DeviceCard({ session }: { session: DeviceSession }) {
           </View>}
         </View>
         {android && <Label muted size={13}>Android {android.Release}</Label>}
-        <Label muted size={13}>Signed in {(history ? time : date).format(Date.parse(session.signed_in_at))}</Label>
-        {!current && session.last_refresh && <Label muted size={13}>Last refresh {date.format(Date.parse(session.last_refresh))}</Label>}
+        <Label muted size={13}>Signed in {history ? time.format(Date.parse(session.signed_in_at)) : formatDate(session.signed_in_at)}</Label>
+        {!current && session.last_refresh && <Label muted size={13}>Last refresh {formatDate(Date.parse(session.last_refresh))}</Label>}
       </View>
     </View>
   );
@@ -58,9 +56,7 @@ function DeviceCard({ session }: { session: DeviceSession }) {
 function LoginTimeline({ rows }: { rows: DeviceSession[] }) {
   const groups = new Map<string, DeviceSession[]>();
   for (const row of rows) {
-    const label = new Date(row.signed_in_at).toLocaleDateString(undefined, {
-      weekday: "short", month: "short", day: "numeric", year: "numeric",
-    });
+    const label = formatDate(row.signed_in_at);
     const group = groups.get(label);
     if (group) group.push(row);
     else groups.set(label, [row]);

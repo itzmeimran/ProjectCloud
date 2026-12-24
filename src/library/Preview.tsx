@@ -1,3 +1,5 @@
+import { formatDate } from "../dates";
+import { FilePassword } from "./FilePassword";
 import {VideoEvents,VideoExtras} from "../media/VideoExtras";
 import type {Cue} from "../media/cues";
 import { Slideshow } from "../media/Slideshow";
@@ -60,11 +62,14 @@ export function Preview({ route, navigation }: Props<"Preview">) {
   const attempt = reload.id === route.params.id ? reload.attempt : 0;
   const video = useFullscreenVideo(selected);
   const shared = useSharedPreview(selected?.kind === "video" ? undefined : selected, attempt);
-  const { file: resolved, pending: sourcePending, failed: sourceFailed, discard } = useRemoteOriginal(
+  const { file: resolved, pending: sourcePending, failed: sourceFailed, discard, unlock } = useRemoteOriginal(
     useLocalOriginal(shared.file),
     attempt,
   );
-  const f = selected?.kind === "video" ? selected : resolved;
+  // Keep the pager mounted across access checks. Only the resolved photo can
+  // supply pixels or actions, including while a password source is starting.
+  const waitingForPhoto = selected?.kind === "image" && !resolved && (shared.pending || sourcePending);
+  const f = selected?.kind === "video" || waitingForPhoto ? selected : resolved;
   const retrySource = () => {
     discard();
     setReload({ id: route.params.id, attempt: attempt + 1 });
@@ -90,6 +95,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     });
   }, [document, filename, navigation]);
 
+  if (unlock) return <FilePassword key={unlock.sourceId} {...unlock} close={navigation.goBack} />;
   if (!f && route.params.kind === "video")
     return (
       <VideoMessage
@@ -139,7 +145,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
       <MediaChrome>
         <StatusBar hidden />
         <MediaMetadataProvider id={f.id}>
-          <MediaPager details={() => setMenu("info")} dismiss={navigation.goBack} items={items} index={index} select={next => {
+          <MediaPager details={() => { if (!waitingForPhoto) setMenu("info"); }} dismiss={navigation.goBack} items={items} index={index} select={next => {
             setSubs(undefined);
             setQueue(ids=>ids.filter(id=>id!==next.id));
             useWorkspace.setState({ preview: next });
@@ -151,7 +157,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
               <>
                 {f.kind === "image" ? (
                   <View style={{ flex: 1 }} onTouchStart={slideshow ? () => setSlideshow(false) : undefined}>
-                    <Lightbox file={f} photos={items} navigation={navigation} sourceFailed={sourceFailed}
+                    <Lightbox file={f} photos={items} navigation={navigation} sourceFailed={sourceFailed} waiting={waitingForPhoto}
                       retrySource={retrySource} dismiss={pager.requestClose} menu={menu} open={setMenu} />
                   </View>
                 ) : (
@@ -173,13 +179,13 @@ export function Preview({ route, navigation }: Props<"Preview">) {
                 <MediaOverlay>
                   <SafeAreaView edges={["top", "left", "right"]} style={styles.mediaHeader}>
                     <MediaHeader name={f.name} close={pager.requestClose}
-                      options={f.kind === "image"
+                      options={waitingForPhoto ? undefined : f.kind === "image"
                         ? <Slideshow files={items} index={index} go={pager.go} playing={slideshow}
                             play={setSlideshow} blocked={!!menu || sourceFailed} />
                         : video.player && !video.failed ? <PlaybackOptions key={f.id} player={video.player} extras={close=><VideoExtras player={video.player!} files={items} index={index} queue={pending} setQueue={setQueue} captions={cues} setCaptions={value=>setSubs({id:f.id,cues:value})} close={close}/>} lockTouches={()=>setTouchLock(f.id)} /> : undefined}
                       minimize={video.player && !video.failed && selected
                         ? () => minimizeVideo(selected, items, navigation.goBack) : undefined}
-                      more={f.previewOnly || (f.kind === "video" && f.shared === "with" && !video.player) ? undefined : () => setMenu("actions")} />
+                      more={waitingForPhoto || f.previewOnly || (f.kind === "video" && f.shared === "with" && !video.player) ? undefined : () => setMenu("actions")} />
                   </SafeAreaView>
                 </MediaOverlay>
               </>
@@ -198,7 +204,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     return (
       <SafeAreaView edges={["bottom", "left", "right"]} style={[styles.reader, { backgroundColor: c.card }]}>
         {inAppPdf ? (
-          <PdfPreview key={f.id} uri={f.uri} onDownload={download} retrySource={retrySource}
+          <PdfPreview key={f.id} uri={f.uri} onDownload={f.singleViewConfirmed || f.passwordRevision ? undefined : download} retrySource={retrySource}
             pending={sourcePending} />
         ) : (
           <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={styles.documentContent}>
@@ -236,7 +242,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
           {f.name}
         </Label>
         <Label muted>
-          {formatSize(f.size)} · {new Date(f.modified).toLocaleDateString()}
+          {formatSize(f.size)} · {formatDate(f.modified)}
         </Label>
         {f.kind === "audio" ? (
           <LocalPlayer key={f.id} file={f} />

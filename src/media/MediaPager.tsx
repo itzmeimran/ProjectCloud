@@ -1,7 +1,7 @@
 import { ZoomProgress } from "./MediaChrome";
 import { useThumbnailZoom } from "./ThumbnailZoom";
 import React, { useLayoutEffect, useMemo, useState } from "react";
-import { Animated, Easing, PanResponder, Platform, StyleSheet, View } from "react-native";
+import { Animated, Easing, Image, PanResponder, Platform, StyleSheet, View } from "react-native";
 import { Image as ImageIcon, Play } from "lucide-react-native";
 import { picture } from "../library/media";
 import type { Entry } from "../library/model";
@@ -9,13 +9,39 @@ import { useWorkspace } from "../services/workspace";
 import { useReducedMotion } from "../useMotionPreference";
 import { GalleryThumbnail } from "./GalleryThumbnail";
 import { ImageStage } from "./ImageStage";
+import { useLocalOriginal } from "./useLocalOriginal";
+import { useRemoteOriginal } from "./useRemoteOriginal";
+import { useSharedPreview } from "./useSharedPreview";
 import { pageSlots, shouldDismiss, shouldShowDetails, swipeStep, verticalGesture, type VideoLevel } from "./paging";
+
+function SharedNeighbor({ file, account, icon }: { file: Entry; account: string; icon: React.ReactElement }) {
+  const preview = useSharedPreview(file);
+  return preview.file && !preview.file.passwordRevision
+    ? <GalleryThumbnail file={preview.file} owner={account} square contain edge={512} icon={icon} />
+    : icon;
+}
+
+function OwnedNeighbor({ file, account }: { file: Entry; account: string }) {
+  // Unmounting hands the same private URI to the active slide via recentPhotoSources.
+  const { file: original } = useRemoteOriginal(useLocalOriginal(file));
+  const [failed, setFailed] = useState(false);
+  const source = original && picture(original);
+  return <>
+    <GalleryThumbnail file={file} owner={account} square contain edge={512} icon={null} />
+    {source && !failed && <Image source={source} fadeDuration={0} resizeMethod="resize"
+      resizeMode="contain" style={StyleSheet.absoluteFill} onError={() => setFailed(true)} />}
+  </>;
+}
 
 function Neighbor({ file }: { file: Entry }) {
   const account = useWorkspace(s => s.mediaAccount);
   const Icon = file.kind === "video" ? Play : ImageIcon;
   const icon = <Icon size={34} color="#ffffffaa" />;
-  if (file.shared === "with") return icon;
+  if (!account || file.passwordRevision || file.singleViewConfirmed) return icon;
+  if (file.shared === "with") return file.kind === "image"
+    ? <SharedNeighbor file={file} account={account} icon={icon} /> : icon;
+  if (file.kind === "image" && file.owner === account && !file.trashed && !file.deletionPending)
+    return <OwnedNeighbor file={file} account={account} />;
   return account && file.owner === account
     ? <GalleryThumbnail file={file} owner={account} square contain edge={512} icon={icon} allowVideoGeneration={false} />
     : icon;
@@ -28,23 +54,27 @@ export const ProtectMediaTouch = React.createContext<() => void>(() => {});
 type Page = { slot: number; active: boolean; file: Entry };
 const SlideContext = React.createContext<{ offset: Animated.Value; width: number; pages: Page[] } | null>(null);
 
-function SlidePage({ page, children }: React.PropsWithChildren<{ page: Page }>) {
+function SlidePage({ page, loading, children }: React.PropsWithChildren<{ page: Page; loading: boolean }>) {
   const { file, active } = page;
+  const [wasNeighbor, setWasNeighbor] = useState(!active);
+  if (!active && !wasNeighbor) setWasNeighbor(true);
+  const keepPreview = loading && wasNeighbor && file.shared === "with";
   const photo = !active && file.kind === "image" && file.shared !== "with" && picture(file);
   return (
     <View pointerEvents={active ? "auto" : "none"} accessibilityElementsHidden={!active}
       importantForAccessibility={active ? "auto" : "no-hide-descendants"}
       style={styles.page}>
-      {active ? children : photo ? (
+      {active && !keepPreview ? children : photo ? (
         <ImageStage key={JSON.stringify([file.id, photo, 0])} source={photo} name={file.name} />
       ) : (
         <View style={styles.side}><Neighbor file={file} /></View>
       )}
+      {active && keepPreview && <View style={StyleSheet.absoluteFill}>{children}</View>}
     </View>
   );
 }
 
-export function MediaSlide({ children }: React.PropsWithChildren) {
+export function MediaSlide({ children, loading = false }: React.PropsWithChildren<{ loading?: boolean }>) {
   const slide = React.useContext(SlideContext);
   if (!slide) return <>{children}</>;
   const { pages, width, offset } = slide;
@@ -55,7 +85,7 @@ export function MediaSlide({ children }: React.PropsWithChildren) {
       left: pages[0].slot * width, width: pages.length * width,
     } : StyleSheet.absoluteFill, { transform: [{ translateX: offset }] }]}>
       {pages.map(page => (
-        <SlidePage key={page.slot + ":" + page.file.id} page={page}>
+        <SlidePage key={page.slot + ":" + page.file.id} page={page} loading={loading}>
           {children}
         </SlidePage>
       ))}

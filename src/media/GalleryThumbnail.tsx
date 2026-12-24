@@ -101,7 +101,8 @@ export function GalleryThumbnail({
           return await engine.fetchThumbnail(owner, file.id, wifi);
         } catch (error) {
           if (!active || useMediaAccount.getState() !== owner) throw error;
-          if (kind === "image" && remote) {
+          // A speculative thumbnail must never open a recipient's original.
+          if (kind === "image" && remote && file.shared !== "with") {
             const original = engine.issueSource(owner, file.id, "image", wifi);
             try {
               return await engine.thumbnail(owner, original, "image", edge);
@@ -138,7 +139,7 @@ export function GalleryThumbnail({
       active = false;
       lease.release();
     };
-  }, [source, uploadedSource, upload?.thumbnailVersion, kind, owner, file.id, key, edge, remote, canCreateVideoThumbnail, wifi, retain, retry]);
+  }, [source, uploadedSource, upload?.thumbnailVersion, kind, owner, file.id, file.shared, key, edge, remote, canCreateVideoThumbnail, wifi, retain, retry]);
   const image =
     cached ? { uri: cached } : loaded?.key === key
       ? { uri: loaded.uri }
@@ -150,7 +151,7 @@ export function GalleryThumbnail({
     <>
       <Image
         source={image}
-        fadeDuration={retain ? 0 : undefined}
+        fadeDuration={retain || contain ? 0 : undefined}
         onError={() => {
           // Android can reclaim a temporary file before its normal expiry.
           if (!retain || retry === key || (!cached && loaded?.key !== key)) {

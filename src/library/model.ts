@@ -1,6 +1,8 @@
 export type Kind =
   "folder" | "document" | "image" | "video" | "audio" | "other";
 export interface Entry {
+  singleViewConfirmed?: boolean;
+  passwordRevision?: string;
   previewOnly?: boolean;
   backupVersion?: string;
   deletionPending?: boolean;

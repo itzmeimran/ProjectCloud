@@ -10,7 +10,7 @@ import { observeVault } from "./src/media/vault";
 import React, { useCallback, useEffect, useState } from "react";
 import { requestInitialPermissions } from "./src/services/devicePermissions";
 import { contactPattern,sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
-import { AppState, Linking, StatusBar, StyleSheet, View } from "react-native";
+import { Alert, AppState, Linking, StatusBar, StyleSheet, View } from "react-native";
 import { useFonts } from "expo-font";
 import { fontAssets, fonts as typography } from "./src/fonts";
 import * as Network from "expo-network";
@@ -179,8 +179,24 @@ function Shell() {
   useEffect(() => {
     if (offline || !pendingLink || !signed || locked || showingSplash || !mediaAccount || !nav.isReady()) return;
     let active = true;
-    sharedDetail(pendingLink).then(({file}) => {
+    sharedDetail(pendingLink).then(({file, once}) => {
       if (!active || useWorkspace.getState().mediaAccount !== mediaAccount) return;
+      if (once === "used") throw Error("This file has already been viewed.");
+      if (once) {
+        Alert.alert("View once", "Opening this file uses your only view. You can’t reopen it after closing.", [
+          { text: "Cancel", style: "cancel" },
+          { text: "Open once", onPress: () => {
+            const current = useWorkspace.getState();
+            if (current.locked || current.mediaAccount !== mediaAccount || !current.signedIn) return;
+            const confirmed = { ...file, singleViewConfirmed: true };
+            openMusic(confirmed);
+            if (file.kind === "audio") return;
+            useWorkspace.setState({preview:confirmed,mediaNeighbors:[confirmed]});
+            nav.navigate("Preview",{id:file.id,kind:file.kind});
+          } },
+        ]);
+        return;
+      }
       if (file.kind === "folder") nav.navigate("Workspace",{tab:"Shared",folder:file.id});
       else {
         openMusic(file);

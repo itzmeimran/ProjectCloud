@@ -1,11 +1,11 @@
 import {requireOptionalNativeModule} from "expo-modules-core";
-import {monthRange} from "./organizationRules";
+import { months } from "../dates";
 import {nativeMedia} from "../media/native";
 import {readAsStringAsync} from "expo-file-system/legacy";
 import React, { useState, useEffect } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
-import { Calendar, Images, HardDrive, Bookmark, Search, MapPin, X, Video } from "lucide-react-native";
-import { Action, Label, layout, Sheet, report, useColors } from "../ui";
+import { Calendar, Images, HardDrive, Bookmark, Search, MapPin, X, Video, ChevronLeft, ChevronRight } from "lucide-react-native";
+import { Action, ButtonSurface, Label, layout, Sheet, report, useColors } from "../ui";
 import { personalize, useWorkspace } from "../services/workspace";
 import { photoLocation } from "../services/libraryQueue";
 import { useLibraryRevision, visitedEntries } from "../services/library";
@@ -183,7 +183,7 @@ export function SearchTools({
     return ()=>{clearTimeout(timer); controller.abort();};
   },[owner,term,tags,revision]);
   const [inside,scan]=useState(false);
-  const [month,pick]=useState<string>();
+  const [year, setYear] = useState<number>();
   const c=useColors();
   const [places, show] = useState(false);
   const item = { term: term.trim(), criteria };
@@ -225,7 +225,8 @@ export function SearchTools({
           outline={min !== "10"}
           onPress={() => update({ ...criteria, min: min === "10" ? "" : "10" })}
         />
-        <Action small outline icon={Calendar} title="Month and year" onPress={()=>pick("")}/>
+        <Action small outline icon={Calendar} title="Month and year"
+          onPress={() => setYear(new Date(criteria.from ?? Date.now()).getFullYear())} />
         {!!nativeMedia && !!term.trim() && <Action small outline icon={Search} title="Inside files" onPress={()=>scan(true)}/>}
         <Action small outline icon={MapPin} title="Photo locations" onPress={() => show(true)} />
         <Action
@@ -285,9 +286,27 @@ export function SearchTools({
           ))}
         </View>
       )}
-      {month!==undefined&&<Sheet title="Modified month" close={()=>pick(undefined)}>
-        <TextInput autoFocus style={{padding:12,color:c.ink,backgroundColor:c.tint}} placeholderTextColor={c.muted} placeholder="YYYY-MM" value={month} onChangeText={pick}/>
-        <Action icon={Calendar} primary title="Apply month" disabled={!monthRange(month)} onPress={()=>{update({...criteria,...monthRange(month)});pick(undefined)}}/>
+      {year !== undefined && <Sheet title="Modified month" close={() => setYear(undefined)}>
+        <View style={[layout.row, { justifyContent: "space-between" }]}>
+          <Action iconOnly plain icon={ChevronLeft} title="Previous year" disabled={year <= 1900} onPress={() => setYear(year - 1)} />
+          <Label strong>{year}</Label>
+          <Action iconOnly plain icon={ChevronRight} title="Next year" disabled={year >= 9999} onPress={() => setYear(year + 1)} />
+        </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+          {months.map((name, index) => {
+            const from = new Date(year, index, 1).getTime();
+            const to = new Date(year, index + 1, 0).getTime();
+            const selected = criteria.from === from && criteria.to === to;
+            return <ButtonSurface key={name} accessibilityRole="button" accessibilityLabel={name + " " + year}
+              accessibilityState={{ selected }} onPress={() => {
+                update({ ...criteria, from, to, range: 0 });
+                setYear(undefined);
+              }} style={{ width: "33.33%", minHeight: 48, justifyContent: "center", borderRadius: 12,
+                backgroundColor: selected ? c.tint : "transparent" }}>
+              <Label center strong={selected}>{name}</Label>
+            </ButtonSurface>;
+          })}
+        </View>
       </Sheet>}
       {!!term.trim()&&tagMatches.filter(file=>file.owner===owner&&(!file.parent||!guards?.includes(file.parent))).map(file=><Action key={file.id} small plain icon={Bookmark} title={"Tag · "+file.name} onPress={()=>open(file)}/>)}
       {inside&&<TextSearch term={term.trim()} open={open} close={()=>scan(false)}/>}
