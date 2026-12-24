@@ -12,7 +12,8 @@ import java.net.URL
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
-private const val ROOT = "https://apk.myfitdesk.app/project-cloud/stable"
+private const val FEED = "https://eoneamhdbajbgvetxdav.supabase.co/rest/v1/rpc/cloud_android_latest"
+private const val PUBLIC_KEY = "sb_publishable_IHUmoI0nzAJMohXeug5a0w__kEKhWq2"
 private const val LIMIT = 200 * 1024 * 1024
 
 @Suppress("DEPRECATION")
@@ -32,8 +33,9 @@ private fun ByteArray.sha256() = MessageDigest.getInstance("SHA-256").digest(thi
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
 private fun <T> get(path: String, read: (InputStream) -> T): T {
-    val connection = URL("$ROOT/$path").openConnection() as HttpsURLConnection
+    val connection = URL(path).openConnection() as HttpsURLConnection
     try {
+        if (path == FEED) connection.setRequestProperty("apikey", PUBLIC_KEY)
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         connection.connectTimeout = 12_000
@@ -51,13 +53,15 @@ internal data class Release(val version: String, val code: Int, val bytes: Int,
     private val filename = "ProjectCloud_v$version.apk"
     fun file(context: Context) = File(context.cacheDir, "app-updates/$code-$digest.apk")
 
-    fun download(context: Context, cancelled: () -> Boolean, progress: (Int) -> Unit) {
+    fun download(context: Context, url: String, cancelled: () -> Boolean, progress: (Int) -> Unit) {
+        val expected = "https://s3.eu-central-003.backblazeb2.com/project-cloud-apk/project-cloud/stable/$code/$digest/$filename"
+        check(url.substringBefore('?') == expected && url.length <= 8192 && '#' !in url)
         val apk = file(context)
         if (apk.exists() && runCatching { verify(context) }.isSuccess) return
         apk.parentFile!!.mkdirs()
         val temp = File.createTempFile("pending", ".part", apk.parentFile)
         try {
-            get("$code/$filename") { stream ->
+            get(url) { stream ->
                 temp.outputStream().use { output ->
                     val buffer = ByteArray(65536)
                     var total = 0
@@ -112,7 +116,7 @@ internal data class Release(val version: String, val code: Int, val bytes: Int,
             context.packageManager.getPackageInfo(context.packageName, flags)
 
         fun latest(context: Context): Release? {
-            val json = get("latest.json") { input ->
+            val json = get(FEED) { input ->
                 val data = ByteArrayOutputStream()
                 val buffer = ByteArray(4096)
                 while (true) {
@@ -125,7 +129,7 @@ internal data class Release(val version: String, val code: Int, val bytes: Int,
             }
             check(json.getInt("schema") == 1 && json.getString("package") == context.packageName)
             val code = json.getLong("versionCode")
-            check(code in 1..2100000000L)
+            check(code in 0..2100000000L)
             val current = installed(context)
             if (code <= current.code()) return null
             val bytes = json.getLong("bytes")

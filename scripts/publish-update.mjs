@@ -6,9 +6,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, basename, dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const origin = "https://apk.myfitdesk.app";
+const api = "https://eoneamhdbajbgvetxdav.supabase.co/rest/v1/rpc/cloud_android_release";
+const apikey = "sb_publishable_IHUmoI0nzAJMohXeug5a0w__kEKhWq2";
 const prefix = "project-cloud/stable";
-const pointer = prefix + "/latest.json";
+
 const sha256 = data => createHash("sha256").update(data).digest("hex");
 const env = key => {
   assert(process.env[key], "Missing " + key);
@@ -18,9 +19,9 @@ const json = file => JSON.parse(readFileSync(file, "utf8"));
 
 export function manifest(config, badging, verification, data, notes) {
   const apk = badging.match(/^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'/m);
-  assert(apk && apk[1] === "app.projectcloud.mobile" && apk[1] === config.android.package, "Wrong application ID");
-  assert(Number(apk[2]) === config.android.versionCode && Number(apk[2]) > 0 && Number(apk[2]) <= 2100000000, "Invalid version code");
-  assert(apk[3] === config.version && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(apk[3]), "Invalid version");
+  assert(apk && apk[1] === "app.projectcloud.mobile" && (!config || apk[1] === config.android.package), "Wrong application ID");
+  assert((!config || Number(apk[2]) === config.android.versionCode) && Number(apk[2]) > 0 && Number(apk[2]) <= 2100000000, "Invalid version code");
+  assert((!config || apk[3] === config.version) && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(apk[3]), "Invalid version");
   assert(/^native-code: 'arm64-v8a'\s*$/m.test(badging), "Expected ARM64 only");
   assert(!badging.includes("application-debuggable") && badging.includes("android.permission.REQUEST_INSTALL_PACKAGES"), "Expected updater-enabled release build");
   const minSdk = Number(badging.match(/^sdkVersion:'(\d+)'/m)?.[1]);
@@ -37,77 +38,100 @@ export function manifest(config, badging, verification, data, notes) {
   return release;
 }
 
-export async function publish(release, data, storage) {
-  const previous = await storage.readPointer();
-  if (previous) {
-    assert(previous.schema === 1 && previous.package === release.package, "Unexpected current manifest");
-    assert(previous.certificate === release.certificate, "Signing certificate changed");
-    assert(Number.isSafeInteger(previous.versionCode) && previous.versionCode < release.versionCode, "Increase versionCode before publishing");
-  }
-  assert.equal(sha256(data), release.sha256);
-  const key = prefix + "/" + release.versionCode + "/ProjectCloud_v" + release.version + ".apk";
-  await storage.put(key, data, "application/vnd.android.package-archive", "public,max-age=31536000,immutable");
-  assert.equal(await storage.publicHash(key), release.sha256, "Public APK does not match the signed file");
-  const body = Buffer.from(JSON.stringify(release));
-  await storage.put(pointer, body, "application/json", "no-store,max-age=0");
-  assert.equal(await storage.publicHash(pointer), sha256(body), "Feed published but public copy differs. Check CDN caching.");
-  return origin + "/" + key;
+
+export function objectKey(release) {
+  return prefix + "/" + release.versionCode + "/" + release.sha256 + "/ProjectCloud_v" + release.version + ".apk";
 }
 
-function r2() {
-  assert.equal(env("APK_PUBLIC_BASE_URL").replace(/\/$/, ""), origin);
-  const account = env("R2_ACCOUNT_ID");
-  assert(/^[a-f0-9]{32}$/.test(account));
-  const bucket = env("R2_BUCKET_NAME");
-  const endpoint = "https://" + account + ".r2.cloudflarestorage.com";
-  const aws = (args, input) => execFileSync("aws", [...args, "--endpoint-url", endpoint, "--region", "auto"], {input, encoding: "utf8"});
-  const uri = key => "s3://" + bucket + "/" + key;
+export async function publish(release, data, storage, stageOnly = false) {
+  assert.equal(sha256(data), release.sha256);
+  const payload = { ...release, origin: storage.origin };
+  await storage.registry("check", payload);
+  const key = objectKey(release);
+  await storage.put(key, data);
+  assert.equal(await storage.downloadHash(key, data.length), release.sha256, "Stored APK does not match the signed file");
+  if (!stageOnly) await storage.registry("publish", payload);
+  return payload;
+}
+
+export function b2Origin(bucket, endpoint) {
+  assert(/^[a-z0-9][a-z0-9-]{4,61}[a-z0-9]$/.test(bucket), "Invalid B2 bucket");
+  const match = endpoint.match(/^(?:https:\/\/)?(s3\.([a-z0-9-]+)\.backblazeb2\.com)\/?$/);
+  assert(match, "Invalid B2 S3 endpoint");
+  return { origin: "https://" + bucket + "." + match[1], endpoint: "https://" + match[1], region: match[2] };
+}
+
+function b2() {
+  const bucket = process.env.APK_B2_BUCKET || "project-cloud-apk";
+  const { origin, endpoint, region } = b2Origin(bucket, process.env.APK_B2_ENDPOINT || "s3.eu-central-003.backblazeb2.com");
+  assert.equal(origin, "https://project-cloud-apk.s3.eu-central-003.backblazeb2.com");
+  const token = env("APK_PUBLISH_TOKEN");
+  const keyId = env("APK_B2_KEY_ID");
+  const secret = env("APK_B2_KEY");
+  function transfer(args, options) {
+    try {
+      return execFileSync("aws", ["s3", "cp", ...args, "--only-show-errors",
+        "--endpoint-url", endpoint, "--region", region], {
+        ...options, timeout: 300000, windowsHide: true,
+        env: { ...process.env, AWS_ACCESS_KEY_ID: keyId, AWS_SECRET_ACCESS_KEY: secret,
+          AWS_SESSION_TOKEN: "", AWS_REQUEST_CHECKSUM_CALCULATION: "when_required",
+          AWS_RESPONSE_CHECKSUM_VALIDATION: "when_required" },
+      });
+    } catch { throw Error("B2 transfer failed. Check bucket, region and application key permissions."); }
+  }
   return {
-    readPointer() {
-      // A failed authenticated read must never be mistaken for first publication.
-      const objects = JSON.parse(aws(["s3api", "list-objects-v2", "--bucket", bucket, "--prefix", pointer, "--output", "json"]));
-      if (!objects.Contents?.some(item => item.Key === pointer)) return null;
-      return JSON.parse(aws(["s3", "cp", uri(pointer), "-", "--only-show-errors"]));
+    origin,
+    async registry(op, payload) {
+      const headers = { apikey, "Content-Type": "application/json" };
+      if (process.env.APK_ADMIN_JWT) headers.Authorization = "Bearer " + process.env.APK_ADMIN_JWT;
+      const response = await fetch(api, {
+        method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({ op, secret: token, payload }),
+      });
+      assert(response.ok, "Release registry denied " + op + ". Check the publisher, certificate and version code.");
+      const saved = await response.json();
+      assert(saved?.sha256 === payload.sha256 && saved.versionCode === payload.versionCode);
     },
-    put(key, data, type, cache) {
-      aws(["s3", "cp", "-", uri(key), "--content-type", type, "--cache-control", cache, "--only-show-errors"], data);
+    put(key, data) {
+      transfer(["-", "s3://" + bucket + "/" + key, "--content-type", "application/vnd.android.package-archive",
+        "--cache-control", "private,no-store"], {input: data});
     },
-    async publicHash(key) {
-      for (let attempt = 1; ; attempt++) {
-        try {
-          const response = await fetch(origin + "/" + key, { redirect: "error", signal: AbortSignal.timeout(120000) });
-          assert.equal(response.status, 200, "Public download failed for " + key);
-          const hash = createHash("sha256");
-          for await (const chunk of response.body) hash.update(chunk);
-          return hash.digest("hex");
-        } catch (error) {
-          if (attempt >= 4) throw error;
-          await new Promise(resolve => setTimeout(resolve, attempt * 2000));
-        }
-      }
+    downloadHash(key, bytes) {
+      return sha256(transfer(["s3://" + bucket + "/" + key, "-"], {maxBuffer: bytes + 65536}));
     },
   };
 }
 
 async function main() {
-  const config = json("app.json").expo;
-  const lock = json("package-lock.json");
-  for (const pkg of [json("package.json"), lock, lock.packages[""]]) assert.equal(pkg.version, config.version);
+  const stage = process.argv[3] === "--admin-stage";
   const file = resolve(process.argv[2]);
-  assert.equal(basename(file), "ProjectCloud_v" + config.version + ".apk");
+  const config = stage ? null : json("app.json").expo;
+  if (!stage) {
+    const lock = json("package-lock.json");
+    for (const pkg of [json("package.json"), lock, lock.packages[""]]) assert.equal(pkg.version, config.version);
+    assert.equal(basename(file), "ProjectCloud_v" + config.version + ".apk");
+  } else {
+    env("APK_ADMIN_JWT");
+  }
   const tools = env("ANDROID_BUILD_TOOLS");
   const badging = execFileSync(join(tools, "aapt"), ["dump", "badging", file], {encoding:"utf8"});
   const cert = execFileSync("java", ["-jar", join(tools, "lib/apksigner.jar"), "verify", "--print-certs", file], {encoding:"utf8"});
   const data = readFileSync(file);
   const release = manifest(config, badging, cert, data, (process.env.RELEASE_NOTES || "").trim());
+  if (stage) {
+    assert(release.versionCode >= 5, "APK predates the updater");
+    const upload = await publish(release, data, b2(), true);
+    console.log(JSON.stringify({ release: upload }));
+    return;
+  }
   writeFileSync(join(dirname(file), "latest.json"), JSON.stringify(release));
   writeFileSync(file + ".sha256", release.sha256 + "  " + basename(file) + "\n");
   console.log("Verified", release.version, "build", release.versionCode, "SHA-256", release.sha256);
   if (process.argv[3] === "--publish") {
-    const url = await publish(release, data, r2());
-    console.log("Published", url);
+    const live = await publish(release, data, b2());
+    console.log("Published", objectKey(live));
     if (process.env.GITHUB_STEP_SUMMARY)
-      writeFileSync(process.env.GITHUB_STEP_SUMMARY, "[Download the signed APK](" + url + ")\n\nSHA-256 " + release.sha256 + "\n", {flag:"a"});
+      writeFileSync(process.env.GITHUB_STEP_SUMMARY, "Published to private Backblaze storage. Use the ProjectCloud-stable artifact for first installs.\n\nSHA-256 " + release.sha256 + "\n", {flag:"a"});
   }
 }
 

@@ -18,7 +18,7 @@ function device() {
     openSettings: async () => { calls.push("settings"); },
     install: async () => { calls.push("install"); },
   };
-  const client = updateController(native);
+  const client = updateController(native, async () => "signed-link");
   return { native, release, client, calls, allow: () => { allowed = true; }, phase: () => client.state.getState().phase };
 }
 
@@ -28,7 +28,7 @@ test("automatic checks respect version dismissal, manual checks can reopen it", 
   assert.equal(phase(), "available");
   client.close();
   assert.equal(release.dismissed, true);
-  const relaunched = updateController(native);
+  const relaunched = updateController(native, async () => "signed-link");
   await relaunched.check();
   assert.equal(relaunched.state.getState().phase, "hidden");
   await relaunched.check(true);
@@ -55,6 +55,7 @@ test("cancel ignores late completion and never opens installer", async () => {
   const { client, phase, calls } = device();
   await client.check();
   const pending = client.download();
+  await Promise.resolve();
   client.close();
   await pending;
   assert.equal(phase(), "hidden");

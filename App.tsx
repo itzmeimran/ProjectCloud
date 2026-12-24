@@ -372,7 +372,7 @@ function Shell() {
       >
         {ticket && signed && !showingSplash && !locked && <Redeem key={ticket} ticket={ticket} close={()=>setTicket(undefined)} accepted={id=>{setTicket(undefined);setPendingLink(id)}}/>}
         <SplashFinished.Provider value={!showingSplash}>{navigation}</SplashFinished.Provider>
-        {!showingSplash && !locked && !ticket && <AppUpdates />}
+        {!showingSplash && signed && !locked && !ticket && <AppUpdates />}
         {!showingSplash && signed && mediaAccount && <IncomingUploads key={mediaAccount} account={mediaAccount} />}
       </View>
       {showingSplash && (

@@ -91,16 +91,15 @@ jobs:
           name: ProjectCloud-stable
           path: ${{ runner.temp }}/release/
           retention-days: 14
-      - name: Publish APK, verify public bytes, then switch the feed
+      - name: Upload to private Backblaze B2, verify stored bytes and publish in Supabase
         if: inputs.publish
         env:
           RELEASE_NOTES: ${{ inputs.notes }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
-          APK_PUBLIC_BASE_URL: ${{ vars.APK_PUBLIC_BASE_URL }}
-          AWS_DEFAULT_REGION: auto
+          APK_B2_BUCKET: project-cloud-apk
+          APK_B2_ENDPOINT: s3.eu-central-003.backblazeb2.com
+          APK_B2_KEY_ID: ${{ secrets.APK_B2_KEY_ID }}
+          APK_B2_KEY: ${{ secrets.APK_B2_KEY }}
+          APK_PUBLISH_TOKEN: ${{ secrets.APK_PUBLISH_TOKEN }}
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: node scripts/publish-update.mjs "$APK" --publish

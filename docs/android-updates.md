@@ -1,6 +1,6 @@
 # Direct Android updates
 
-The stable channel distributes complete ARM64 APKs from Cloudflare R2. It covers native changes and bundled JavaScript. The phone only needs internet access. GitHub Actions builds and publishes releases on demand. No computer needs to stay on.
+The stable channel distributes complete ARM64 APKs from the private Backblaze B2 bucket `project-cloud-apk`. It covers native changes and bundled JavaScript. APK downloads require an active Project Cloud account. GitHub Actions builds and publishes releases on demand. No computer needs to stay on.
 
 ## First installation
 
@@ -8,53 +8,53 @@ Use the **Project Cloud Android stable update** workflow on `main`. The existing
 
 The local 1.2.0 APK used an Android debug certificate. Android requires signing continuity for an in-place upgrade. Before replacing a debug install, verify that important files are synced, that any local-only data has been exported and that the user can recover access to encrypted content. Uninstalling clears local app data and can destroy device-bound keys. Do not remove the old app if recovery is uncertain. A user with a matching private release key can upgrade in place. Other users need a one-time manual installation of the stable APK.
 
-1. Install the signed APK from the workflow summary. Android may ask for permission to install files from the browser or file manager.
-2. Open Project Cloud. Allow notifications if you want Android alerts. In-app checks work even with notifications disabled.
+1. Install the signed APK from the extracted ProjectCloud-stable workflow artifact or the local stable build. Android may ask for permission to install files from the browser or file manager.
+2. Open Project Cloud and sign in. Allow notifications if you want Android alerts. In-app checks work even with notifications disabled.
 3. Future releases appear when the app opens or resumes, with a 30-minute interval between successful automatic checks. Android also schedules a network-connected check roughly every six hours. Battery restrictions and force stops can delay it.
 4. Tap a notification or use **Profile → Support → Check for updates**. Review the release notes and size. Dismissing the sheet or swiping away the notification skips that version. A manual check can reopen it.
 5. Choose **Download update**. The download uses the active network, including mobile data. It can be cancelled. Once verified, Android 8+ may require **Open Android settings → Allow from this source** for Project Cloud. Return, finish active transfers, tap **Install update** and confirm the Android prompt. Reopen the app if Android closes it. The installed package supplies the current version.
 
-## Configure the publisher once
+## Configure once
 
-Create the GitHub environment `android-stable` in `itzmeimran/ProjectCloud`. Limit deployments to trusted changes on `main`. Configure a reviewer if appropriate. Add these environment secrets.
+The stable workflow lives in [ProjectCloud Actions](https://github.com/itzmeimran/ProjectCloud/actions/workflows/android-stable-update.yml). Only main can run it. The admin site is an independent manual publisher and needs no GitHub minutes.
 
-| Secret | Value |
-| --- | --- |
-| ANDROID_KEYSTORE_BASE64 | Base64 of the private release keystore |
-| ANDROID_KEY_ALIAS | Signing alias, e.g. projectcloud |
-| ANDROID_STORE_PASSWORD | Keystore password |
-| ANDROID_KEY_PASSWORD | Private key password, normally the same for PKCS12 |
-| R2_ACCOUNT_ID | Cloudflare account ID |
-| R2_ACCESS_KEY_ID | R2 S3 access key scoped to the APK bucket |
-| R2_SECRET_ACCESS_KEY | Matching R2 S3 secret, with object list/read/write access |
-
-Keep using the same signing key after the first stable release. Back it up and store the passwords separately. If you have no existing private release key, generate one outside the repository. These PowerShell commands prompt for the password and send the keystore directly to GitHub using an authenticated GitHub CLI. Configure the other secrets through GitHub.
+1. Keep `project-cloud-apk` private on `s3.eu-central-003.backblazeb2.com`. Under [Backblaze Application Keys](https://secure.backblaze.com/app_keys.htm) create three application keys scoped to that bucket. Use Read and Write for `projectcloud-apk-github` and `projectcloud-apk-admin`. Use Read Only for `projectcloud-apk-download`. Keep the key IDs and application keys in a password manager. Never set a VITE_ or EXPO_PUBLIC_ variable with these values.
+2. In Project Cloud’s [Supabase SQL editor](https://supabase.com/dashboard/project/eoneamhdbajbgvetxdav/sql/new) apply only [the Android release migration](../supabase/migrations/20261224165752_android_release_registry.sql) once. It depends on the existing console permission and action proof functions. Check for any existing deployment first. This migration does not belong in the admin repository.
+3. Open PowerShell in ProjectCloud with JDK, Node 22, Android SDK 36 build tools and an authenticated GitHub CLI with repository admin rights. For a first stable key run the command below. Use a long unique ASCII password without spaces. Enter the GitHub bucket key when prompted. The script creates a PKCS12 keystore and provisions main-only environment secrets for the signing key, B2 upload and release registry. It leaves the private key outside Git.
 
 ```powershell
-$key = Join-Path $HOME 'ProjectCloud-release.p12'
-if (Test-Path -LiteralPath $key) { throw 'A keystore already exists. Check the signing key before proceeding.' }
-keytool -genkeypair -keystore $key -storetype PKCS12 -alias projectcloud -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Project Cloud"
-if ($LASTEXITCODE) { throw 'Key generation failed' }
-[Convert]::ToBase64String([IO.File]::ReadAllBytes($key)) | gh secret set ANDROID_KEYSTORE_BASE64 --env android-stable --repo itzmeimran/ProjectCloud
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/configure-android.ps1 -Target github -CreateKey
 ```
 
-The repository variables are `R2_BUCKET_NAME=myfitdesk-android-builds` and `APK_PUBLIC_BASE_URL=https://apk.myfitdesk.app`. Keep the public domain available over HTTPS without redirects, login or a browser challenge. Exclude `/project-cloud/stable/latest.json` from CDN caching. The app pins this origin and constructs APK paths from validated version fields. The feed contains no executable code, arbitrary download URL or credentials. Treat release notes as public.
+Back up `$HOME\ProjectCloud-release.p12` and the password separately. To reuse that key, omit `-CreateKey`. Use `-Keystore` and `-KeyAlias` for an existing PKCS12 key with a shared store and key password. Never change the key after publishing. Rerunning setup rotates the publisher token, so apply the matching registration file again.
 
-## Publish a release
+4. In the SQL editor run `D:\ProjectCloud-build\release-setup\register-github.sql`. It contains the publisher token hash and public certificate fingerprint. Confirm one row is returned. A different signing certificate cannot overwrite the original registration.
+5. Set `APK_READ_KEY_ID` and `APK_READ_KEY` using the read-only key in [Supabase Edge Function secrets](https://supabase.com/dashboard/project/eoneamhdbajbgvetxdav/functions/secrets). With Supabase CLI v3 signed into this project, deploy just the [download function](../supabase/functions/android-download/index.ts).
 
-1. Start with version 1.3.0, Android code 5. For later releases increase `expo.android.versionCode` in `app.json` and synchronize `expo.version`, `package.json` and both root versions in `package-lock.json`. Commit and integrate the changes on the release branch. Make sure any required backend changes are live.
-2. In GitHub Actions select **Project Cloud Android stable update → Run workflow** on `main`. Enter up to 1,000 characters of release notes. Leave **Publish** off for a signed artifact only. Download the ProjectCloud-stable artifact, extract the APK and verify it on a test phone. Run the same reviewed commit with **Publish** enabled for distribution.
-3. The workflow checks types and focused tests, embeds the JavaScript bundle, signs the APK, verifies it with apksigner and reads real package metadata with aapt. It rejects debug signing, a mismatched app/version, missing updater permission, signer changes and non-increasing Android codes.
-4. It uploads `project-cloud/stable/<versionCode>/ProjectCloud_v<version>.apk`, downloads it publicly, compares SHA-256 and only then writes [latest.json](https://apk.myfitdesk.app/project-cloud/stable/latest.json). The workflow checks the public pointer and provides a verified APK link in its summary. Share that link for new installations. Record the run commit and signing certificate.
-5. If public APK verification fails, the live pointer stays unchanged. If final pointer verification fails, check R2 and CDN caching before rerunning because the pointer may already be live. Keep one publisher for this prefix. Never replace an announced APK or reset the release sequence. For a faulty release, publish a corrected build with a higher code and the same key.
+```powershell
+npx supabase@3.7.0 functions deploy android-download --remote=eoneamhdbajbgvetxdav --use-api
+```
+
+6. With the sibling Project cloud Admin checkout present, run the following command using the admin bucket key and the same keystore. Run the resulting `register-admin.sql` in the same SQL editor and check for one row. Restart the admin server. The script appends server-only credentials to its ignored `.env.local`. Keep the existing unrelated settings intact. Use an authenticated administrator with management permissions.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/configure-android.ps1 -Target admin
+```
+
+## Publish through either path
+
+The first stable version is 1.3.0, code 5. For every subsequent release increase `expo.android.versionCode` and synchronize the version in `app.json`, `package.json` and both root entries in `package-lock.json`. Check any required backend changes are live.
+
+**GitHub.** Open **Actions → Project Cloud Android stable update → Run workflow** on main. Enter release notes. Leave **Publish** off to build a signed artifact for testing. Enable it to upload, verify and publish. Record the commit. GitHub retains the signed artifact for 14 days. Its metadata file is for inspection. Supabase is the authoritative release feed.
+
+**Local fallback.** In a clean Windows checkout under `D:\ProjectCloud-build`, run `npm run apk -- -Stable`. Enter the same signing password. The output goes into `D:\ProjectCloud-build\apk\stable`. The ordinary preview command cannot produce a stable release. On the admin machine, install the AWS CLI, Java, Node 22 and Android build tools. Set ANDROID_HOME or APK_ANDROID_BUILD_TOOLS. Run the admin Vite server alongside the ProjectCloud checkout. A static web host cannot process the upload.
+
+Open **Admin menu → App updates**. Select the signed APK, enter release notes and choose **Upload to B2**. Review the version, size and digest. Confirm using the existing admin authentication method and press **Publish update** within 15 minutes. Closing before confirmation leaves the object private and unannounced. Staging is local to one admin server process. Release history shows both sources. Withdrawing a version stops offering it and makes the previous non-withdrawn version eligible. Existing installations never downgrade. Publish a corrected APK at a higher code.
+
+Both paths verify package metadata and signature, upload to a path containing the build number and SHA-256, read the private object back and compare its digest. The database serializes publication and rejects signer changes and reused or lower codes, even after withdrawal. An upload alone never updates the feed. The app polls the public version and notes. Keep release notes free of private information. An authenticated download receives a five-minute signed URL for the current APK only. Android checks the expected B2 host, object path, size, digest, package, version and signer before opening the installer.
 
 ## Acceptance on a dedicated device
 
-Use two successively numbered builds signed by the same private key. For a private rehearsal, install the lower-code artifact on a test phone and serve the next build on an isolated test domain configured in both the native feed and publisher in a test checkout. Publishing to the production domain reaches all stable installations.
+Test two successive builds with the same key. Verify skip and manual recheck, no alerts for equal or older codes, denied notification and install permissions, a cancelled transfer, retry, Android confirmation and account continuity. Verify unauthenticated downloads are denied and a withdrawn APK cannot be installed from a stale offer. Check both publishing paths before relying on the fallback.
 
-- Confirm an equal or older code offers nothing. On a newer release, verify the notification, swipe dismissal, restart, manual recheck and progression to download.
-- Try blocked notifications, offline checks, cancelled downloads and denied install permission. Verify the existing app remains usable and the manual check offers recovery.
-- On the test feed, try truncated bytes, a mismatched digest and an APK signed by another key. None should open the installer.
-- Cancel Android installation and retry. Confirm the version after installing, check account and file continuity, then verify the old offer disappears. Confirm a later release alerts again.
-
-The publisher and client verify the APK independently. Native Android verifies package identity and signing continuity again at install time. See [Android app signing](https://developer.android.com/studio/publish/app-signing) and [installation permission](https://developer.android.com/reference/android/content/pm/PackageManager#canRequestPackageInstalls()).
+See [Android app signing](https://developer.android.com/studio/publish/app-signing), [Backblaze S3 application keys](https://www.backblaze.com/docs/cloud-storage-use-the-aws-cli-with-backblaze-b2) and [GitHub deployment branch policies](https://docs.github.com/en/rest/deployments/branch-policies).

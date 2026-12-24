@@ -6,10 +6,15 @@ import { useStore } from "zustand";
 import { SettingsRow } from "../profile/SettingsGroup";
 import { Action, Label, Sheet, useColors } from "../ui";
 import { useOffline } from "../services/connection";
+import { api } from "../services/supabase";
 import { AndroidUpdates, updateController } from "./controller";
 
 const native = requireOptionalNativeModule<AndroidUpdates>("AppUpdates");
-const updates = native && updateController(native);
+const updates = native && updateController(native, async code => {
+  const { data, error } = await api.functions.invoke("android-download", { body: {} });
+  if (error || data?.versionCode !== code || typeof data.url !== "string") throw Error("Download unavailable");
+  return data.url;
+});
 
 export function checkForUpdates() {
   void updates?.check(true);
@@ -74,7 +79,7 @@ function UpdatePrompt({ client }: { client: ReturnType<typeof updateController> 
           <Action title={installing ? "Opening installer…" : "Install update"} disabled={installing}
             icon={ShieldCheck} primary onPress={client.install} />
         </>}
-        {phase === "retry" && <Label>Couldn’t download, verify or open the update. Check your connection and free space, then try again.</Label>}
+        {phase === "retry" && <Label>Couldn’t download, verify or open the update. Check that you’re signed in, have a connection and enough free space.</Label>}
         {(phase === "retry" || phase === "failed") && <Action title="Try again" icon={RefreshCw} primary onPress={client.retry} />}
         {!installing && <Action plain icon={phase === "current" ? Check : X}
           title={phase === "downloading" ? "Cancel download" : release ? "Skip this version" : "Close"}

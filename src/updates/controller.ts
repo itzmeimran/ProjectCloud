@@ -15,7 +15,7 @@ export interface AndroidUpdates {
   check(): Promise<Release | null>;
   seen(code: number): void;
   dismiss(code: number): void;
-  download(code: number, id: number): Promise<void>;
+  download(code: number, id: number, url: string): Promise<void>;
   cancel(id: number): void;
   canInstall(): boolean;
   openSettings(): Promise<void>;
@@ -28,7 +28,7 @@ type Screen =
   | { phase: "available" | "permission" | "ready" | "installing" | "retry"; release: Release; error?: string }
   | { phase: "downloading"; release: Release; percent: number };
 
-export function updateController(native: AndroidUpdates) {
+export function updateController(native: AndroidUpdates, authorize: (code: number) => Promise<string>) {
   const state = createStore<Screen>(() => ({ phase: "hidden" }));
   const show = (screen: Screen) => state.setState(screen, true);
   let operation = 0;
@@ -87,7 +87,9 @@ export function updateController(native: AndroidUpdates) {
         show({ phase: "downloading", release, percent: event.percent });
     });
     try {
-      await native.download(release.code, id);
+      const url = await authorize(release.code);
+      if (operation !== id) return;
+      await native.download(release.code, id, url);
       if (operation === id) ready(release);
     } catch {
       if (operation === id) show({ phase: "retry", release });

@@ -53,10 +53,10 @@ class AppUpdatesModule : Module() {
         Function("seen") { code: Int -> UpdateWorker.seen(context, code) }
         Function("dismiss") { code: Int -> UpdateWorker.dismiss(context, code) }
         Function("cancel") { id: Int -> cancelled = id }
-        AsyncFunction("download") { code: Int, id: Int ->
+        AsyncFunction("download") { code: Int, id: Int, url: String ->
             val next = selected(code)
             check(Release.latest(context) == next && cancelled != id)
-            next.download(context, { cancelled == id }) {
+            next.download(context, url, { cancelled == id }) {
                 sendEvent("progress", mapOf("id" to id, "percent" to it))
             }
         }.runOnQueue(io)
@@ -70,6 +70,7 @@ class AppUpdatesModule : Module() {
             val uri = withContext(dispatcher) {
                 val next = selected(code)
                 check(canInstall())
+                check(Release.latest(context) == next)
                 next.verify(context)
                 FileProvider.getUriForFile(context, context.packageName + ".updates", next.file(context))
             }
