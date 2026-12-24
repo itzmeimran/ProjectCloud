@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type postgres from "npm:postgres@3.4.7";
-import { worker } from "../../supabase/functions/cloud-storage/jobs.ts";
+import { worker, runJob } from "../../supabase/functions/cloud-storage/jobs.ts";
 import { signJob } from "../../supabase/functions/cloud-storage/workerAuth.ts";
 import { encode, generate, layout, open, seal } from "../../supabase/functions/cloud-storage/format.mjs";
 
@@ -25,8 +25,9 @@ Deno.test("maintenance rewraps one idle thumbnail without changing its file key"
   const db = { begin: (run: (tx: typeof query) => unknown) => run(query) } as unknown as postgres.Sql;
   async function claim() {
     const body = JSON.stringify({op:"claim", nonce:crypto.randomUUID(), time:Date.now()});
-    return worker(db, roots, "current", new Request("https://fixture.invalid", { method:"POST",
-      headers:{"x-worker":await signJob(roots.current, body)},body }));
+    await assert.rejects(worker(db, roots, "current", new Request("https://fixture.invalid", { method:"POST",
+      headers:{"x-worker":await signJob(roots.current, body)},body })), /Hosted jobs only/);
+    return runJob(db,roots,"current",{op:"claim"});
   }
   assert.deepEqual(await claim(), {rotated:true});
   assert.deepEqual(await claim(), {idle:true});

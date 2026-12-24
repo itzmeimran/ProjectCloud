@@ -15,8 +15,15 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
   const expected=await signJob(roots[active],raw);
   if(mac.length!==expected.length || !timingSafeEqual(new TextEncoder().encode(mac),new TextEncoder().encode(expected)))
     throw Error("Denied");
-  const {time,nonce,op,id,version,digest,mime}=JSON.parse(raw);
+  const data=JSON.parse(raw);
+  const {time,op}=data;
+  if (!["check","thumbnailBatch","thumbnailPublish"].includes(op)) throw Error("Hosted jobs only");
   if(!Number.isSafeInteger(time)||Math.abs(Date.now()-time)>90000) throw Error("Expired");
+  return await runJob(db,roots,active,data);
+}
+
+export async function runJob(db:postgres.Sql, roots:Record<string,string>, active:string, data:postgres.Row) {
+  const {nonce,op,id,version,digest,mime}=data;
   const transaction=<T>(run:(tx:postgres.TransactionSql)=>Promise<T>)=>db.begin(async tx=>{
     await tx`set local role service_role`;
     return await run(tx);
@@ -24,7 +31,7 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
   const job=await transaction(async tx=>{
     // Never make concurrent claims queue behind a DELETE in another worker's
     // transaction. The unique nonce insert is mandatory even when GC skips.
-    await tx`insert into cloud_private.worker_requests(nonce) values(${nonce})`;
+    if (op!=="claim" && op!=="finish") await tx`insert into cloud_private.worker_requests(nonce) values(${nonce})`;
     if (Date.now() >= nextCleanup) {
       nextCleanup = Date.now() + 60000;
       const [gc]=await tx`select pg_try_advisory_xact_lock(2140615,514) as acquired`;
@@ -57,6 +64,7 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
         from cloud_private.file_envelopes e join cloud_private.uploads u on u.transfer_id=e.version_id
         join public.cloud_transfers t on t.id=e.version_id
         where e.version_id=${id} and e.candidate_version=${version} and t.status in ('queued','running','complete')`;
+      if(result) await tx`update cloud_private.file_envelopes set verification_checkpoint=null where version_id=${id} and verification_checkpoint is not null`;
       return {committed:result?.committed===true};
     }
     if(op!=="claim")throw Error("Unknown job");
@@ -118,7 +126,7 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
     return row;
   });
   const r=job as postgres.Row;
-  if (r.task==="thumbnail") return await thumbnailJob(db, roots, active, JSON.parse(raw));
+  if (r.task==="thumbnail") return await thumbnailJob(db, roots, active, data as Parameters<typeof thumbnailJob>[3]);
   if(!r.task)return r;
   if(r.task==="path"){
     return await transaction(async tx=>{
@@ -157,7 +165,7 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
       where version_id=${f.version} and key_id=${r.key_id}`);
   } else {
     return {task:"verify",owner:f.owner,id:f.version,total:f.total,partSize:f.partSize,segment:f.segment,
-      version:r.candidate_version,wrapped:r.wrapped,keyId:r.key_id,url:await b2.signRead(r.object_key,r.candidate_version,180)};
+      checkpoint:r.verification_checkpoint,version:r.candidate_version,wrapped:r.wrapped,keyId:r.key_id,url:await b2.signRead(r.object_key,r.candidate_version,180)};
   }
   return {task:r.task};
 }

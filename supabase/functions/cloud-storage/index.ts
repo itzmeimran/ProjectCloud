@@ -2,7 +2,7 @@ import { stagedRequest,cleanupStaged } from "./staged.ts";
 import { backupTarget } from "./backup.ts";
 import { providerFailure } from "./providerFailure.ts";
 import { mediaRequest } from "./media.ts";
-import { verifierTopic } from "./workerAuth.ts";
+import { drainCloud } from "./cloudVerifier.ts";
 import { worker } from "./jobs.ts";
 import postgres from "npm:postgres@3.4.7";
 import { storageActor } from "./actor.ts";
@@ -38,7 +38,9 @@ Deno.serve(async req => {
     if (cleanupToken) {
       const [ok]=await db`select 1 from cloud_private.staged_cleanup_auth where token=${cleanupToken}`;
       if (!ok) return response(403,{});
-      return response(200,{processed:await cleanupStaged(db)});
+      operation="cloudVerifier";
+      const [processed,verifier]=await Promise.all([cleanupStaged(db),drainCloud(db,roots,activeKey)]);
+      return response(200,{processed,verifier});
     }
     if(req.headers.has("x-worker"))return response(200,await worker(db,roots,activeKey,req));
     const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
@@ -246,17 +248,7 @@ Deno.serve(async req => {
       return response(200,{status:"complete"});
     }
     if (data.action === "stage" && "verifying" in result) {
-      // Only wake after the transaction publishes the candidate. Missed events
-      // are recovered by the worker's periodic claim.
-      try {
-        const topic = await verifierTopic(roots[activeKey]);
-        const wake = await fetch(Deno.env.get("SUPABASE_URL") + "/realtime/v1/api/broadcast", {
-          method: "POST", signal: AbortSignal.timeout(1200),
-          headers: { apikey: Deno.env.get("SUPABASE_ANON_KEY")!, "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: [{ topic, event: "staged", payload: {} }] }),
-        });
-        await wake.body?.cancel();
-      } catch { /* The staged upload is durable. */ }
+      EdgeRuntime.waitUntil(drainCloud(db,roots,activeKey).catch(()=>console.warn("Verifier deferred to cron")));
     }
     return response(200,result);
   } catch (error) {

@@ -1,6 +1,7 @@
 // Decode the Tink AES256-GCM-HKDF streaming format produced by EncryptedPart.java.
 // Size and associated data come exclusively from the authenticated reservation.
-export async function readAuthenticatedPart(body, file, number, rawKey, consume) {
+/** @param {{ first: number, end: number, header: Uint8Array | null } | null} [window] */
+export async function readAuthenticatedPart(body, file, number, rawKey, consume, window = null) {
   const length = file.partBytes(number);
   const reader = body.getReader();
   let buffered = new Uint8Array(0);
@@ -22,7 +23,9 @@ export async function readAuthenticatedPart(body, file, number, rawKey, consume)
     return result;
   }
   try {
-    const header = await readExact(40);
+    const first = window?.first ?? 0;
+    const end = window?.end ?? length;
+    const header = window?.header ?? await readExact(40);
     if (header[0] !== header.length) throw Error("Invalid storage part header");
     const info = new TextEncoder().encode(["cloudspace",1,file.owner,file.version,file.total,file.partSize,file.segment,number].join("/"));
     const material = await crypto.subtle.importKey("raw",rawKey,"HKDF",false,["deriveKey"]);
@@ -31,19 +34,20 @@ export async function readAuthenticatedPart(body, file, number, rawKey, consume)
     const iv = new Uint8Array(12);
     iv.set(header.subarray(33));
     const index = new DataView(iv.buffer);
-    let remaining = length - header.length;
+    let remaining = end - (first ? first * file.segment : header.length);
     let plainBytes = 0;
-    for (let segment = 0; remaining > 0; segment++) {
+    for (let segment = first; remaining > 0; segment++) {
       const count = Math.min(remaining, file.segment - (segment === 0 ? header.length : 0));
       const frame = await readExact(count);
       remaining -= count;
       index.setUint32(7,segment,false);
-      iv[11] = remaining === 0 ? 1 : 0;
+      iv[11] = remaining === 0 && end === length ? 1 : 0;
       const plain = new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv},key,frame));
       try { plainBytes += plain.length; consume(plain); } finally { plain.fill(0); }
     }
     if (buffered.length || !(await reader.read()).done ||
-        plainBytes !== Math.min(file.partSize,file.total-(number-1)*file.partSize)) throw Error("Storage part length mismatch");
+        plainBytes !== (end === length ? Math.min(file.partSize,file.total-(number-1)*file.partSize)
+          : end - 40 - 16 * (end / file.segment)) - Math.max(0, first * (file.segment - 16) - 40)) throw Error("Storage part length mismatch");
   } finally {
     await reader.cancel().catch(()=>{});
     reader.releaseLock();
