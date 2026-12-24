@@ -15,6 +15,47 @@ function Read-PrivateValue([string]$Prompt) {
     if ([string]::IsNullOrWhiteSpace($value)) { throw 'A value is required.' }
     return $value
 }
+function Read-B2Field([string]$Field, [string]$Hint) {
+    while ($true) {
+        $inputValue = Read-Host "Backblaze $Field for $Target ($Hint)" -AsSecureString
+        if ($null -eq $inputValue) { throw 'Setup cancelled.' }
+        $value = [Net.NetworkCredential]::new('', $inputValue).Password.Trim()
+        $value = ($value -replace "^\s*$Field\s*:\s*", '').Trim()
+        if ($value -match '^projectcloud-apk-' -or $value -match '^(keyName|keyID|applicationKey)\s*:') {
+            Write-Warning "Wrong field. Copy the value next to $Field for the same Backblaze key."
+        } elseif ($value -notmatch '^[!-~]+$' -or ($Field -eq 'keyID' -and $value.Contains(':'))) {
+            Write-Warning "Check $Field. Paste only its value without spaces or line breaks."
+        } else {
+            return $value
+        }
+    }
+}
+function Test-B2Publisher([string]$Id, [string]$Secret) {
+    $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Id + ':' + $Secret))
+    try {
+        $account = Invoke-RestMethod -Method Get -Uri 'https://api.backblazeb2.com/b2api/v4/b2_authorize_account' -Headers @{Authorization="Basic $auth"} -TimeoutSec 20 -MaximumRedirection 0 -ErrorAction Stop
+    } catch {
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) {
+            Write-Warning 'Backblaze rejected this pair. Use keyID and applicationKey from the same key. Press Ctrl+C to stop.'
+            return $false
+        }
+        throw 'Could not contact the Backblaze authorization service. Check connectivity and retry without -CreateKey.'
+    }
+    $storage = $account.apiInfo.storageApi
+    $allowed = $storage.allowed
+    $buckets = @($allowed.buckets)
+    if ($buckets.Count -ne 1 -or $buckets[0].name -cne 'project-cloud-apk' -or
+        $storage.s3ApiUrl.TrimEnd('/') -ne 'https://s3.eu-central-003.backblazeb2.com') {
+        Write-Warning 'Use a key restricted to project-cloud-apk in eu-central-003. Press Ctrl+C to stop.'
+        return $false
+    }
+    if ($allowed.capabilities -notcontains 'readFiles' -or $allowed.capabilities -notcontains 'writeFiles' -or
+        !'project-cloud/stable/'.StartsWith([string]$allowed.namePrefix, [StringComparison]::Ordinal)) {
+        Write-Warning 'Choose Read and Write for the APK bucket with no file name prefix. Press Ctrl+C to stop.'
+        return $false
+    }
+    return $true
+}
 function Save-GitHubSetting([string]$Name, [string]$Value) {
     $Value | gh secret set $Name --env android-stable --repo $repo
     if ($LASTEXITCODE) { throw "Could not configure $Name." }
@@ -44,9 +85,12 @@ try {
     $certificate = Get-HexDigest ([Convert]::FromBase64String((($cert | Where-Object {$_ -notmatch '^-----'}) -join '')))
 } finally { Remove-Item Env:PC_SIGNING_PASSWORD -ErrorAction SilentlyContinue }
 Write-Host "Signing certificate SHA-256 $certificate"
-$accessId = Read-PrivateValue "Backblaze key ID for $Target (project-cloud-apk only)"
-$applicationKey = Read-PrivateValue "Backblaze application key for $Target"
-if ($accessId -notmatch '^[a-zA-Z0-9]+$' -or $applicationKey -notmatch '^[a-zA-Z0-9+/=_-]+$') { throw 'Check B2 credentials.' }
+do {
+    $accessId = Read-B2Field 'keyID' 'copy the ID, not the key name'
+    $applicationKey = Read-B2Field 'applicationKey' 'secret shown once at creation'
+    Write-Host 'Checking the credential pair and APK bucket access with Backblaze...'
+} until (Test-B2Publisher $accessId $applicationKey)
+Write-Host 'Backblaze confirmed Read and Write access for project-cloud-apk.'
 $random = New-Object byte[] 32
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
 try { $rng.GetBytes($random) } finally { $rng.Dispose() }
