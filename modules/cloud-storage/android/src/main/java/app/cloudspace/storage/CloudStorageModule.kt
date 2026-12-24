@@ -19,7 +19,14 @@ class CloudStorageModule : Module() {
 
     override fun definition() = ModuleDefinition {
         Name("CloudStorage")
-        Constants("publicDownloads" to (android.os.Build.VERSION.SDK_INT >= 29))
+        Constants {
+            val result=mutableMapOf<String,Any>("publicDownloads" to (android.os.Build.VERSION.SDK_INT >= 29))
+            if(android.os.Build.VERSION.SDK_INT>=31){
+                result["accentLight"]="#%06X".format(context.getColor(android.R.color.system_accent1_600) and 0xffffff)
+                result["accentDark"]="#%06X".format(context.getColor(android.R.color.system_accent1_200) and 0xffffff)
+            }
+            result
+        }
         // Scanning imports can read entire files. Keep Expo's SecureStore queue free.
         val imports = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
         val transfers = appContext.backgroundCoroutineScope + Dispatchers.IO.limitedParallelism(1)
@@ -58,7 +65,9 @@ class CloudStorageModule : Module() {
         AsyncFunction("finishSelection") { account: String, batch: String ->
             Transfers.finishSelection(context, account, batch)
         }.runOnQueue(imports)
+        AsyncFunction("changeIcon") { cloud:Boolean -> CloudEntrances.changeIcon(context,cloud) }
         OnCreate {
+            runCatching { CloudEntrances.install(context) }
             BackgroundTransfers.refresh = { account ->
                 sendEvent("transferSessionNeeded", mapOf("account" to account))
             }
@@ -83,6 +92,28 @@ class CloudStorageModule : Module() {
             val document = DocumentsContract.buildDocumentUriUsingTree(root, DocumentsContract.getTreeDocumentId(root))
             context.contentResolver.query(document, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.runOnQueue(imports)
+        AsyncFunction("readImageText") { account:String, id:String ->
+            requireAccount(account)
+            val job=Transfers.read(context,UUID.fromString(id).toString())
+            require(job.getString("account")==account && job.getString("kind")=="image" &&
+                job.getString("state")=="complete" && job.getString("direction")=="download")
+            val uri=if(job.has("destination")) android.net.Uri.parse(job.getString("path"))
+                else android.net.Uri.fromFile(java.io.File(Transfers.directory(context,id),"content"))
+            val image=com.google.mlkit.vision.common.InputImage.fromFilePath(context,uri)
+            val reader=com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS)
+            try {
+                val text=com.google.android.gms.tasks.Tasks.await(reader.process(image),30,java.util.concurrent.TimeUnit.SECONDS).text
+                requireAccount(account)
+                text.take(100000)
+            } finally { reader.close() }
+        }.runOnQueue(imports)
+        AsyncFunction("exportLocal") { account:String, id:String, mode:String, a:Double, b:Double ->
+            requireAccount(account)
+            LocalExport.run(context,account,UUID.fromString(id).toString(),mode,a,b) {
+                requireAccount(account)
+                true
             }
         }.runOnQueue(imports)
         AsyncFunction("analyzePhoto") { account: String, id: String ->

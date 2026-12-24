@@ -151,6 +151,7 @@ export function VideoControls({ player, header, buffering }: {
     if(tag)useVideoSession.setState({surfaceTag:tag});
     return ()=>{if(useVideoSession.getState().surfaceTag===tag)useVideoSession.setState({surfaceTag:undefined})};
   },[player]);
+  const hdrSurface=useVideoSession(s=>s.hdrSurface);
   const systemPip=useVideoSession(s=>s.systemPip);
   const update = useEvent(player, "timeUpdate");
   const [dragging, setDragging] = React.useContext(Scrubbing);
@@ -243,7 +244,7 @@ export function VideoControls({ player, header, buffering }: {
     <View style={styles.screen}>
       <MediaSlide>
         <View ref={surface} collapsable={false} style={StyleSheet.absoluteFill}>
-        <VideoView player={player} allowsPictureInPicture={!!systemPip} startsPictureInPictureAutomatically={!!systemPip && focused && isPlaying} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="contain" surfaceType="textureView" />
+        <VideoView player={player} allowsPictureInPicture={!!systemPip} startsPictureInPictureAutomatically={!!systemPip && focused && isPlaying} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="contain" key={hdrSurface?"hdr":"default"} surfaceType={hdrSurface?"surfaceView":"textureView"} />
         </View>
       </MediaSlide>
       <VideoLevels player={player} />

@@ -1,8 +1,9 @@
+import {requireOptionalNativeModule} from "expo-modules-core";
 import React, { ReactNode } from "react";
 import * as Haptics from "expo-haptics";
 import { fonts } from "./fonts";
 import {
-  Animated,
+  Animated, PanResponder,
   Easing,
   StyleSheet,
   KeyboardAvoidingView, Keyboard,
@@ -45,14 +46,17 @@ const dark = {
   tint: "#302d51",
   danger: "#ffa8b2",
 };
-export const themePalettes = { Light: light, Dark: dark };
+const oled={...dark,bg:"#000000",card:"#101010",line:"#282828"};
+export const themePalettes = { Light: light, Dark: dark, OLED: oled };
+const palette=requireOptionalNativeModule<{accentLight?:string;accentDark?:string}>("CloudStorage");
 
 export function useColors() {
   const theme = useWorkspace((s) => s.theme);
   const system = useColorScheme();
-  return theme === "Dark" || (theme === "System" && system === "dark")
-    ? dark
-    : light;
+  const adaptive=useWorkspace(s=>s.prefs["Device colors"]);
+  const base=theme==="System"?(system==="dark"?dark:light):themePalettes[theme]??light;
+  const accent=base===light?palette?.accentLight:palette?.accentDark;
+  return React.useMemo(()=>adaptive&&accent?{...base,accent}:base,[adaptive,accent,base]);
 }
 export { fonts };
 // Keep the smallest captions readable. Native accessibility scaling still
@@ -416,6 +420,20 @@ export const sheetRouteOptions = {
   headerShown: false,
 } as const;
 
+function SheetDragZone({children,dismissible,height,reduceMotion,progress,dismiss,recover,isClosing}:{
+  children:ReactNode; dismissible:boolean; height:number; reduceMotion?:boolean; progress:Animated.Value;
+  dismiss:()=>void; recover:()=>void; isClosing:()=>boolean;
+}){
+  const drag=React.useMemo(()=>PanResponder.create({
+    onMoveShouldSetPanResponder:(_,g)=>dismissible&&!isClosing()&&height>0&&g.dy>6&&g.dy>Math.abs(g.dx),
+    onPanResponderGrant:()=>progress.stopAnimation(),
+    onPanResponderMove:(_,g)=>{if(!reduceMotion)progress.setValue(1-Math.max(0,Math.min(1,g.dy/height)))},
+    onPanResponderRelease:(_,g)=>{if(dismissible&&(g.dy>Math.min(110,height*0.3)||g.vy>1.1))dismiss();else recover()},
+    onPanResponderTerminate:recover,
+  }),[dismissible,height,reduceMotion,progress,dismiss,recover,isClosing]);
+  return <View {...drag.panHandlers}>{children}</View>;
+}
+
 export function Sheet({
   dismissible = true,
   dense = false,
@@ -460,7 +478,7 @@ export function Sheet({
   }, [height, progress, reduceMotion]);
   React.useEffect(() => () => progress.stopAnimation(), [progress]);
 
-  function dismiss() {
+  const dismiss=React.useCallback(()=>{
     if (!dismissible || closing.current) return;
     if (reduceMotion !== false || !height) return close();
     closing.current = true;
@@ -470,8 +488,12 @@ export function Sheet({
     }).start(({ finished }) => {
       if (finished) close();
     });
-  }
+  },[close,dismissible,height,progress,reduceMotion]);
 
+  const recover=React.useCallback(()=>{
+    if(closing.current)return;
+    Animated.timing(progress,{toValue:1,duration:reduceMotion?0:145,useNativeDriver:Platform.OS!=="web"}).start();
+  },[progress,reduceMotion]);
   const sheet = (
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -501,9 +523,10 @@ export function Sheet({
             backgroundColor: c.card,
             borderTopLeftRadius: 18,
             borderTopRightRadius: 18,
-            ...(inline && { width: "100%", maxWidth: 520, alignSelf: "center" }),
+            width:"100%", maxWidth:inline?520:640, alignSelf:"center",
           }}
         >
+          <SheetDragZone dismissible={dismissible} height={height} reduceMotion={reduceMotion} progress={progress} dismiss={dismiss} recover={recover} isClosing={()=>closing.current}>
           <View
             style={{
               alignSelf: "center",
@@ -534,6 +557,7 @@ export function Sheet({
             </View>
             <Action plain title="Close" icon={X} iconOnly disabled={!dismissible} onPress={dismiss} />
           </View>
+          </SheetDragZone>
           <ScrollView
             keyboardDismissMode={Platform.OS==="ios"?"interactive":"on-drag"}
             keyboardShouldPersistTaps="handled"

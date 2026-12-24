@@ -1,3 +1,4 @@
+import {requireOptionalNativeModule} from "expo-modules-core";
 import {BackupReview} from "./BackupReview";
 import {StorageAccessFramework} from "expo-file-system/legacy";
 import {TransferLimits} from "./TransferLimits";
@@ -15,6 +16,7 @@ import { Label, report } from "../ui";
 import { ProfilePage } from "./ProfilePage";
 import { nativeMedia } from "../media/native";
 
+const launcher=requireOptionalNativeModule<{changeIcon?(cloud:boolean):Promise<void>;accentLight?:string}>("CloudStorage");
 export function ProfilePreferences({ page, navigation }: {
   page: "Settings" | "Automatic backup" | "Notification preferences";
   navigation: Props<"Utility">["navigation"];
@@ -115,6 +117,12 @@ export function ProfilePreferences({ page, navigation }: {
           if (next !== theme) workspace.preferences({ theme: next }).catch(report);
         }} />
         <View style={{ marginTop: 12 }}>
+          {!!launcher?.accentLight&&<SettingsToggle icon={Sparkles} title="Device colors" detail="Use the Android accent color" value={!!prefs["Device colors"]} onChange={value=>workspace.preferences({prefs:{...prefs,"Device colors":value}}).catch(report)}/>}
+          {!!launcher?.changeIcon&&<SettingsGroup title="Launcher icon">
+            {["Classic","Cloud"].map((title,index)=><SettingsRow key={title} icon={index?CloudUpload:HardDrive} title={title}
+              detail={index?"Minimal violet cloud":"Original ProjectCloud icon"}
+              onPress={()=>launcher.changeIcon!(index===1).catch(report)}/>)}
+          </SettingsGroup>}
           <SettingsGroup title="Motion">
             <SettingsToggle icon={Sparkles} title="Animated background"
               detail="Show subtle motion behind your content."

@@ -6,7 +6,7 @@ export type VideoRequest = { file: Entry; account?: string; attempt: number };
 type Session = {
   request?: VideoRequest;
   floating: boolean;
-  surfaceTag?:number;systemPip?:boolean;
+  hdrSurface?:boolean;surfaceTag?:number;systemPip?:boolean;
   neighbors?: Entry[];
   player?: VideoPlayer;
   failed?: boolean;

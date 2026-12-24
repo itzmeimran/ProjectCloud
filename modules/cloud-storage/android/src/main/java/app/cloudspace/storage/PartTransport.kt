@@ -65,7 +65,10 @@ class PartTransport(private val context: android.content.Context) {
     private fun <T> send(request: HttpsURLConnection, progress: (Long) -> Unit,
                          body: ((Long) -> Unit) -> T): T {
         val path = route
-        val lastWrite = AtomicLong(SystemClock.elapsedRealtime())
+        val started=SystemClock.elapsedRealtime()
+        val lastWrite = AtomicLong(started)
+        var first=-1L
+        var sent=0L
         val guard = watchdog.scheduleWithFixedDelay({
             if (SystemClock.elapsedRealtime() - lastWrite.get() > 90_000 ||
                 path != null && !UploadNetworks.stillUsable(context, path, wifiOnly)) request.disconnect()
@@ -74,6 +77,8 @@ class PartTransport(private val context: android.content.Context) {
         try {
             return body { bytes ->
                 lastWrite.set(SystemClock.elapsedRealtime())
+                if(first<0) first=bytes
+                sent=bytes-first
                 progress(bytes)
             }
         } catch (e: IOException) {
@@ -81,6 +86,7 @@ class PartTransport(private val context: android.content.Context) {
             throw e
         } finally {
             guard.cancel(false)
+            if(!failed) UploadNetworks.sample(path,sent,SystemClock.elapsedRealtime()-started)
             UploadNetworks.finish(path, failed)
             request.disconnect()
             active = null

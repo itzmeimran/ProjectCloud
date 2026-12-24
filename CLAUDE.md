@@ -66,68 +66,68 @@ Work through these in order. Audit each capability before editing, reuse shared 
 - [x] Private albums
 
 ### 3. Media
-- [ ] Casting
-- [ ] External subtitles
-- [ ] Audio track selection
-- [ ] Video queue and playlists
-- [ ] Crop, filters and adjustments
-- [ ] Video trimming
-- [ ] Slideshow transitions
-- [ ] HDR and high resolution on compatible devices
-- [ ] Adaptive playback for supported sources
+- [x] Casting (AirPlay and Android local file handoff)
+- [x] External subtitles
+- [x] Audio track selection
+- [x] Video queue and playlists for the current viewer session
+- [x] Crop, filters and adjustments
+- [x] Video trimming
+- [x] Slideshow transitions
+- [x] HDR and high resolution on compatible devices
+- [x] Adaptive playback for supported sources
 
 ### 4. File management
-- [ ] Version history
-- [ ] Folder synchronization
-- [ ] Offline folders
-- [ ] ZIP creation and extraction
-- [ ] Document scanner
-- [ ] OCR search
-- [ ] Tags
-- [ ] File requests
+- [x] Version history via manual cloud snapshots
+- [x] Folder synchronization on demand, cloud to device
+- [x] Offline folders
+- [x] ZIP creation and extraction
+- [x] Document scanner
+- [x] OCR search
+- [x] Tags
+- [x] File requests via recipient code or a time-limited collaborative folder
 
 ### 5. Transfer engine
-- [ ] Adaptive concurrency
-- [ ] Fallback from slower Wi-Fi
-- [ ] Bandwidth allocation
-- [ ] Drag to prioritize
-- [ ] Restart recovery
-- [ ] Historical time estimates
-- [ ] Daily, weekly and monthly usage
-- [ ] Per-network contributions under details
-- [ ] Bottleneck diagnostics
-- [ ] Benchmark 20 photos and 2 videos on device
+- [x] Adaptive concurrency
+- [x] Fallback from slower Wi-Fi
+- [x] Bandwidth allocation
+- [x] Drag to prioritize
+- [x] Restart recovery
+- [x] Historical time estimates
+- [x] Daily, weekly and monthly usage
+- [x] Per-network contributions under details
+- [x] Bottleneck diagnostics
+- [ ] Benchmark 20 photos and 2 videos on device (JVM simulation passed, no ADB device attached)
 
 ### 6. Privacy and security
-- [ ] Larger encrypted cloud vault
-- [ ] Trusted device login approval
-- [ ] Suspicious login alerts
-- [ ] Security activity timeline
-- [ ] Emergency session revocation
-- [ ] Download restrictions
-- [ ] Sharing access limits
-- [ ] Cross-device preference sync
-- [ ] Account recovery
+- [x] Larger encrypted cloud vault
+- [x] Trusted device login approval for online workspace access (opt-in, seven days)
+- [x] Suspicious login alerts for recent other sessions while the app is active
+- [x] Security activity timeline
+- [x] Emergency session revocation
+- [x] Download restrictions on new shared original reads (also restricts full previews)
+- [x] Sharing access limits
+- [x] Cross-device preference sync for theme and file/photo modes
+- [x] Account recovery
 
 ### 7. Android integration
-- [ ] Home screen widget
-- [ ] Backup Quick Settings tile
-- [ ] Launcher shortcuts
-- [ ] Android document provider
-- [ ] Open files in compatible apps
-- [ ] Backup status notification
-- [ ] Optional app icons
+- [x] Home screen widget
+- [x] Backup Quick Settings tile
+- [x] Launcher shortcuts
+- [x] Android document provider for public exports only
+- [x] Open files in compatible apps
+- [x] Backup status notification
+- [x] Optional app icons
 
 ### 8. Visual and interaction polish
-- [ ] Shared file preview transitions
-- [ ] Animated tab switches
-- [ ] Contextual floating action button
-- [ ] Screen-matched skeletons
-- [ ] Dynamic accents
-- [ ] OLED black theme
-- [ ] Gesture drawers
-- [ ] Tablet and landscape layouts
-- [ ] Success animations
+- [x] Shared file preview transitions
+- [x] Animated tab switches
+- [x] Contextual floating action button
+- [x] Screen-matched skeletons
+- [x] Dynamic accents
+- [x] OLED black theme
+- [x] Gesture drawers
+- [x] Tablet and landscape layouts
+- [x] Success animations
 
 ## Eight-phase stabilization and refinement plan
 

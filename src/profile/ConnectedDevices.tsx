@@ -1,3 +1,4 @@
+import {DeviceGuard} from "./DeviceGuard";
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, AppState, Platform, View } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
@@ -119,6 +120,7 @@ export function ConnectedDevices({ navigation, history = false }: Pick<Props<"Ut
           : !current ? <SettingsStatus icon={ShieldAlert} tone="attention" title="Couldn’t verify sessions"
             detail="Refresh to try again." /> : <>
             <DeviceCard session={current} />
+            <DeviceGuard key={account+":"+revision}/>
             <Label strong size={16}>Other sessions ({others.length})</Label>
             {!others.length ? <Label muted size={14}>No other sessions found.</Label> : <>
               {others.map((session, index) => <DeviceCard key={session.signed_in_at + index} session={session} />)}

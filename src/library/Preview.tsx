@@ -1,3 +1,5 @@
+import {VideoEvents,VideoExtras} from "../media/VideoExtras";
+import type {Cue} from "../media/cues";
 import { Slideshow } from "../media/Slideshow";
 import { PlaybackOptions } from "../media/PlaybackOptions";
 import { minimizeVideo, retryVideo } from "../media/videoState";
@@ -52,6 +54,8 @@ export function Preview({ route, navigation }: Props<"Preview">) {
           live.find((x) => x.id === route.params.id));
   const [reload, setReload] = useState({ id: route.params.id, attempt: 0 });
   const [touchLock,setTouchLock]=useState<string>();
+  const [queue,setQueue]=useState<string[]>([]);
+  const [subs,setSubs]=useState<{id:string;cues:Cue[]}>();
   const [slideshow, setSlideshow] = useState(false);
   const attempt = reload.id === route.params.id ? reload.attempt : 0;
   const video = useFullscreenVideo(selected);
@@ -127,12 +131,17 @@ export function Preview({ route, navigation }: Props<"Preview">) {
 
   if (f.kind === "video" || f.kind === "image") {
     const items = neighbors?.some(item => item.id === f.id) ? neighbors : [f];
+    const cues=subs?.id===f.id?subs.cues:[];
+    const available=new Set(items.filter(item=>item.id!==f.id&&item.kind==="video"&&!item.shared&&!item.trashed&&!item.deletionPending&&!item.previewOnly).map(item=>item.id));
+    const pending=queue.filter(id=>available.has(id));
     const index = items.findIndex(item => item.id === f.id);
     return (
       <MediaChrome>
         <StatusBar hidden />
         <MediaMetadataProvider id={f.id}>
           <MediaPager details={() => setMenu("info")} dismiss={navigation.goBack} items={items} index={index} select={next => {
+            setSubs(undefined);
+            setQueue(ids=>ids.filter(id=>id!==next.id));
             useWorkspace.setState({ preview: next });
             navigation.setParams({ id: next.id, kind: next.kind });
             if (!next.previewOnly && next.shared !== "with")
@@ -150,6 +159,8 @@ export function Preview({ route, navigation }: Props<"Preview">) {
                     {video.failed ? <VideoMessage header={null} message="Could not open this video." retry={retryVideo} />
                       : video.floating ? null : video.player ? <FullVideo player={video.player} />
                       : <VideoMessage header={null} loading message="Opening video" />}
+                    {video.player && !video.failed && !video.floating && !f.shared && <VideoEvents key={f.id} player={video.player} cues={cues}
+                      next={pending.length && !menu ? ()=>pager.go(items.findIndex(item=>item.id===pending[0])) : undefined}/>}
                     {actions}
                   </View>
                 )}
@@ -165,7 +176,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
                       options={f.kind === "image"
                         ? <Slideshow files={items} index={index} go={pager.go} playing={slideshow}
                             play={setSlideshow} blocked={!!menu || sourceFailed} />
-                        : video.player && !video.failed ? <PlaybackOptions player={video.player} lockTouches={()=>setTouchLock(f.id)} /> : undefined}
+                        : video.player && !video.failed ? <PlaybackOptions key={f.id} player={video.player} extras={close=><VideoExtras player={video.player!} files={items} index={index} queue={pending} setQueue={setQueue} captions={cues} setCaptions={value=>setSubs({id:f.id,cues:value})} close={close}/>} lockTouches={()=>setTouchLock(f.id)} /> : undefined}
                       minimize={video.player && !video.failed && selected
                         ? () => minimizeVideo(selected, items, navigation.goBack) : undefined}
                       more={f.previewOnly || (f.kind === "video" && f.shared === "with" && !video.player) ? undefined : () => setMenu("actions")} />

@@ -119,6 +119,10 @@ internal object UploadNetworks {
         }
     }
 
+    @Synchronized fun sample(path:Network?,bytes:Long,elapsed:Long) {
+        if(path!=null) paths.sample(path,bytes,elapsed)
+    }
+
     @Synchronized fun finish(path: Network?, failed: Boolean) {
         if (path != null) paths.release(path, failed, SystemClock.elapsedRealtime())
     }

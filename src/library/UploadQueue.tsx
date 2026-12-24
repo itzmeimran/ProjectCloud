@@ -1,3 +1,5 @@
+import {PriorityHandle} from "./PriorityHandle";
+import {transferInsights} from "./transferInsights";
 import { NetworkSplit, RetryCountdown, SpeedMeter } from "./TransferCharts";
 import { useConfirmation } from "../ConfirmationSheet";
 import React, { useEffect, useMemo, useState } from "react";
@@ -13,7 +15,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused } from "@react-navigation/native";
 import {
-  ArrowUpToLine, Ellipsis, Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
+  Ellipsis, Play, X, FolderOpen, FileText, RotateCcw, FilePlus2,
   Upload, Download,
   Clock,
   WifiOff, Wifi, Signal,
@@ -393,6 +395,10 @@ function UploadProgressCard({ overall, reduce, busy, children }: {
   const account = useWorkspace(state => state.mediaAccount);
   const traffic = useUploadActivity(account);
   const [expandedProgress, setExpandedProgress] = useState(false);
+  const jobs=useWorkspace(s=>expandedProgress?s.jobs:undefined);
+  const {totals,rate}=useMemo(()=>transferInsights(jobs??[]),[jobs]);
+  const {remaining}=aggregate(overall.batch);
+  const retries=overall.batch.filter(j=>j.status==="Running"&&!!j.retryAt).length;
   return (
     <TransferCard>
       <View style={layout.row}>
@@ -402,7 +408,12 @@ function UploadProgressCard({ overall, reduce, busy, children }: {
         </Text>
       </View>
       <Progress networkRate={traffic?.bytesPerSecond} jobs={overall.batch} reduce={reduce} />
-      {expandedProgress && <><UploadConnections activity={traffic} />{children}</>}
+      {expandedProgress && <><UploadConnections activity={traffic} />
+        <Label strong size={13}>Completed uploads in saved history</Label>
+        <Label muted size={12}>Today {bytes(totals[0])} · 7 days {bytes(totals[1])} · 30 days {bytes(totals[2])}</Label>
+        {rate>0&&remaining>0&&<Label muted size={12}>At the median file rate including queue time · {timeLeft(remaining,rate)}</Label>}
+        <Label muted size={12}>{retries?retries+" waiting to retry":overall.batch.some(j=>j.verifying)?"Checking uploaded data":traffic?.photos===traffic?.photoLimit&&traffic?.photos?"Photo slots full":"No active retry delay"}</Label>
+        {children}</>}
       {!!busy && <Label muted size={12}>Updating uploads…</Label>}
       <ButtonSurface accessibilityRole="button" accessibilityState={{ expanded: expandedProgress }}
         onPress={() => setExpandedProgress(value => !value)}
@@ -526,8 +537,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
         {j.status === "Running" && !!j.retryAt && !j.verifying && !["network", "wifi", "queue"].includes(j.waitingFor ?? "") &&
           <RetryCountdown key={j.retryAt} until={j.retryAt} />}
         {j.direction === "Upload" && j.status === "Running" && j.waitingFor === "queue" &&
-          <Action small outline icon={ArrowUpToLine} title={j.priorityAt ? "Prioritized" : "Upload next"}
-            disabled={!!busy || !!j.priorityAt} onPress={() => promote(j).catch(report)} />}
+          <PriorityHandle disabled={!!busy} priority={!!j.priorityAt} promote={()=>promote(j).catch(report)}/>}
         {tab !== "Active" && <Label muted size={12}>{[formatSize(j.file.size), time ? new Date(time).toLocaleString() : ""].filter(Boolean).join(" · ")}</Label>}
         {j.status === "Failed" && !!j.error && <Label muted>{j.error}</Label>}
         {(f || j.status === "Failed") && <View style={[layout.row, { flexWrap: "wrap", gap: 8 }]}>
@@ -574,6 +584,7 @@ export function UploadQueue({ open }: { open: (f: Entry, localOnly?: boolean) =>
               {totals.last && <Label muted size={13}>Latest · {formatSize(totals.last.size)} in {totals.last.seconds}s · {formatSize(totals.last.speed)}/s including queue time</Label>}
               <Label muted size={13}>Today · {totals.day.count} files · {formatSize(totals.day.bytes)}</Label>
               <Label muted size={13}>Last 7 days · {totals.seven.count} files · {formatSize(totals.seven.bytes)}</Label>
+              <Label muted size={13}>Last 30 days · {totals.thirty.count} files · {formatSize(totals.thirty.bytes)}</Label>
             </TransferCard>}
             {tab === "Failed" && account && <RecoverUploads key={account} account={account} />}
             {showProgress && (

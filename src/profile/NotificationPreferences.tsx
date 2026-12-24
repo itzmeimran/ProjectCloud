@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { AppState, Linking, PermissionsAndroid, Platform, View } from "react-native";
-import { BellOff, CloudUpload, HardDrive, Settings, Share2 } from "lucide-react-native";
+import { ShieldAlert, BellOff, CloudUpload, HardDrive, Settings, Share2 } from "lucide-react-native";
 import { Label, report } from "../ui";
 import { NotificationRow } from "./NotificationRow";
 import { SettingsGroup, SettingsRow, SettingsStatus, SettingsToggle } from "./SettingsGroup";
 
 const categories = [
+  { title: "Sign-in alerts", icon: ShieldAlert, detail: "In-app alerts for recent sign-ins on other devices", sample: "Review a new sign-in in Connected devices." },
   { title: "Upload notifications", icon: CloudUpload, detail: "Upload progress, completions and failures",
     sample: "Upload complete · Weekend photos.zip" },
   { title: "Sharing notifications", icon: Share2, detail: "New shared files and changes to access",

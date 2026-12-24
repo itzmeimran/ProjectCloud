@@ -1,3 +1,4 @@
+import {requireOptionalNativeModule} from "expo-modules-core";
 import {monthRange} from "./organizationRules";
 import {nativeMedia} from "../media/native";
 import {readAsStringAsync} from "expo-file-system/legacy";
@@ -111,14 +112,16 @@ function Places({ close, open }: { close: () => void; open: (f: Entry) => void }
     </Sheet>
   );
 }
+const ocr=requireOptionalNativeModule<{readImageText?(owner:string,id:string):Promise<string>}>("CloudStorage");
 function TextSearch({term,close,open}:{term:string;close:()=>void;open:(f:Entry)=>void}){
  const account=useWorkspace(s=>s.mediaAccount);
  const [matches,set]=useState<Entry[]>([]);
+ const locked=useWorkspace(s=>s.personal.guards);
  const [status,message]=useState("Searching downloaded text files…");
  useEffect(()=>{
    if(!account||!nativeMedia)return;
    const controller=new AbortController(),engine=nativeMedia;
-   const jobs=useWorkspace.getState().jobs.filter(j=>j.direction==="Download"&&j.status==="Complete"&&j.file.owner===account&&!j.file.shared&&j.file.size<=2000000&&/\.(txt|md|csv|json|log|xml|html)$/i.test(j.file.name));
+   const jobs=useWorkspace.getState().jobs.filter(j=>j.direction==="Download"&&j.status==="Complete"&&j.file.owner===account&&(!j.file.parent||!locked?.includes(j.file.parent))&&!j.file.shared&&((j.file.kind==="image"&&!!ocr?.readImageText&&j.file.size<=12000000)||j.file.size<=2000000&&/\.(txt|md|csv|json|log|xml|html)$/i.test(j.file.name)));
    async function scan(owner:string){
     let scanned=0;
     const ids=new Set<string>();
@@ -127,7 +130,7 @@ function TextSearch({term,close,open}:{term:string;close:()=>void;open:(f:Entry)
       try{
         const uri=await engine.completedDownload(owner,j.id,j.file.id);
         if(!uri||controller.signal.aborted)continue;
-        const text=await readAsStringAsync(uri);
+        const text=j.file.kind==="image"?await ocr!.readImageText!(owner,j.id):await readAsStringAsync(uri);
         if(text.toLowerCase().includes(term.toLowerCase()))ids.add(j.file.id);
         scanned++;
       }catch{continue}
@@ -135,13 +138,13 @@ function TextSearch({term,close,open}:{term:string;close:()=>void;open:(f:Entry)
     const list:Entry[]=[];
     const keys=[...ids];
     for(let start=0;start<keys.length;start+=50)list.push(...await visitedEntries(owner,keys.slice(start,start+50),controller.signal));
-    if(!controller.signal.aborted){set(list);message(list.length+" matches in "+scanned+" readable files")}
+    if(!controller.signal.aborted){set(list.filter(f=>!f.parent||!locked?.includes(f.parent)));message(list.length+" matches in "+scanned+" readable files")}
    }
    scan(account).catch(()=>{if(!controller.signal.aborted)message("Search interrupted")});
    return ()=>controller.abort();
- },[account,term]);
+ },[account,term,locked]);
  return <Sheet title="Search inside files" close={close}>
- <Label muted size={13}>Your downloaded text, Markdown, CSV, JSON, XML, HTML and log files up to 2 MB.</Label>
+ <Label muted size={13}>Your downloaded text, Markdown, CSV, JSON, XML, HTML and log files up to 2 MB. {ocr?.readImageText?"Includes Latin text in downloaded images up to 12 MB.":""}</Label>
  <Label strong>{status}</Label>
  {matches.map(f=><Action key={f.id} plain icon={Search} title={f.name} onPress={()=>{close();open(f)}}/>)}
  </Sheet>
@@ -161,6 +164,17 @@ export function SearchTools({
 }) {
   const history = useWorkspace((s) => s.searches);
   const saved = useWorkspace((s) => s.personal.searches) ?? [];
+  const guards=useWorkspace(s=>s.personal.guards);
+  const tags=useWorkspace(s=>s.personal.tags);
+  const owner=useWorkspace(s=>s.mediaAccount);
+  const [tagMatches,results]=useState<Entry[]>([]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    const needle=term.trim().toLowerCase();
+    const ids=Object.keys(tags??{}).filter(id=>needle&&tags?.[id].some(t=>t.toLowerCase().includes(needle))).slice(0,50);
+    if(owner)void visitedEntries(owner,ids,controller.signal).then(rows=>{if(!controller.signal.aborted)results(rows)}).catch(()=>{if(!controller.signal.aborted)results([])});
+    return ()=>controller.abort();
+  },[owner,term,tags]);
   const [inside,scan]=useState(false);
   const [month,pick]=useState<string>();
   const c=useColors();
@@ -268,6 +282,7 @@ export function SearchTools({
         <TextInput autoFocus style={{padding:12,color:c.ink,backgroundColor:c.tint}} placeholderTextColor={c.muted} placeholder="YYYY-MM" value={month} onChangeText={pick}/>
         <Action icon={Calendar} primary title="Apply month" disabled={!monthRange(month)} onPress={()=>{update({...criteria,...monthRange(month)});pick(undefined)}}/>
       </Sheet>}
+      {!!term.trim()&&tagMatches.filter(file=>file.owner===owner&&(!file.parent||!guards?.includes(file.parent))).map(file=><Action key={file.id} small plain icon={Bookmark} title={"Tag · "+file.name} onPress={()=>open(file)}/>)}
       {inside&&<TextSearch term={term.trim()} open={open} close={()=>scan(false)}/>}
       {places && <Places open={open} close={() => show(false)} />}
     </>

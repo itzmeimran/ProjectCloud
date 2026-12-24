@@ -130,6 +130,10 @@ Deno.serve(async req => {
           const legacy = [`users/${r.user_id}/objects/${id}`, `users/${r.user_id}/files/${id}.enc`, `uploads/${id}`];
           if (!scoped && !legacy.includes(r.object_key) && !/^uploads\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(r.object_key)) throw Error("Invalid mapping");
         }
+        if (action==="read" && r.user_id!==subject) {
+          const [limit]=await tx`select 1 from public.cloud_original_limits where item=${id} and owner=${r.user_id}`;
+          if(limit) throw Error("Original unavailable");
+        }
         if(action!=="read") {
           const result = await mediaRequest(tx,subject,r,data,ttl,roots,activeKey);
           if (r.user_id !== subject && "dek" in result)

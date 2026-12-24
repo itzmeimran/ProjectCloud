@@ -49,13 +49,13 @@ export function ThemePicker({ value, onChange }: { value: Appearance; onChange: 
   const c = useColors();
   const system = useColorScheme() === "dark" ? "Dark" : "Light";
   const { width, fontScale } = useWindowDimensions();
-  const stacked = width < 340 || fontScale > 1.25;
+  const stacked = width < 410 || fontScale > 1.25;
   return (
     <View style={{ gap: 14 }}>
       <Label muted size={14}>System follows your device, currently set to {system}.</Label>
       <View accessibilityRole="radiogroup" accessibilityLabel="Color theme"
         style={{ flexDirection: stacked ? "column" : "row", gap: 10 }}>
-        {(["Light", "Dark", "System"] as const).map(mode => {
+        {(["Light", "Dark", "OLED", "System"] as const).map(mode => {
           const active = value === mode;
           return (
             <ButtonSurface key={mode} accessibilityRole="radio" accessibilityLabel={mode}

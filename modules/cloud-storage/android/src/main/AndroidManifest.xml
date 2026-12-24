@@ -10,6 +10,16 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <application>
+        <provider android:name="app.cloudspace.storage.CloudDocuments" android:authorities="${applicationId}.exports" android:exported="true" android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" /></intent-filter>
+        </provider>
+        <service android:name="app.cloudspace.storage.BackupTile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" android:exported="true" android:icon="@drawable/cloud_entry" android:label="ProjectCloud backup">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <receiver android:name="app.cloudspace.storage.CloudWidget" android:exported="false" android:label="ProjectCloud">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/cloud_widget_info" />
+        </receiver>
         <receiver android:name="app.cloudspace.storage.UploadActionReceiver" android:exported="false" />
         <activity android:name="${applicationId}.MainActivity" android:exported="true">
             <intent-filter>

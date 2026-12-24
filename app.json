@@ -18,6 +18,7 @@
       "allowBackup": false
     },
     "plugins": [
+      "./plugins/with-launcher-icons",
       "./plugins/with-secure-android",
       "./plugins/with-windows-cmake-path-limit",
       "expo-dev-client",

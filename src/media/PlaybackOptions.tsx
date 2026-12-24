@@ -17,7 +17,8 @@ function speed(player: VideoPlayer, value: number) {
   player.playbackRate = value;
 }
 
-export function PlaybackOptions({ player,lockTouches }: { player: VideoPlayer;lockTouches:()=>void }) {
+export function PlaybackOptions({ player,extras,lockTouches }: { player: VideoPlayer;extras?:(close:()=>void)=>React.ReactNode;lockTouches:()=>void }) {
+  const hdr=useVideoSession(s=>s.hdrSurface);
   const system=useVideoSession(s=>s.systemPip);
   const shared=useVideoSession(s=>s.request?.file.shared==="with");
   const lockEnabled=useWorkspace(s=>s.lockMinutes>=0);
@@ -85,6 +86,8 @@ export function PlaybackOptions({ player,lockTouches }: { player: VideoPlayer;lo
           <Action key={h} small icon={quality===h?Check:Gauge} title={h?h+"p":"Auto"} primary={quality===h}
             onPress={()=>nativeMedia?.videoQuality?.(tag,h).then(()=>selectQuality(h)).catch(report)}/>)}</View></>:
           <Label muted size={13}>Original quality {tracks.length?tracks[0]+"p":""}</Label>}
+      {open && !shared && extras?.(()=>show(false))}
+      {Platform.OS==="android"&&<Action small outline icon={Tablet} title={hdr?"HDR surface on":"Use HDR surface"} onPress={()=>{show(false);useVideoSession.setState({hdrSurface:!hdr})}}/>}
       <SleepTimer player={player}/>
       <View style={[layout.row,styles.options]}>
         <Action small outline title="Lock controls" icon={Lock} onPress={()=>{show(false);lockTouches()}}/>

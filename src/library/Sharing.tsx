@@ -1,8 +1,9 @@
+import {OriginalLimit} from "./OriginalLimit";
 import {Invite,useMinute,expiryLabel} from "./Invite";
 import { useConfirmation } from "../ConfirmationSheet";
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  Check,
+  Check, Inbox,
   Folder,
   File,
   Search,
@@ -191,6 +192,14 @@ export function Sharing({ file }: { file: Entry }) {
         icon={file.kind === "folder" ? Folder : File}
         onPress={() => {}}
       />
+      {file.kind!=="folder"&&<OriginalLimit key={file.id} id={file.id}/>}
+      {file.kind==="folder"&&<>
+        <Action outline small title="Request uploads for 24 hours" icon={Inbox} disabled={busy} onPress={()=>{
+          setRole("editor");setActions(["upload"]);setExpiry(new Date(Date.now()+86400000).toISOString());
+          setMessage("Choose a recipient and save access, then share this folder link.");
+        }}/>
+        {role==="editor"&&actions.includes("upload")&&<Label muted size={12}>Recipients can see existing folder contents. Use an empty folder for private requests. Save access before sending a link.</Label>}
+      </>}
       <Field hint="Recipient code" value={code} onChangeText={setCode} />
       <Action
         title="Find recipient"
@@ -209,7 +218,7 @@ export function Sharing({ file }: { file: Entry }) {
       ))}
       <Row
         title={"Permission · " + role}
-        detail={role === "editor" ? "Choose what this recipient can do" : "View and download"}
+        detail={role === "editor" ? "Choose what this recipient can do" : "View within the owner’s access limits"}
         icon={Users}
         onPress={() => setRole(role === "viewer" ? "editor" : "viewer")}
       />

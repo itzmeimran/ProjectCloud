@@ -1,6 +1,6 @@
 import React from "react";
 import { Clipboard, Share, View } from "react-native";
-import { Copy, Share2 } from "lucide-react-native";
+import { Copy, Share2, Inbox } from "lucide-react-native";
 import { recipientCode } from "../services/recipientCode";
 import { Action, Label, layout, report, useColors } from "../ui";
 
@@ -13,6 +13,7 @@ export function RecipientCard({ account, notify }: { account: string; notify: (m
         <Label muted size={12}>My recipient code</Label>
         <Label strong size={16}>{code}</Label>
       </View>
+      <Action small plain icon={Inbox} title="Request files" onPress={()=>Share.share({message:"Please share your files with me in ProjectCloud. Open file actions, choose Share and enter my recipient code "+code+"."}).catch(report)}/>
       <Action plain iconOnly icon={Copy} title="Copy recipient code" onPress={() => {
         Clipboard.setString(code);
         notify("Recipient code copied");

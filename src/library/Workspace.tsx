@@ -21,7 +21,7 @@ import { Heart as FavoriteIcon,
   Share2,
   Folder,
   LayoutGrid,
-  Plus,
+  Plus, ImagePlus,
   Search,
   ListFilter,
   X,
@@ -865,9 +865,9 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           <Action
             primary
             iconOnly
-            title="Add files or folders"
-            icon={Plus}
-            onPress={() => setSheet("add")}
+            title={photo?"Add photos or videos":"Add files or folders"}
+            icon={photo?ImagePlus:Plus}
+            onPress={() => setSheet(photo?"gallery":"add")}
           />
         </View>
       )}

@@ -1,3 +1,5 @@
+import {VersionTools} from "./VersionTools";
+import {LocalExport} from "./LocalExport";
 import React,{useState} from "react";
 import {Platform,Clipboard,TextInput,View} from "react-native";
 import {Fingerprint,Pin,PinOff,Image,Copy,Check,PenLine} from "lucide-react-native";
@@ -39,6 +41,8 @@ export function Organize({files,done}:{files:Entry[];done:()=>void}){
    {!many&&folder&&<Action small plain icon={pinned?PinOff:Pin} title={pinned?"Unpin":"Pin folder"} onPress={()=>personalize(v=>({...v,pins:pinned?pins.filter(id=>id!==f.id):[f.id,...pins]})).then(done).catch(report)}/>}
    {!many&&f.kind==="image"&&<Action small plain icon={Image} title="Use as album cover" onPress={()=>personalize(v=>({...v,covers:{...v.covers,[f.parent??"root"]:f.id}})).then(()=>{done();notify("Album cover updated")}).catch(report)}/>}
   </View>
+  {!many&&<VersionTools key={f.id} file={f} done={done}/>}
+  {!many&&<LocalExport file={f} done={done}/>}
   {edit&&<>
     <TextInput accessibilityLabel={many?"Filename prefix":"Filename"} placeholder="Prefix" placeholderTextColor={c.muted} value={name} autoFocus
       ref={input} onFocus={()=>{if(!many)input.current?.setSelection(0,stem(name,folder).length)}} onChangeText={set} onSubmitEditing={save}

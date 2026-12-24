@@ -161,10 +161,10 @@ export function Controls({
         if (!entries.length) return;
         setPending(entries);
       } else {
-        const result = await Media.launchCameraAsync({ quality: 0.9 });
+        const result = await Media.launchCameraAsync({ quality: 0.9, allowsEditing: scan });
         if (result.canceled) return;
         setPending(result.assets.map((asset, i) => ({
-          ...makeEntry(asset.fileName ?? (scan ? "Scan " : "Photo ") + Date.now() + "-" + i + ".jpg",
+          ...makeEntry(scan ? "Scan "+Date.now()+"-"+i+".jpg" : asset.fileName ?? "Photo "+Date.now()+"-"+i+".jpg",
             "image", parent, asset.fileSize ?? 0),
           aspectRatio: asset.width && asset.height ? asset.width / asset.height : undefined,
           uri: asset.uri,

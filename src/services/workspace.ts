@@ -18,7 +18,7 @@ import { useOffline, watchConnection } from "./connection";
 import type { BackgroundTransfers } from "./libraryQueue";
 import type { RecoveryMatch } from "../library/uploadRecovery";
 
-export type Appearance = "System" | "Light" | "Dark";
+export type Appearance = "System" | "Light" | "Dark" | "OLED";
 // Reconcile terminal states, connectivity and background transfers.
 export const tickMs = 3000;
 export const networkWaitLabels = {
@@ -59,6 +59,7 @@ export interface Transfer {
   error?: string;
 }
 export interface Personal {
+  tags?:Record<string,string[]>;
   guards?:string[];pins?:string[];
   covers?:Record<string,string>;
   sorting?:Record<string,string>;
@@ -124,6 +125,7 @@ const modesFreshMs = 5 * 60_000;
 let verifiedAt = 0;
 let modesReadAt = 0;
 let modesVersion = 0;
+let themeWrites = Promise.resolve();
 let nameVersion = 0;
 let checking: { ticket: number; task: Promise<void> } | undefined;
 let unlocked = "";
@@ -220,7 +222,7 @@ function localData(snapshot: Snapshot, endingSession = false) {
     jobs,
     galleryFolders: snapshot.galleryFolders,
     concurrency: snapshot.concurrency,
-    personal: endingSession ? {guards:snapshot.personal.guards,pins:snapshot.personal.pins,covers:snapshot.personal.covers,sorting:snapshot.personal.sorting,styles:snapshot.personal.styles, hinted:snapshot.personal.hinted, samples:snapshot.personal.samples} : snapshot.personal,
+    personal: endingSession ? {tags:snapshot.personal.tags,guards:snapshot.personal.guards,pins:snapshot.personal.pins,covers:snapshot.personal.covers,sorting:snapshot.personal.sorting,styles:snapshot.personal.styles, hinted:snapshot.personal.hinted, samples:snapshot.personal.samples} : snapshot.personal,
     positions: endingSession ? {} : snapshot.positions,
     searches: endingSession ? [] : snapshot.searches,
     notices: endingSession ? [] : snapshot.notices,
@@ -335,7 +337,7 @@ export interface WorkspaceService {
       >
     >,
   ): Promise<void>;
-  transfer(direction: Transfer["direction"], files: Entry[], onQueued?: (count: number) => void, zip?: boolean): Promise<void>;
+  transfer(direction: Transfer["direction"], files: Entry[], onQueued?: (count: number) => void, zip?: boolean, sync?:boolean): Promise<void>;
   tick(): Promise<void>;
   control(id: string, action: "pause" | "resume" | "retry"): Promise<void>;
   controlUploads(jobs: Transfer[], action: BatchAction): Promise<void>;
@@ -349,6 +351,16 @@ export interface WorkspaceService {
     >,
   ): Promise<void>;
 }
+export async function saveVersion(file:Entry,name:string){
+  const account=owner,ticket=generation,state=useWorkspace.getState();
+  if(!account||!state.signedIn||state.locked||file.owner!==account||file.shared||file.kind==="folder")throw Error("Unlock the owner account first.");
+  const session=uploadSession(state.jobs,file.id);
+  await enqueue(account,!!state.prefs["Wi-Fi only"],"Upload",[{...file,name}],async job=>{
+    if(owner!==account||ticket!==generation)throw Error("Account changed.");
+    await commit(s=>({jobs:[{...job,session},...s.jobs]}));
+  },true,session);
+}
+
 export async function copyEncrypted(ids: string[], destination: string | null, sharedSource = false) {
   const account = owner;
   const ticket = generation;
@@ -533,6 +545,16 @@ export const workspace: WorkspaceService = {
     const version = generation;
     const previous = useWorkspace.getState().prefs;
     const changed = Object.entries(values.prefs ?? {}).filter(([key, value]) => previous[key] !== value);
+    if(values.theme && account){
+      const theme=values.theme;
+      modesVersion++;
+      themeWrites=themeWrites.then(async()=>{
+        if(owner!==account||generation!==version)return;
+        const {error}=await api.from("cloud_preferences").update({visual_theme:theme}).eq("user_id",account);
+        if(error && owner===account)modesReadAt=0;
+      }).catch(()=>{modesReadAt=0});
+
+    }
     if (values.fileMode || values.photoMode) {
       const ticket = generation;
       modesVersion++;
@@ -564,7 +586,7 @@ export const workspace: WorkspaceService = {
       ? { ...values, prefs: { ...current.prefs, ...Object.fromEntries(changed) } }
       : values, workspaceFields, profile ? apply : undefined);
   },
-  async transfer(direction, files, onQueued, zip = false) {
+  async transfer(direction, files, onQueued, zip = false, sync = false) {
     const account = owner;
     if (!account || !useWorkspace.getState().signedIn)
       throw Error("Sign in again.");
@@ -595,6 +617,19 @@ export const workspace: WorkspaceService = {
       if (direction === "Download") {
         const plan = await downloadPlan(files, library.downloadChildren);
         if (owner !== account || generation !== ticket) throw Error("Account changed.");
+        if(sync){
+          const {nativeMedia}=await import("../media/native");
+          const skip=new Set<string>();
+          const ids=new Set(plan.files.map(row=>row.file.id));
+          for(const job of useWorkspace.getState().jobs){
+            if(job.direction!=="Download"||!ids.has(job.file.id))continue;
+            if(job.status==="Running"||job.status==="Paused"||
+              (job.status==="Complete" && await nativeMedia?.completedDownload(account,job.id,job.file.id).catch(()=>null)))skip.add(job.file.id);
+          }
+          plan.files=plan.files.filter(row=>!skip.has(row.file.id));
+          plan.directories=[];
+          if(owner!==account||generation!==ticket)throw Error("Account changed.");
+        }
         await enqueueDownloads(account, wifi, plan, zip, remember);
       } else await enqueue(account, wifi, direction, files, remember, false, session);
     } finally {
@@ -700,9 +735,11 @@ async function syncModes(account: string) {
   const age = Date.now() - modesReadAt;
   if (modesReadAt && age >= 0 && age < modesFreshMs) return;
   modesReadAt = Date.now();
+  await themeWrites;
+  if(owner!==account)return;
   const ticket = ++modesVersion;
   const { data, error } = await api.from("cloud_preferences")
-    .select("file_mode,photo_mode").eq("user_id", account).maybeSingle();
+    .select("*").eq("user_id", account).maybeSingle();
   if (ticket !== modesVersion || owner !== account) return;
   if (error || !data) {
     modesReadAt = 0;
@@ -710,6 +747,8 @@ async function syncModes(account: string) {
   }
   modesReadAt = Date.now();
   const current = useWorkspace.getState();
+  if(["System","Dark","Light","OLED"].includes(data.visual_theme)&&data.visual_theme!==current.theme)
+    useWorkspace.setState({theme:data.visual_theme});
   const fileMode = data.file_mode ?? current.fileMode;
   const photoMode = data.photo_mode ?? current.photoMode;
   if (fileMode !== current.fileMode || photoMode !== current.photoMode)
@@ -747,6 +786,13 @@ async function verifyAccount(ticket: number) {
     if (ticket !== validation) return;
     if (result.error) throw Error();
     if (!Array.isArray(result.data) || result.data.length !== 1) {
+      const request=await api.rpc("cloud_device_control",{op:"request"});
+      if(ticket!==validation)return;
+      if(request.data?.code){
+        clear();
+        useWorkspace.setState({ready:false,failure:"Approve code "+request.data.code+" in Connected devices on your trusted device, then tap Retry. Protection expires "+new Date(request.data.expires).toLocaleString()+"."});
+        return;
+      }
       await auth.logout();
       return;
     }

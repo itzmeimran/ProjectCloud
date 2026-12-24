@@ -303,10 +303,20 @@ object Transfers {
         val now = SystemClock.elapsedRealtime()
         return UploadNetworks.traffic.snapshot(account, now) + mapOf(
             "bytesPerSecond" to UploadNetworks.traffic.speed(account, now),
-            "photos" to slots.photoCount.toDouble(), "photoLimit" to photoUploadSlots.toDouble(),
+            "photos" to slots.photoCount.toDouble(), "photoLimit" to photoLimit(c).toDouble(),
             "others" to slots.otherCount.toDouble(), "otherLimit" to otherLimit(c, account).toDouble())
     }
 
+    private fun photoLimit(c:Context):Int {
+        val manager=c.getSystemService(android.app.ActivityManager::class.java) ?: return photoUploadSlots
+        val memory=android.app.ActivityManager.MemoryInfo()
+        manager.getMemoryInfo(memory)
+        return when {
+            memory.lowMemory -> minOf(4,photoUploadSlots)
+            manager.isLowRamDevice -> minOf(8,photoUploadSlots)
+            else -> photoUploadSlots
+        }
+    }
     private fun otherLimit(c: Context, account: String) =
         policies(c).getInt("slots:$account", maxOtherUploadSlots).coerceIn(1, maxOtherUploadSlots)
 
@@ -314,6 +324,7 @@ object Transfers {
     private fun fillUploadSlots(c: Context, account: String) {
         val index = uploads(c, account)
         val limit = otherLimit(c, account)
+        val photos=photoLimit(c)
         val delay = if (index.waitingBackup()) window(c, account) else 0L
         if (delay > 0) {
             val at = System.currentTimeMillis() + delay
@@ -325,7 +336,7 @@ object Transfers {
             }
         }
         while (true) {
-            val id = index.next(photoUploadSlots, limit, delay == 0L) ?: break
+            val id = index.next(photos, limit, delay == 0L) ?: break
             val job = read(c, id)
             check(job.getString("account") == account && job.optBoolean("queued"))
             val prefs = policies(c)

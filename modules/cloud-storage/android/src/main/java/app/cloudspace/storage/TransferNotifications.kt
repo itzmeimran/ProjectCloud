@@ -107,6 +107,7 @@ internal object TransferNotifications {
                 failed -> "Some uploads failed"
                 finished -> "Upload queue finished"
                 slots.remaining == slots.verifying -> "Verifying uploads"
+                job.has("backupVersion") -> "Automatic backup · Upload queue"
                 else -> "Upload queue"
             }).setContentText(
                 if (finished) "Open ProjectCloud for transfer details"
@@ -178,7 +179,7 @@ internal object TransferNotifications {
         }
         val detailed = BackgroundTransfers.grant?.let { preferences(context).getBoolean(it.account, true) } == true
         builder.setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Project Cloud transfers")
+            .setContentTitle("ProjectCloud transfers")
             .setContentText(if (detailed) "$remaining remaining" else "Transfer in progress")
             .setOnlyAlertOnce(true).setShowWhen(false).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOngoing(true).setPriority(Notification.PRIORITY_LOW)

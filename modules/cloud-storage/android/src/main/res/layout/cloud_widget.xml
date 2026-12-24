@@ -1,0 +1,5 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:background="#192232" android:orientation="horizontal" android:layout_width="match_parent" android:layout_height="match_parent">
+<TextView android:id="@+id/cloudFiles" android:gravity="center" android:text="Files" android:textColor="#FFFFFF" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"/>
+<TextView android:id="@+id/cloudTransfers" android:gravity="center" android:text="Transfers" android:textColor="#FFFFFF" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"/>
+<TextView android:id="@+id/cloudBackup" android:gravity="center" android:text="Backup" android:textColor="#FFFFFF" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"/>
+</LinearLayout>

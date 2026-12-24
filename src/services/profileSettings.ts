@@ -25,7 +25,7 @@ export async function readProfileSettings(account: string): Promise<ProfileSetti
   if (!raw) return;
   try {
     const value = JSON.parse(raw);
-    if (!value || !["System", "Dark", "Light"].includes(value.theme) ||
+    if (!value || !["System", "Dark", "Light", "OLED"].includes(value.theme) ||
         typeof value.language !== "string" || typeof value.grid !== "boolean" ||
         !Number.isInteger(value.concurrency) || value.concurrency < 1 ||
         !Array.isArray(value.galleryFolders) || !value.galleryFolders.every((f: unknown) =>

@@ -1,3 +1,4 @@
+import {useSessionAlerts} from "./src/profile/useSessionAlerts";
 import {Redeem} from "./src/library/Invite";
 import { FeedbackHost } from "./src/FeedbackHost";
 import { VideoHost } from "./src/media/FloatingVideo";
@@ -151,13 +152,17 @@ function Shell() {
   useEffect(() => {
     if (ready && signed && mediaAccount && !locked) return observeVault(mediaAccount);
   }, [ready, signed, mediaAccount, locked]);
+  useSessionAlerts(signed&&!locked?mediaAccount:undefined);
   const nav = useNavigationContainerRef<Routes>();
   const [ticket,setTicket]=React.useState<string>();
+  const [shortcut,setShortcut]=React.useState<string>();
   const [pendingLink, setPendingLink] = React.useState<string>();
   useEffect(() => {
     let active = true;
     const receive = (url: string) => {
       if (!active || !url.startsWith("cloudspace://")) return;
+      const shortcut=url.match(/^cloudspace:\/\/open\/(files|transfers|backup|home)$/);
+      if(shortcut){setShortcut(shortcut[1]);return}
       const invite=url.slice("cloudspace://invite/".length);
       if(url.startsWith("cloudspace://invite/")&&contactPattern.test(invite)){
         setPendingLink(undefined);setTicket(invite);return;
@@ -186,6 +191,12 @@ function Shell() {
     }).catch(e => { if (active) report(e); }).finally(() => { if (active) setPendingLink(undefined); });
     return () => { active = false; };
   }, [pendingLink,signed,locked,showingSplash,mediaAccount,nav,offline]);
+  useEffect(()=>{
+    if(!shortcut||!navReady||!signed||locked||showingSplash||!mediaAccount||!nav.isReady())return;
+    if(shortcut==="backup")nav.navigate("Utility",{page:"Automatic backup"});
+    else nav.navigate("Workspace",{tab:shortcut==="files"?"Files":"Home",queue:shortcut==="transfers"});
+    setShortcut(undefined);
+  },[shortcut,navReady,signed,locked,showingSplash,mediaAccount,nav]);
   const challenge = useWorkspace((s) => s.challenge);
 
   if (locked)
@@ -230,7 +241,7 @@ function Shell() {
         },
       }}
     >
-      <StatusBar barStyle={c.bg === "#101724" ? "light-content" : "dark-content"} />
+      <StatusBar barStyle={(c.bg === "#101724" || c.bg === "#000000") ? "light-content" : "dark-content"} />
       <Stack.Navigator
         layout={({ state, navigation, children }) => {
           const active = state.routes[state.index];
