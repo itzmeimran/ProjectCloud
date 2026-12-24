@@ -22,6 +22,7 @@ function cacheKey({ owner, file, version }: MediaIdentity, edge: Variant) {
 export class ThumbnailPool {
   private jobs = new Map<string, Work>();
   private queue = new ThumbnailQueue(2);
+  private galleryQueue = new ThumbnailQueue(8);
   private idle = new Map<string, Work>();
   private idleBytes = 0;
   private sequence = 0;
@@ -75,7 +76,7 @@ export class ThumbnailPool {
     if (!job) {
       const entry: Work = { identity, active: 0, ready: Promise.resolve(undefined), expires: 0, dispose };
       // A replacement must not join a still-running render invalidated for the same file.
-      entry.ready = this.queue
+      entry.ready = (retain ? this.galleryQueue : this.queue)
         .schedule({ ...identity, version: String(++this.sequence) }, edge, async () => {
           if (!entry.active || this.jobs.get(key) !== entry) return;
           const result = await render();

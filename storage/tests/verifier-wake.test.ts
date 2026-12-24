@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
-import { watchVerifier } from "../worker/watch.ts";
+import { idleDelay, watchVerifier } from "../worker/watch.ts";
+
+Deno.test("idle retries back off only while connected", () => {
+  assert.deepEqual([0,1,2,3,40].map(n=>idleDelay(n,true)),[60000,120000,240000,300000,300000]);
+  assert.equal(idleDelay(40,false),60000);
+});
 
 Deno.test("a staging broadcast wakes an idle verifier before the fallback scan", async () => {
   const fixture = new AbortController();

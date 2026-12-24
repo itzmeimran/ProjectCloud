@@ -25,13 +25,17 @@ export async function mediaRequest(
   activeKey: string,
   provider = b2,
   budget = thumbnailBudget(),
+  authorizedRow?: postgres.Row,
 ) {
   const owner = original.user_id;
   const item = original.version_id;
   const source = original.verified_version;
   const reading = data.action === "thumbnailRead";
   if (!reading && owner !== subject) throw Error("Owner required");
-  const rows = await tx`select * from cloud_private.media_derivatives
+  if (authorizedRow && (!reading || owner !== subject || authorizedRow.owner_id !== owner ||
+    authorizedRow.item_id !== item || authorizedRow.source_version !== source || authorizedRow.edge !== 512))
+    throw Error("Invalid thumbnail mapping");
+  const rows = authorizedRow ? [authorizedRow] : await tx`select * from cloud_private.media_derivatives
     where owner_id=${owner} and item_id=${item} and source_version=${source} and edge=512 for update`;
   let row: postgres.Row | undefined = rows[0];
   if (reading && row?.status !== "ready") return { missing: true };

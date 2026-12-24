@@ -25,6 +25,15 @@ export async function vault(tx: postgres.TransactionSql, owner:string, data:Reco
     const [row]=await tx`select envelope from cloud_private.vault_keys where user_id=${owner}`;
     return {envelope:row?.envelope ?? ""};
   }
+  if (op === "changes") {
+    const cursor = data.cursor;
+    if (typeof cursor !== "string" || !/^[0-9]{1,19}$/.test(cursor)) throw Error("Invalid cursor");
+    const rows = await tx`select id,case when deleted then null else header end as header,
+        deleted,receipt is not null as ready,revision::text as cursor
+      from cloud_private.vault_files where user_id=${owner} and revision>${cursor}::bigint
+      and (deleted or receipt is not null) order by revision limit 101`;
+    return {rows:rows.slice(0,100), more:rows.length>100};
+  }
   if (op === "list") {
     if (typeof data.after !== "string" || !uuid.test(data.after)) throw Error("Invalid cursor");
     const rows=await tx`select id,header,bytes,deleted,receipt is not null as ready

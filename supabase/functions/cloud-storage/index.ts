@@ -9,6 +9,7 @@ import { storageActor } from "./actor.ts";
 import { layout, encode, generate, open, seal } from "./format.mjs";
 import * as b2 from "./b2.ts";
 import { vault } from "./vault.ts";
+import { gallery } from "./gallery.ts";
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
@@ -25,6 +26,10 @@ const layoutOf = (r:postgres.Row) => layout(r.user_id,r.version_id,Number(r.tota
 const spec = (f:ReturnType<typeof layout>) => ({owner:f.owner,version:f.version,total:String(f.total),partSize:f.partSize,segment:f.segment,count:f.count});
 
 Deno.serve(async req => {
+  const started=performance.now();
+  let operation="other";
+  let authorizedAt=0;
+  let failed=false;
   if (req.method !== "POST") return response(405,{});
   try {
     if(!activeKey || typeof roots[activeKey]!=="string" || atob(roots[activeKey]).length!==32)
@@ -39,13 +44,17 @@ Deno.serve(async req => {
     const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
     if (!token) return response(401,{});
     const data = await req.json();
+    if (["read","thumbnailRead","gallery","vault","reserve","part","verifyPart","stage","status"].includes(data.action))
+      operation=data.action;
     const id = data.version;
     if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)) return response(400,{});
     const subject = await storageActor(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, token);
+    authorizedAt=performance.now();
     const result = await db.begin(async tx => {
       let action = data.action;
       let reservationName: string | undefined;
       await tx`set local role service_role`;
+      if (action === "gallery") return gallery(tx,subject,data.items,roots,activeKey);
       await tx`select pg_advisory_xact_lock(hashtextextended(${id},341))`;
       if (action === "vault") return vault(tx,subject,data);
       if (action === "reserve") {
@@ -251,11 +260,21 @@ Deno.serve(async req => {
     }
     return response(200,result);
   } catch (error) {
+    failed=true;
+    const safeReasons=["Denied","Inactive","Invalid mapping","Original unavailable","Unexpected part",
+      "Missing staging lease","Unreadable staging version","Source digest mismatch","Verification incomplete",
+      "Missing verified source","Awaiting assembly","Assembly receipts mismatch","Inactive upload"];
+    const reason=error instanceof Error && safeReasons.includes(error.message) ? error.message : "unclassified";
+    console.warn("Storage failure",operation,authorizedAt?"authorized":"preflight",reason);
     const failure = providerFailure(error);
     if (failure) {
       console.warn("Storage provider request failed", failure.status, failure.message);
       return response(503,{code:failure.message,error:"Storage request unavailable"});
     }
     return response(409,{error:"Storage request unavailable"});
+  } finally {
+    const elapsed=Math.round(performance.now()-started);
+    if (failed || elapsed>=5000)
+      console.info("Storage timing",operation,elapsed,"auth_ms",authorizedAt?Math.round(authorizedAt-started):null);
   }
 });

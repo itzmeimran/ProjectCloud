@@ -15,6 +15,7 @@ type Result = {
   exists?: boolean;
   recovery?: string;
   failed?: number;
+  changed?: number;
 };
 export const supportsVault = Platform.OS === "android" && Number(Platform.Version) >= 29 && !!nativeMedia?.privateVault;
 export async function vault(account: string, action: string, data: Record<string,string> = {}): Promise<Result> {
@@ -36,11 +37,20 @@ export function syncVault(account:string) {
 }
 export function observeVault(account:string) {
   if (!supportsVault) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let generation = 0;
+  let delay = 120000;
   function refresh() {
-    if (AppState.currentState === "active") void syncVault(account).catch(() => {});
+    clearTimeout(timer);
+    const ticket = ++generation;
+    if (AppState.currentState !== "active") return;
+    void syncVault(account).then(result => {
+      delay = result.changed || result.failed ? 120000 : Math.min(600000, delay * 2);
+    }, () => { delay = 120000; }).finally(() => {
+      if (ticket === generation) timer = setTimeout(refresh, delay);
+    });
   }
   refresh();
-  const interval = setInterval(refresh, 120000);
   const sub = AppState.addEventListener("change", refresh);
-  return () => { clearInterval(interval); sub.remove(); };
+  return () => { generation++; clearTimeout(timer); sub.remove(); };
 }

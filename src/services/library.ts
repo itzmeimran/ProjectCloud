@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { api } from "./supabase";
 import { watchPage, type PageState } from "./pageLoader";
+import { sharedReads } from "./sharedRead";
 import { useOffline } from "./connection";
 import { watchScroll, type ScrollPage } from "./scrollPage";
 import { kindFromName, storageTotals, type Change, type Entry, type Kind } from "../library/model";
@@ -87,6 +88,8 @@ const ownedScopes = new Set([
   "folder", "photos", "album", "screenshots", "favorite_photos", "recent_photos",
   "all", "favorites", "uploads", "recent",
 ]);
+const shareBrowse = sharedReads<Row[]>();
+let browseSession = 0;
 const photoScopes = new Set(["photos", "album", "screenshots", "favorite_photos", "recent_photos"]);
 const pages = new Map<string, { page: Page; expires: number; refresh: number; photo: boolean }>();
 function cachedPage(request: string) {
@@ -127,6 +130,7 @@ export function refreshAfterUpload() {
 // A device lock hides the current owner without discarding their scoped cache.
 let cacheOwner = "";
 export function suspendLibrary() {
+  browseSession++;
   version.setState({ owner: "" });
 }
 export function setLibraryOwner(owner: string) {
@@ -259,7 +263,7 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
   const offline = useOffline();
   const revision = version(s => s.value);
   const owner = version(s => s.owner);
-  const key = JSON.stringify(query);
+  const key = JSON.stringify(query, Object.keys(query).sort());
   const [position, setPosition] = useState({ key, offset: 0 });
   const offset = position.key === key ? position.offset : 0;
   const sharedPage = ["received", "received_folder", "sent"].includes(query.scope);
@@ -284,13 +288,18 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
     let readStamp = stamp();
     async function read(start: number, signal: AbortSignal) {
       readStamp = stamp();
-      const { data, error } = await api.rpc(browseRpc, {
-        ...JSON.parse(key),
-        page_start: start,
-        page_size: limit + 1,
-      }).abortSignal(signal);
-      if (error) throw error;
-      const rows = data as Row[];
+      const fetchRows = async (requestSignal: AbortSignal) => {
+        const { data, error } = await api.rpc(browseRpc, {
+          ...JSON.parse(key),
+          page_start: start,
+          page_size: limit + 1,
+        }).abortSignal(requestSignal);
+        if (error) throw error;
+        return data as Row[];
+      };
+      const rows = cacheable && !sharedPage
+        ? await shareBrowse(JSON.stringify([browseSession,owner,revision,readStamp,key,start,limit]),signal,fetchRows)
+        : await fetchRows(signal);
       return { entries: rows.slice(0, limit).map(entry), more: rows.length > limit };
     }
     function publish(state: PageState<Page> & { appending?: boolean }) {

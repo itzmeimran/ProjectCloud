@@ -71,14 +71,19 @@ internal class CloudVault(private val context:Context, private val owner:UUID, w
     // copies. A failed or partial listing must never be interpreted as deletion.
     private fun sync():JSONObject {
         if(!local.exists()) return JSONObject()
-        var after=UUID(0,0).toString()
+        val checkpoint=File(root,"sync.cursor")
+        var after=if(checkpoint.exists()) checkpoint.readText().toLongOrNull() ?: 0L else 0L
+        var changed=0
         do {
-            val rows=server.request("list",data=JSONObject().put("after",after)).getJSONArray("rows")
+            val page=server.request("changes",data=JSONObject().put("cursor",after.toString()))
+            val rows=page.getJSONArray("rows")
+            check(rows.length()>0 || !page.getBoolean("more"))
             for(i in 0 until rows.length()) {
                 val row=rows.getJSONObject(i)
                 val id=UUID.fromString(row.getString("id"))
-                check(id.toString()>after)
-                after=id.toString()
+                val revision=row.getString("cursor").toLong()
+                check(revision>after)
+                after=revision
                 if(row.getBoolean("deleted")) { remove(id); continue }
                 val box=row.getString("header")
                 if(header(id).exists()) check(header(id).readText()==box)
@@ -87,15 +92,19 @@ internal class CloudVault(private val context:Context, private val owner:UUID, w
                     pending(id).delete()
                 }
             }
-        } while(rows.length()==100)
+            // A failed page replays idempotently after restart.
+            if(rows.length()>0) checkpoint.replace(after.toString().toByteArray())
+            changed+=rows.length()
+        } while(page.getBoolean("more"))
         var failed=0
         for(id in ids().filter { pending(it).exists() }) {
             try {
                 server.upload(id,header(id).readText(),blob(id))
                 pending(id).delete()
+                changed++
             } catch (_:Exception) { failed++ }
         }
-        return JSONObject().put("failed",failed)
+        return JSONObject().put("failed",failed).put("changed",changed)
     }
     private fun list(master:ByteArray):JSONObject {
         val rows=JSONArray()

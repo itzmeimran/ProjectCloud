@@ -20,6 +20,7 @@ interface NativeMedia {
   ): string;
   releaseSource(uri: string): void;
   fetchThumbnail(account: string, item: string, wifi: boolean): Promise<string>;
+  fetchGalleryBatch?(account:string,items:string[],wifi:boolean,edge:number):Promise<Record<string,{uri:string;bytes:number}>>;
   fetchGalleryThumbnail?(account: string, item: string, wifi: boolean, edge: Variant): Promise<{ uri: string; bytes: number }>;
   invalidate(account: string, item: string): Promise<void>;
   logout(account: string): Promise<void>;

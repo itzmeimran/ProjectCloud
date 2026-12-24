@@ -6,6 +6,9 @@ import { signJob } from "./workerAuth.ts";
 import { layout, rotate } from "./format.mjs";
 import * as b2 from "./b2.ts";
 
+// Throttle only housekeeping. Every signed request still inserts its nonce.
+let nextCleanup = 0;
+
 export async function worker(db:postgres.Sql, roots:Record<string,string>, active:string, req:Request) {
   const raw=await req.text();
   const mac=req.headers.get("x-worker") ?? "";
@@ -21,10 +24,13 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
   const job=await transaction(async tx=>{
     // Never make concurrent claims queue behind a DELETE in another worker's
     // transaction. The unique nonce insert is mandatory even when GC skips.
-    const [gc]=await tx`select pg_try_advisory_xact_lock(2140615,514) as acquired`;
-    if (gc?.acquired)
-      await tx`delete from cloud_private.worker_requests where used_at<now()-interval '5 minutes'`;
     await tx`insert into cloud_private.worker_requests(nonce) values(${nonce})`;
+    if (Date.now() >= nextCleanup) {
+      nextCleanup = Date.now() + 60000;
+      const [gc]=await tx`select pg_try_advisory_xact_lock(2140615,514) as acquired`;
+      if (gc?.acquired)
+        await tx`delete from cloud_private.worker_requests where used_at<now()-interval '5 minutes'`;
+    }
     if (op==="thumbnailBatch" || op==="thumbnailPublish") return {task:"thumbnail"};
     if(op==="check"){
       const [usage]=await tx`select physical_bytes from cloud_private.media_usage`;
@@ -54,10 +60,17 @@ export async function worker(db:postgres.Sql, roots:Record<string,string>, activ
       return {committed:result?.committed===true};
     }
     if(op!=="claim")throw Error("Unknown job");
-    const [row]=await tx`select e.*,u.object_key,u.expires_at,t.total_bytes,t.user_id,
+    // Start with the small active/cleanup sets, not all historical uploads.
+    // Keep the eligibility checks below, including lease expiry and rotation.
+    const [row]=await tx`with candidates as materialized (
+      select id from public.cloud_transfers where status in ('queued','running','paused')
+      union select transfer_id from cloud_private.uploads where cleanup_pending
+      union select version_id from cloud_private.file_envelopes where key_id<${active} or key_id>${active}
+    ) select e.*,u.object_key,u.expires_at,t.total_bytes,t.user_id,
       case when u.cleanup_pending then 'cleanup' when t.status in ('queued','running','paused') and u.expires_at<=now() then 'expire'
         when e.key_id<>${active} then 'rotate' else 'verify' end as task
-      from cloud_private.file_envelopes e join cloud_private.uploads u on u.transfer_id=e.version_id
+      from candidates c join cloud_private.file_envelopes e on e.version_id=c.id
+      join cloud_private.uploads u on u.transfer_id=e.version_id
       join public.cloud_transfers t on t.id=e.version_id
       where e.next_check<=now() and (
         (u.cleanup_pending and e.last_lease+interval '5 minutes'<now()) or

@@ -141,11 +141,12 @@ class CloudMediaModule : Module() {
       val image=RemoteMedia(context,account,item,wifi).fetch(cipherCache,dir)
       Uri.fromFile(image).toString()
     }.runOnQueue(previews)
-    AsyncFunction("fetchGalleryThumbnail") { account:String, item:String, wifi:Boolean, edge:Int ->
+    fun galleryImage(account:String,item:String,wifi:Boolean,edge:Int,grant:org.json.JSONObject?=null):Map<String,Any> {
       val dir = space(account)
       dir.mkdirs()
-      val image = RemoteMedia(context, account, item, wifi).fetch(cipherCache, dir)
-      try {
+      val media=RemoteMedia(context,account,item,wifi)
+      val image = if(grant==null) media.fetch(cipherCache,dir) else media.fetch(cipherCache,dir,grant)
+      return try {
         // Keep only a grid-sized copy of the decrypted image. The encrypted original stays intact.
         if ((edge == 128 || edge == 256) && android.os.Build.VERSION.SDK_INT >= 28) {
           val bitmap = render(context, Uri.fromFile(image), "image", edge)
@@ -157,6 +158,26 @@ class CloudMediaModule : Module() {
         }
         mapOf("uri" to Uri.fromFile(image).toString(), "bytes" to image.length())
       } catch (e: Throwable) { image.delete(); throw e }
+    }
+    AsyncFunction("fetchGalleryThumbnail") { account:String, item:String, wifi:Boolean, edge:Int ->
+      galleryImage(account,item,wifi,edge)
+    }.runOnQueue(previews)
+    AsyncFunction("fetchGalleryBatch") { account:String, items:List<String>, wifi:Boolean, edge:Int ->
+      require(items.size in 1..8 && edge in listOf(128,256,512))
+      val request=RemoteMedia(context,account,items.first(),wifi)
+      val grants=request.gallery(items)
+      val results=mutableMapOf<String,Map<String,Any>>()
+      for (item in items.distinct()) {
+        val grant=grants.optJSONObject(item) ?: continue
+        try {
+          request.access()
+          check(grant.getString("owner")==account)
+          results[item]=galleryImage(account,item,wifi,edge,grant)
+        } catch (_:Exception) {
+          // A failed item can fall back independently without losing its siblings.
+        }
+      }
+      results
     }.runOnQueue(previews)
     AsyncFunction("commitThumbnail") { ticket: String, account: String, uri: String, width: Int, height: Int,wifi:Boolean ->
       val image = File(requireNotNull(local(uri).path)).canonicalFile

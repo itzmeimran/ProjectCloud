@@ -5,9 +5,16 @@ import { Image, StyleSheet, View } from "react-native";
 import type { Entry } from "../library/model";
 import { picture, localUri } from "../library/media";
 import { nativeMedia } from "./native";
+import { galleryBatches } from "./galleryBatch";
 import { galleryPool as pool } from "./thumbnailPool";
 import { useMediaAccount } from "./session";
 import { useWorkspace } from "../services/workspace";
+
+const batch = galleryBatches((owner,items,wifi,edge) => {
+  if (useMediaAccount.getState() !== owner || !nativeMedia?.fetchGalleryBatch)
+    return Promise.reject(new Error("Account unavailable"));
+  return nativeMedia.fetchGalleryBatch(owner,items,wifi,edge);
+});
 
 export function GalleryThumbnail({
   file,
@@ -87,6 +94,8 @@ export function GalleryThumbnail({
           }
         }
         try {
+          if (retain && engine.fetchGalleryBatch)
+            return await batch(owner,file.id,wifi,edge);
           if (retain && engine.fetchGalleryThumbnail)
             return await engine.fetchGalleryThumbnail(owner, file.id, wifi, edge);
           return await engine.fetchThumbnail(owner, file.id, wifi);

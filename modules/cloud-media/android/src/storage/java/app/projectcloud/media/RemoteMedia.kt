@@ -88,8 +88,13 @@ class RemoteMedia(val context:Context, account:String, item:String, val wifiOnly
     })
   }
 
-  fun fetch(cache:CipherCache,dir:File):File {
-    val grant=request("thumbnailRead")
+  fun gallery(items:List<String>):JSONObject {
+    require(items.size in 1..8)
+    return request("gallery",JSONObject().put("items",org.json.JSONArray(items))).getJSONObject("grants")
+  }
+
+  fun fetch(cache:CipherCache,dir:File,grant:JSONObject=request("thumbnailRead")):File {
+    access()
     if(grant.optBoolean("missing")) {
       cache.invalidate(subject,file)
       throw FileNotFoundException()
