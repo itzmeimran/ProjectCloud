@@ -2,8 +2,11 @@ import {requireOptionalNativeModule} from "expo-modules-core";
 import React, { ReactNode } from "react";
 import * as Haptics from "expo-haptics";
 import { fonts } from "./fonts";
-import { codeDigits } from "./access/codeDigits";
+import { clipboardCode, codeDigits } from "./access/codeDigits";
+import { notify } from "./feedback";
 import {
+  AppState,
+  Clipboard,
   Animated, PanResponder,
   Easing,
   StyleSheet,
@@ -310,6 +313,13 @@ export function Row({
     </ButtonSurface>
   );
 }
+async function readClipboardCode(length: number) {
+  const text = Platform.OS === "web"
+    ? await navigator.clipboard.readText()
+    : await Clipboard.getString();
+  return clipboardCode(text, length);
+}
+
 export function OtpInput({ hint, value, onChangeText, length = 6, disabled = false }: {
   hint: string;
   value: string;
@@ -319,10 +329,51 @@ export function OtpInput({ hint, value, onChangeText, length = 6, disabled = fal
 }) {
   const c = useColors();
   const [focused, setFocused] = React.useState(false);
-  // One native field keeps paste, autofill, accessibility and backspace intact.
+  const [canPaste, setCanPaste] = React.useState(false);
+  React.useEffect(() => {
+    let request = 0;
+    let background = AppState.currentState === "background";
+    async function refresh() {
+      const id = ++request;
+      const available = await readClipboardCode(length).then(Boolean, () => false);
+      if (id === request) setCanPaste(available);
+    }
+    if (!background) void refresh();
+    const subscription = AppState.addEventListener("change", state => {
+      if (state === "background") {
+        background = true;
+        request++;
+        setCanPaste(false);
+      } else if (state === "active" && background) {
+        background = false;
+        void refresh();
+      }
+    });
+    return () => {
+      request++;
+      subscription.remove();
+    };
+  }, [length]);
+  async function pasteCode() {
+    try {
+      const code = await readClipboardCode(length);
+      setCanPaste(Boolean(code));
+      if (code) onChangeText(code);
+      else notify(`Copy a ${length}-digit code first.`);
+    } catch {
+      setCanPaste(false);
+      notify("Clipboard unavailable. Try pasting directly into the code field.");
+    }
+  }
   return (
     <View style={{ gap: 8, width: "100%", maxWidth: 410, alignSelf: "center" }}>
-      <Label size={12} strong>{hint}</Label>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 30 }}>
+        <Label size={12} strong>{hint}</Label>
+        {canPaste && <Pressable accessibilityRole="button" disabled={disabled} onPress={pasteCode}
+          hitSlop={8} style={{ paddingVertical: 6, opacity: disabled ? 0.5 : 1 }}>
+          <Text style={{ color: c.accent, fontFamily: fonts.bold, fontSize: typeSize(13) }}>Paste code</Text>
+        </Pressable>}
+      </View>
       <View>
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
           aria-hidden style={{ flexDirection: "row", gap: length > 6 ? 5 : 8 }}>
@@ -339,6 +390,7 @@ export function OtpInput({ hint, value, onChangeText, length = 6, disabled = fal
             );
           })}
         </View>
+        {/* Only the digit boxes should paint text, including during native paste and autofill. */}
         <TextInput
           accessibilityLabel={`${hint}, ${length} digits`}
           editable={!disabled}
@@ -347,12 +399,13 @@ export function OtpInput({ hint, value, onChangeText, length = 6, disabled = fal
           inputMode="numeric"
           autoComplete="one-time-code"
           autoCorrect={false}
-          caretHidden
-          selection={{ start: value.length, end: value.length }}
+          cursorColor="transparent"
           onChangeText={text => onChangeText(codeDigits(value, text, length))}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
+          // iOS ignores touches on views with opacity at or below 0.01.
           style={[StyleSheet.absoluteFill, { width: "100%", height: "100%", color: "transparent",
+            opacity: Platform.OS === "ios" ? 0.02 : 0,
             backgroundColor: "transparent", fontSize: 18 }]}
         />
       </View>

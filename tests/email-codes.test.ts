@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import { test } from "node:test";
-import { codeDigits } from "../src/access/codeDigits";
+import { clipboardCode, codeDigits } from "../src/access/codeDigits";
+
+test("OTP clipboard accepts complete codes and rejects unrelated text", () => {
+  assert.equal(clipboardCode("012 345\n", 6), "012345");
+  assert.equal(clipboardCode("000-007", 6), "000007");
+  for (const text of ["", "123", "1234567", "abc123456"])
+    assert.equal(clipboardCode(text, 6), undefined);
+});
 
 test("OTP typing, paste, autofill and backspace keep leading zeros", () => {
   assert.equal(codeDigits("", "0481 96", 6), "048196");

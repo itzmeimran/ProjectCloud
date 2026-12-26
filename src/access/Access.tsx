@@ -1,4 +1,4 @@
-import { BrandHeader } from "../BrandTitle";
+import { BrandHeader, headerHeight } from "../BrandTitle";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Backdrop } from "../Artwork";
 import {
@@ -132,6 +132,7 @@ export function Access({ route, navigation }: Props<"Access">) {
         <Page
           transparent
           centerContent={!welcome && mode !== "Introduction"}
+          bottom={verify && route.params.flow === "login" ? 14 + headerHeight : undefined}
           inset={26}
           gap={mode === "Introduction" ? 15 : 12}
         >

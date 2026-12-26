@@ -1,3 +1,8 @@
+export function clipboardCode(text: string, length: number) {
+  const digits = text.replace(/[\s-]/g, "");
+  return digits.length === length && /^\d+$/.test(digits) ? digits : undefined;
+}
+
 // Native paste can insert a complete code in the middle of an existing entry.
 export function codeDigits(previous: string, input: string, length: number) {
   const digits = input.replace(/\D/g, "");

@@ -265,11 +265,6 @@ export function VerifyCode({ route, navigation }: Props<"Access">) {
               }}
             />
           )}
-          {factor && (
-            <Label muted size={13}>
-              Lost your authenticator? Contact the ProjectCloud owner to restore access.
-            </Label>
-          )}
         </>
       )}
       {!!error && (
