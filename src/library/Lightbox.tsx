@@ -1,4 +1,5 @@
 import { toggleFavorites } from "./favoriteSelection";
+import { restrictExport } from "../services/shareTools";
 import { MediaOverlay, MediaVisibility } from "../media/MediaChrome";
 import { useConfirmation } from "../ConfirmationSheet";
 import { supportsCloudPreview } from "../media/useRemoteOriginal";
@@ -125,7 +126,7 @@ export function Lightbox({
               { justifyContent: "space-around", paddingBottom: 4 },
             ]}
           >
-            {!file.singleViewConfirmed && !file.passwordRevision && <Action
+            {!file.singleViewConfirmed && !file.passwordRevision && !restrictExport(file.shareOptions) && <Action
               overlay
               plain
               iconOnly

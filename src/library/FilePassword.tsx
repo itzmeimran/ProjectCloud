@@ -33,6 +33,6 @@ export function FilePassword({ id, name, sourceId, accept, close }: {
     <Label strong lines={2}>{name}</Label>
     <Field hint="File password" secret autoComplete="off" value={password} onChangeText={setPassword} />
     {!!message && <Label muted size={13}>{message}</Label>}
-    <Action primary icon={Lock} title={busy ? "Checking…" : "Open file"} disabled={!password || busy} onPress={unlock} />
+    <Action primary icon={Lock} title={busy ? "Checking…" : "Open file"} style={{ marginTop: 16 }} disabled={!password || busy} onPress={unlock} />
   </Sheet>;
 }

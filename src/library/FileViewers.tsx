@@ -19,6 +19,7 @@ export function useFileViewers(owner?: string) {
     let revision = 0;
     async function refresh() {
       const request = ++revision;
+      const start = received;
       const rows: Viewer[] = [];
       for (;;) {
         const { data, error } = await api.from("cloud_file_views")
@@ -29,25 +30,25 @@ export function useFileViewers(owner?: string) {
         if (data.length < 500) break;
       }
       tick(Date.now());
+      if (start !== received) { void refresh(); return; }
       setSnapshot({ owner: owner!, rows });
     }
+    let received = 0;
     const channel = api.channel("file-viewers-" + owner + "-" + Date.now())
       .on("postgres_changes", { event: "*", schema: "public", table: "cloud_file_views",
         filter: "owner_id=eq." + owner }, event => {
         if (!alive) return;
         if (event.eventType === "DELETE") { void refresh(); return; }
+        received++;
         const row = event.new as Viewer;
         tick(Date.now());
         setSnapshot(old => old?.owner === owner
           ? { owner, rows: [...old.rows.filter(v => v.id !== row.id), row] } : old);
-      }).subscribe(status => { if (alive && status === "SUBSCRIBED") void refresh(); });
-    void refresh();
+      }).subscribe(status => { if (alive && (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT")) void refresh(); });
     const listener = AppState.addEventListener("change", state => { if (state === "active") void refresh(); });
-    const timer = setInterval(() => { if (AppState.currentState === "active") void refresh(); }, 60000);
     return () => {
       alive = false;
       listener.remove();
-      clearInterval(timer);
       void api.removeChannel(channel);
     };
   }, [owner]);

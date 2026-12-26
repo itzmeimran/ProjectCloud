@@ -72,7 +72,7 @@ export function watchPage<T>(
     publish({ page: last, loading: true, error: "" });
     timer = setTimeout(() => void load(), delay);
   }
-  if (fresh && last !== undefined) publish({ page: last, loading: false, error: "" });
+  if (fresh && cached !== undefined) publish({ page: cached, loading: false, error: "" });
   else refresh();
   return {
     refresh,

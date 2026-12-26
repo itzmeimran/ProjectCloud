@@ -1,3 +1,4 @@
+import { useScreenEvent } from "../services/screenEvents";
 import { formatDate } from "../dates";
 import {DeviceGuard} from "./DeviceGuard";
 import React, { useEffect, useState } from "react";
@@ -77,7 +78,8 @@ export function ConnectedDevices({ navigation, history = false }: Pick<Props<"Ut
   const offline = useOffline();
   const focused = useIsFocused();
   const c = useColors();
-  const [revision, reload] = useState(0);
+  const [manual, reload] = useState(0);
+  const revision = manual + useScreenEvent("devices");
   const [result, setResult] = useState<{ account: string; revision: number; sessions?: DeviceSession[] }>();
   const refresh = () => reload(value => value + 1);
   useEffect(() => {

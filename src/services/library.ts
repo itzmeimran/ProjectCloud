@@ -1,7 +1,10 @@
+import { screens, screenCursor, signalScreen } from "./screenEvents";
 import { formatDate } from "../dates";
 import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { api } from "./supabase";
+import { shareFlags } from "./shareTools";
+import { exhaustedIds, sharePage } from "./viewedShares";
 import { watchPage, type PageState } from "./pageLoader";
 import { sharedReads } from "./sharedRead";
 import { useOffline } from "./connection";
@@ -9,6 +12,8 @@ import { watchScroll, type ScrollPage } from "./scrollPage";
 import { kindFromName, storageTotals, type Change, type Entry, type Kind } from "../library/model";
 import { galleryPool } from "../media/thumbnailPool";
 import { recipientCode } from "./recipientCode";
+import { affects, allChanges, fileChanges, libraryCursor, observeLibraryChanges,
+  type LibraryChange, type PageScope } from "./libraryEvents";
 
 type Item = {
   id: string;
@@ -31,6 +36,30 @@ type Row = { permission?: string; inherited?: boolean; recipient_count?: number;
   accessed_at: string | null;
   children: number | null;
 };
+async function receivedPage(key:string, owner:string, start:number, limit:number,
+  offsets:Map<number,number>, signal:AbortSignal) {
+  const query = JSON.parse(key);
+  const viewed = query.filter_name === "Viewed";
+  if (viewed) query.filter_name = "Protected";
+  return sharePage<Row>(start,limit,viewed,offsets,async offset => {
+    const {data,error} = await api.rpc(query.filter_name ? "cloud_filtered_shares" : "cloud_shared_browse",
+      {...query,page_start:offset,page_size:100}).abortSignal(signal);
+    if (error) throw Error(error.message);
+    return data;
+  }, async rows => {
+    const flags = (await shareFlags(rows.map(r=>r.item.id))).filter(g=>g.recipient_id===owner);
+    const once = flags.filter(g=>g.once_only).map(g=>g.item_id);
+    const spent = new Set<string>();
+    if (once.length) {
+      const {data,error} = await api.from("cloud_single_views").select("item_id")
+        .eq("recipient_id",owner).in("item_id",once).not("opened_at","is",null).abortSignal(signal);
+      if(error) throw Error(error.message);
+      for(const row of data) spent.add(row.item_id);
+    }
+    return exhaustedIds(flags,spent);
+  });
+}
+
 function entry({
   item: i, permission, inherited, recipient_count, shared_at, expires_at,
   favorite,
@@ -90,57 +119,118 @@ export async function uploadConflictFile(owner: string, parent: string | null, n
 
 type Page = ScrollPage<Entry>;
 const pageSize = 50;
-// Never cache recipient grants or results that can mix owned and shared files.
+// Shared list metadata stays in memory only while connected. Grants are always checked server-side.
 const ownedScopes = new Set([
   "folder", "photos", "album", "screenshots", "favorite_photos", "recent_photos",
-  "all", "favorites", "uploads", "recent",
+  "all", "favorites", "uploads", "recent", "trash",
 ]);
 const shareBrowse = sharedReads<Row[]>();
 let browseSession = 0;
 const photoScopes = new Set(["photos", "album", "screenshots", "favorite_photos", "recent_photos"]);
-const pages = new Map<string, { page: Page; expires: number; refresh: number; photo: boolean }>();
+type CachedPage = PageScope & { shared?: boolean; sensitive?: boolean; page: Page; dirty: boolean; access: number };
+const pages = new Map<string, CachedPage>();
 function cachedPage(request: string) {
   const hit = pages.get(request);
   return hit?.page;
 }
-const version = create(() => ({ value: 0, owner: "", refresh: 0, manual: 0, access: 0 }));
+const version = create(() => ({ value: 0, owner: "", refresh: 0, access: 0, paths: 0, change: allChanges }));
+type Breadcrumbs = { id: string; name: string }[];
+const ownedPaths = new Map<string, Breadcrumbs>();
 export function useLibraryRevision() {
-  return version(s=>s.value);
+  return version(s=>s.value + s.refresh);
 }
 type Totals = ReturnType<typeof storageTotals>;
-type StorageStamp = { owner: string; revision: number; refresh: number; time: number };
+type StorageStamp = { owner: string; revision: number; refresh: number };
 let summary: StorageResult | undefined;
 let inventory: StorageResult | undefined;
-const storageFreshMs = 60000;
-const uploadRefreshMs = 30000;
-let nextUploadRefresh = 0;
-let pendingUploads: ReturnType<typeof setTimeout> | undefined;
-function resetUploadRefresh() {
-  clearTimeout(pendingUploads);
-  pendingUploads = undefined;
-  nextUploadRefresh = 0;
+export function refreshLibrary(change = allChanges) {
+  if (change.paths) ownedPaths.clear();
+  for (const hit of pages.values()) {
+    if (!hit.shared && affects(change, hit, hit.page.entries)) hit.dirty = true;
+  }
+  version.setState(s => ({ refresh: s.refresh + 1,
+    paths: s.paths + Number(change.paths), change }));
 }
-export function refreshLibrary(manual = false) {
-  resetUploadRefresh();
-  version.setState(s => ({ refresh: s.refresh + 1, manual: s.manual + Number(manual) }));
+let live: ReturnType<typeof observeLibraryChanges> | undefined;
+export function refreshAfterUpload(files: Entry[] = []) {
+  // An upload can be reported by the transfer queue, quota check and Realtime.
+  // Confirm the durable cursor so that the same commit only reloads lists once.
+  if (live?.ready) void live.reconcile();
+  else refreshLibrary(fileChanges(files));
 }
-// A single completion can refresh several Home sections. Show the first one
-// immediately and coalesce subsequent changes, including the final upload.
-export function refreshAfterUpload() {
-  if (pendingUploads !== undefined) return;
-  const wait = nextUploadRefresh - Date.now();
-  const notify = () => {
-    pendingUploads = undefined;
-    nextUploadRefresh = Date.now() + 10_000;
-    version.setState(s => ({ refresh: s.refresh + 1 }));
+let cursor = libraryCursor("");
+let advanceScreens = screenCursor();
+function forgetShared() {
+  for (const [key, hit] of pages) if (hit.sensitive) pages.delete(key);
+}
+screens.subscribe((next, prev) => {
+  if (!next.connected || next.shares !== prev.shares) forgetShared();
+});
+export function watchLibrary(owner: string) {
+  const advance = cursor;
+  const current = () => cursor === advance && owner === version.getState().owner;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let generation = 0;
+  let stopped = false;
+  async function schedule() {
+    const ticket = ++generation;
+    clearTimeout(deadline);
+    if (!current() || stopped) return;
+    try {
+      const { data, error } = await api.rpc("cloud_next_share_change");
+      if (!current() || stopped || ticket !== generation) return;
+      if (error) throw error;
+      if (data == null || !Number.isFinite(Number(data))) return;
+      const due = Date.now() + Number(data);
+      function arm() {
+        if (ticket !== generation || stopped || !current()) return;
+        const ms = due - Date.now();
+        if (ms > 0) deadline = setTimeout(arm, Math.min(ms, 2147483647));
+        else signalScreen("shares");
+      }
+      arm();
+    } catch {
+      if (ticket === generation && !stopped) deadline = setTimeout(() => signalScreen("shares"), 30000);
+    }
+  }
+  const unsubscribe = screens.subscribe((next, prev) => {
+    if ((!prev.connected && next.connected) || next.shares !== prev.shares) void schedule();
+  });
+  const observer = observeLibraryChanges(owner, row => {
+    if (!current()) return;
+    advanceScreens(row);
+    const event = advance(row);
+    if (event?.access) version.setState(s => ({ access: s.access + 1 }));
+    if (event?.change) refreshLibrary(event.change);
+  }, () => {
+    // Older servers and failed catch-up reads cannot prove cached data is current.
+    if (current()) { refreshLibrary(); signalScreen("shares"); }
+  }, connected => {
+    if (current() && !stopped) screens.setState({ connected });
+  });
+  live = observer;
+  return {
+    reconcile: observer.reconcile,
+    stop() {
+      stopped = true;
+      generation++;
+      clearTimeout(deadline);
+      unsubscribe();
+      if (live === observer) {
+        screens.setState({ connected: false });
+        live = undefined;
+      }
+      observer.stop();
+    },
   };
-  if (wait > 0 && wait <= 10_000) pendingUploads = setTimeout(notify, wait);
-  else notify();
 }
 // A device lock hides the current owner without discarding their scoped cache.
 let cacheOwner = "";
 export function suspendLibrary() {
   browseSession++;
+  screens.setState({ connected: false });
+  live = undefined;
+  galleryPool.clear();
   version.setState({ owner: "" });
 }
 export function setLibraryOwner(owner: string) {
@@ -148,34 +238,43 @@ export function setLibraryOwner(owner: string) {
     if (version.getState().owner !== owner) version.setState({ owner });
     return;
   }
-  resetUploadRefresh();
   cacheOwner = owner;
+  live = undefined;
+  cursor = libraryCursor(owner);
+  advanceScreens = screenCursor();
+  screens.setState({ connected: false });
   pages.clear();
+  ownedPaths.clear();
   galleryPool.clear();
   summary = undefined;
   inventory = undefined;
-  version.setState(s => ({ owner, value: s.value + 1 }));
+  version.setState(s => ({ owner, value: s.value + 1, paths: s.paths + 1 }));
 }
 export function invalidateLibrary() {
   invalidatePages();
 }
-function invalidatePages(removed: string[] = [], folderRemoved = false) {
+function invalidatePages(removed: string[] = [], folderRemoved = false, change: LibraryChange = allChanges) {
+  if (change.paths) ownedPaths.clear();
   // Keep owned photo results visible during revalidation. A deleted folder may
   // contain descendants whose IDs are not in the current page.
   const deleted = new Set(removed);
   for (const [key, hit] of pages) {
+    if (!folderRemoved && !affects(change, hit, hit.page.entries)) continue;
     if (!hit.photo || folderRemoved) {
       pages.delete(key);
       continue;
     }
     const entries = deleted.size ? hit.page.entries.filter(file => !deleted.has(file.id)) : hit.page.entries;
     hit.page = { entries, offset: entries.length, more: hit.page.more };
-    hit.expires = 0;
+    hit.dirty = true;
   }
   inventory = summary = undefined;
   if (folderRemoved) galleryPool.clear();
   else if (removed.length) galleryPool.invalidate(cacheOwner, removed);
-  version.setState(s => ({ value: s.value + 1 }));
+  version.setState(s => ({ value: s.value + 1, paths: s.paths + Number(change.paths) }));
+}
+export function invalidateEntries(files: Entry[]) {
+  invalidatePages([], false, fileChanges(files));
 }
 export async function manage(command: Change, selected: Entry[] = []) {
   const create = command.type === "create" ? command.entry : undefined;
@@ -228,10 +327,19 @@ export async function manage(command: Change, selected: Entry[] = []) {
     );
   if(command.type==="purge" || command.type==="trash"){
     const folder = selected.some(file => file.kind === "folder");
-    await invalidateRemovedFiles(command.ids, folder);
+    await invalidateRemovedFiles(command.ids, folder, selected.length === command.ids.length ? fileChanges(selected) : allChanges);
     return;
   }
-  invalidateLibrary();
+  if (create) invalidateEntries([create]);
+  else if ((command.type === "rename" || command.type === "favorite") && selected.length === ids?.length)
+    invalidateEntries(selected);
+  else if (command.type === "move" && selected.length === command.ids.length) {
+    const change = fileChanges(selected);
+    // Undo may carry the original entries, so the source is unknown in that case.
+    change.parents = change.parents && !change.parents.includes(command.parent)
+      ? [...change.parents, command.parent] : null;
+    invalidatePages([], false, change);
+  } else invalidateLibrary();
 }
 export async function downloadChildren(folder: Entry): Promise<Entry[]> {
   return folderContents(folder.id, folder.shared === "with", "Name");
@@ -259,6 +367,7 @@ export async function recordAccess(id: string) {
   version.setState(s => ({ access: s.access + 1 }));
 }
 type Query = {
+  filter_name?: string;
   scope: string;
   parent?: string | null;
   term?: string;
@@ -276,28 +385,45 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
   const [position, setPosition] = useState({ key, offset: 0 });
   const offset = position.key === key ? position.offset : 0;
   const sharedPage = ["received", "received_folder", "sent"].includes(query.scope);
-  const browseRpc = sharedPage ? "cloud_shared_browse" : "cloud_browse";
+  const browseRpc = sharedPage ? query.filter_name ? "cloud_filtered_shares" : "cloud_shared_browse" : "cloud_browse";
   const photo = photoScopes.has(query.scope);
+  const folder = query.scope === "folder" || query.scope === "album" ? query.parent ?? null : undefined;
   const pageKey = JSON.stringify([owner, key, offset, infinite, limit]);
   const request = revision + ":" + pageKey;
-  const cacheable = !!owner && ownedScopes.has(query.scope);
+  const sensitive = sharedPage || query.scope === "accessible";
+  const cacheable = !!owner && (ownedScopes.has(query.scope) || sensitive);
   const byAccess = query.scope === "recent" || query.scope === "recent_photos" || query.ordering === "Accessed";
   const [result, setResult] = useState<PageState<Page> & { request: string; appending?: boolean; manual: boolean }>();
   const scroll = useRef<ReturnType<typeof watchScroll<Entry>> | undefined>(undefined);
-  const retained = useRef<{ request: string; page: Page } | undefined>(undefined);
+  const retained = useRef<{ request: string; page: Page; hit: CachedPage } | undefined>(undefined);
   const manualRefresh = useRef(false);
   const delay = query.term ? 250 : 0;
 
   useEffect(() => {
     if (!enabled || !owner || offline) return;
     const stamp = () => version.getState().refresh + (byAccess ? version.getState().access : 0);
-    const hit = cacheable ? pages.get(pageKey) : undefined;
-    const cached = retained.current?.request === request ? retained.current.page : hit?.page;
-    const fresh = !!hit && hit.page === cached && hit.expires > Date.now() && hit.refresh === stamp();
-    let readStamp = stamp();
+    const hit = cacheable && (!sensitive || screens.getState().connected) ? pages.get(pageKey) : undefined;
+    const previous = retained.current?.request === request ? retained.current : undefined;
+    const cached = sensitive && hit?.dirty ? undefined : previous && previous.hit === hit ? previous.page : hit?.page;
+    const fresh = !!hit && !hit.dirty && (!byAccess || hit.access === version.getState().access);
+    if (hit) {
+      pages.delete(pageKey);
+      pages.set(pageKey, hit);
+    }
+    let access = version.getState().access;
+    let dirty = !fresh;
+    let visibleEntries = cached?.entries;
+    const offsets = new Map<number,number>();
     async function read(start: number, signal: AbortSignal) {
-      readStamp = stamp();
+      const readStamp = stamp() + (sensitive ? screens.getState().shares : 0);
+      // Appending to a stale prefix cannot make that prefix current.
+      if (!infinite || start === 0) {
+        access = version.getState().access;
+        dirty = false;
+      }
       const fetchRows = async (requestSignal: AbortSignal) => {
+        if (JSON.parse(key).scope === "received")
+          return receivedPage(key,owner,start,limit,offsets,requestSignal);
         const { data, error } = await api.rpc(browseRpc, {
           ...JSON.parse(key),
           page_start: start,
@@ -320,54 +446,70 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
         return;
       }
       if (cacheable && !loading) {
-        retained.current = page ? { request, page } : undefined;
-        if (!page) pages.delete(pageKey);
+        if (!page) {
+          pages.delete(pageKey);
+          retained.current = undefined;
+        }
         else if (!error && page !== cached) {
+          visibleEntries = page.entries;
           pages.delete(pageKey);
           // Even after a long scroll, retain the first page for the next visit.
           const saved = infinite && page.entries.length > 250
             ? { entries: page.entries.slice(0, limit), more: true, offset: limit }
             : page;
-          if (saved.entries.length <= 250) pages.set(pageKey, { page: saved, expires: Date.now() + 30000, refresh: readStamp, photo });
+          const next = { page: saved, dirty, access, photo, folder, shared: sharedPage, sensitive };
+          retained.current = { request, page, hit: next };
+          if (saved.entries.length <= 250 && (!sensitive || (!dirty && screens.getState().connected))) pages.set(pageKey, next);
           if (pages.size > 16) pages.delete(pages.keys().next().value!);
         }
       }
       setResult({ request, ...state, manual: manualRefresh.current });
     }
-    const options = { delay, keepPrevious: cacheable, cached, fresh, revalidateOnOpen: cacheable && !fresh };
+    const options = { delay, keepPrevious: cacheable && !sensitive, cached, fresh, revalidateOnOpen: cacheable && !fresh };
     const feed = infinite ? watchScroll(read, publish, options) : undefined;
     scroll.current = feed;
     const loader = feed ?? watchPage<Page>(signal => read(offset, signal), publish, options);
     const unsubscribe = version.subscribe((next, previous) => {
-      if (next.refresh !== previous.refresh || (byAccess && next.access !== previous.access)) {
-        if (feed) feed.changed();
+      if ((!sharedPage && next.refresh !== previous.refresh && affects(next.change, { photo, folder }, visibleEntries)) ||
+          (byAccess && next.access !== previous.access)) {
+        dirty = true;
+        if (feed) feed.revalidate();
         else loader.refresh();
       }
     });
-    const poll = sharedPage ? setInterval(() => {
-      // Keep native modules out of the data layer until a mounted screen polls.
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { AppState } = require("react-native") as typeof import("react-native");
-      if (AppState.currentState === "active") (feed?.revalidate ?? loader.refresh)();
-    }, 30000) : undefined;
+    function recheck() {
+      dirty = true;
+      if (feed) feed.revalidate();
+      else loader.refresh();
+    }
+    const stopEvents = sensitive ? screens.subscribe((next, prev) => {
+      if (next.shares !== prev.shares || (!next.connected && prev.connected)) recheck();
+    }) : undefined;
     return () => {
       unsubscribe();
-      clearInterval(poll);
+      stopEvents?.();
       loader.stop();
       manualRefresh.current = false;
       scroll.current = undefined;
     };
-  }, [key, request, pageKey, photo, enabled, owner, offset, delay, cacheable, revision, sharedPage, browseRpc, offline, infinite, limit, byAccess]);
+  }, [key, request, pageKey, photo, folder, enabled, owner, offset, delay, cacheable, revision, sharedPage, sensitive, browseRpc, offline, infinite, limit, byAccess]);
 
   // Keep the outgoing screen visible while its network subscription is paused.
-  const visible = enabled || (retainOnBlur && cacheable);
+  const visible = enabled || (retainOnBlur && cacheable && !sensitive);
   const state = visible && result?.request === request ? result : undefined;
   const current = offline
-    ? visible && cacheable ? state?.page ?? pages.get(pageKey)?.page : undefined
+    ? visible && cacheable && !sensitive ? state?.page ?? pages.get(pageKey)?.page : undefined
     : state ? state.page : visible ? cachedPage(pageKey) : undefined;
   async function selectAll(): Promise<Entry[]> {
     const items = new Map<string, Entry>();
+    const offsets = new Map<number,number>();
     for (let start = 0; start < 500; start += 100) {
+      if(query.scope==="received"){
+        const rows = await receivedPage(key,owner,start,100,offsets,new AbortController().signal);
+        for(const row of rows.slice(0,100)) items.set(row.item.id,entry(row));
+        if(rows.length<=100)return [...items.values()];
+        continue;
+      }
       const { data, error } = await api.rpc(browseRpc, {
         ...JSON.parse(key),
         page_start: start,
@@ -403,7 +545,8 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
     refresh: () => {
       manualRefresh.current = true;
       if (infinite) scroll.current?.refresh();
-      else refreshLibrary(true);
+      else if (sensitive) signalScreen('shares');
+      else refreshLibrary();
     },
   };
 }
@@ -455,49 +598,36 @@ function useStorageCache(enabled: boolean, details: boolean) {
   useEffect(() => {
     if (!enabled || !owner || offline) return;
     const cached = details ? inventory : summary;
-    let next = cached?.revision === revision ? cached.time + uploadRefreshMs : 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let loader: ReturnType<typeof watchPage<StorageResult>> | undefined;
     async function read(signal: AbortSignal): Promise<StorageResult> {
       const refresh = version.getState().refresh;
       const { files, totals } = await scanStorage(owner, signal, details);
-      return { owner, revision, refresh, time: Date.now(), totals, files: details ? files : undefined };
+      return { owner, revision, refresh, totals, files: details ? files : undefined };
     }
-    function schedule(immediate = false) {
-      if (timer && !immediate) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = undefined;
-        next = Date.now() + uploadRefreshMs;
-        if (loader) return loader.refresh();
-        loader = watchPage(read, state => {
-          if (state.loading || version.getState().value !== revision || owner !== version.getState().owner) return;
-          if (!state.page) {
-            if (details) inventory = undefined;
-            else summary = undefined;
-            setResult({ owner, revision, refresh: 0, time: 0, totals: storageTotals([]), failed: true });
-            return;
-          }
-          if (!state.error) {
-            const { files, ...stamp } = state.page;
-            summary = stamp;
-            if (files) inventory = files.length <= 5000 ? state.page : undefined;
-          }
-          setResult(state.page);
-        }, { keepPrevious: true, cached, timeout: 30000 });
-      }, immediate ? 0 : Math.max(details ? 0 : 350, next - Date.now()));
-    }
-    if (!cached || cached.revision !== revision || cached.refresh !== version.getState().refresh ||
-        Date.now() - cached.time >= storageFreshMs) schedule();
+    const fresh = cached?.revision === revision && cached.refresh === version.getState().refresh;
+    const loader = watchPage(read, state => {
+      if (state.loading || version.getState().value !== revision || owner !== version.getState().owner) return;
+      if (!state.page) {
+        if (details) inventory = undefined;
+        else summary = undefined;
+        setResult({ owner, revision, refresh: 0, totals: storageTotals([]), failed: true });
+        return;
+      }
+      if (!state.error && state.page !== cached) {
+        const { files, ...stamp } = state.page;
+        if (!summary || stamp.refresh >= summary.refresh) summary = stamp;
+        if (files) inventory = files.length <= 5000 ? state.page : undefined;
+      }
+      setResult(state.page);
+    }, { keepPrevious: true, cached, fresh, delay: details ? 0 : 350, timeout: 30000 });
     const unsubscribe = version.subscribe((s, prev) => {
-      if (s.refresh !== prev.refresh) schedule(s.manual !== prev.manual);
+      if (s.refresh !== prev.refresh) loader.refresh();
     });
-    return () => { unsubscribe(); clearTimeout(timer); loader?.stop(); };
+    return () => { unsubscribe(); loader.stop(); };
   }, [enabled, details, owner, revision, offline]);
   if (!owner) return;
   const cached = details ? inventory : summary;
   if (result?.owner === owner && result.revision === revision &&
-      (!cached || result.time >= cached.time)) return result;
+      (!cached || result.refresh >= cached.refresh)) return result;
   return cached?.owner === owner && cached.revision === revision ? cached : undefined;
 }
 
@@ -517,28 +647,31 @@ export function useStorageFiles(enabled: boolean) {
 export function usePath(id?: string, enabled = true, reuseOwned = false) {
   const owner = version(s => s.owner);
   const offline = useOffline();
-  const refresh = version(s => s.manual);
-  const fresh = useRef<{ key: string; expires: number } | undefined>(undefined);
+  const shareVersion = screens(s => reuseOwned ? 0 : s.shares);
+  const refresh = version(s => s.paths);
   const [path, setPath] = useState<{
     id: string;
     owner: string;
     revision: number;
-    entries: { id: string; name: string }[];
+    entries: Breadcrumbs;
   }>();
   const revision = version((s) => s.value);
   useEffect(() => {
     if (!enabled || !id || !owner || offline) return;
-    const key = JSON.stringify([owner, id, revision, refresh, browseSession]);
-    if (reuseOwned && fresh.current?.key === key && fresh.current.expires > Date.now()) return;
+    if (reuseOwned && ownedPaths.has(id)) return;
     const controller = new AbortController();
     void api.rpc("cloud_breadcrumbs", { item_id: id }).abortSignal(controller.signal).then(({ data, error }) => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || owner !== version.getState().owner || refresh !== version.getState().paths) return;
       if (error && reuseOwned && (!error.code || error.code === "57014")) return;
-      fresh.current = !error && data?.length ? { key, expires: Date.now() + 30000 } : undefined;
+      if (reuseOwned && !error && data?.length) {
+        ownedPaths.set(id, data);
+        if (ownedPaths.size > 16) ownedPaths.delete(ownedPaths.keys().next().value!);
+      }
       setPath({ id, owner, revision, entries: data ?? [] });
     });
     return () => controller.abort();
-  }, [id, owner, offline, revision, enabled, reuseOwned, refresh]);
+  }, [id, owner, offline, revision, enabled, reuseOwned, refresh, shareVersion]);
+  if (owner && reuseOwned && id && ownedPaths.has(id)) return ownedPaths.get(id)!;
   return owner && path && path.owner === owner && path.id === id && path.revision === revision ? path.entries : [];
 }
 export type LibraryServices = {
@@ -554,8 +687,8 @@ export async function share(file: Entry) {
   return services.share(file);
 }
 
-export async function invalidateRemovedFiles(ids: string[], folder = false) {
-  invalidatePages(ids, folder);
+export async function invalidateRemovedFiles(ids: string[], folder = false, change = allChanges) {
+  invalidatePages(ids, folder, change);
   await expireMedia(ids, folder);
 }
 

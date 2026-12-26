@@ -3,7 +3,7 @@ import {Location} from "./Organize";
 import { reversible } from "./FileTools";
 import { MediaDetails } from "./MediaDetails";
 import { useConfirmation } from "../ConfirmationSheet";
-import { invalidateLibrary, useLibraryPage, usePath } from "../services/library";
+import { invalidateLibrary, useLibraryRevision, useLibraryPage, usePath } from "../services/library";
 import { PageNavigation } from "./PageNavigation";
 import { api } from "../services/supabase";
 import React, { useState } from "react";
@@ -105,6 +105,7 @@ export function Controls({
   const [pending, setPending] = useState<Entry[]>([]);
   const [name, setName] = useState("");
   const [dest, setDest] = useState<string | null>(null);
+  const revision = useLibraryRevision();
   const destinations = useLibraryPage(
     { scope: "folder", category: "folder", parent: dest, ordering: "Name" },
     mode === "move" || mode === "copy",
@@ -125,7 +126,7 @@ export function Controls({
     return () => {
       active = false;
     };
-  }, [mode, first?.id, first?.kind]);
+  }, [mode, first?.id, first?.kind, revision]);
   const excluded = subtree(files, ids);
   async function run(fn: () => Promise<void>, onSuccess = done) {
     if (busy) return;
@@ -211,7 +212,7 @@ export function Controls({
                 : mode === "queued" ? "Upload queued"
                 : mode === "access" ? "Your access"
                 : mode === "share"
-                  ? (first?.shared === "with" ? "Sharing details" : "Share file")
+                  ? (first?.shared === "with" ? "Sharing details" : selected.length > 1 ? "Share items" : first?.kind === "folder" ? "Share folder" : "Share file")
                   : mode === "gallery"
                     ? "Add photos"
                     : mode === "scan"
@@ -315,7 +316,7 @@ export function Controls({
         />
       )}
       {(mode === "share" || mode === "access") && first && (
-        <Sharing key={first.id} file={first} accessOnly={mode === "access"} />
+        <Sharing key={first.id} file={first} files={selected} close={close} accessOnly={mode === "access"} />
       )}
       {mode==="info" && first && !first.previewOnly && <Location file={first} path={infoPath}/>}
       {mediaInfo && first && <MediaDetails file={first} path={infoPath} />}

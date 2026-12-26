@@ -1,3 +1,4 @@
+import { useScreenEvent } from "../services/screenEvents";
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, AppState, SectionList, View } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
@@ -36,9 +37,10 @@ function Inbox({ account }: { account?: string }) {
   const [saving, setSaving] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [refresh, reload] = useState(0);
+  const inboxVersion = useScreenEvent("inbox");
   const start = startOfWeekWindow(new Date());
-  const request = useMemo(() => account && focused && !offline ? { account, start, refresh } : undefined,
-    [account, focused, offline, start, refresh]);
+  const request = useMemo(() => account && focused && !offline ? { account, start, refresh, inboxVersion } : undefined,
+    [account, focused, offline, start, refresh, inboxVersion]);
   const [result, setResult] = useState<{ request: NonNullable<typeof request>; failed: boolean }>();
   const pending = !!request && request !== result?.request;
   const failed = !!request && request === result?.request && result.failed;

@@ -1,4 +1,5 @@
 import { api } from "./supabase";
+import { shareTool, type ShareOptions } from "./shareTools";
 import type { Entry } from "../library/model";
 
 export const contactPattern = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
@@ -59,12 +60,14 @@ export async function sharedDetail(id: string) {
   };
   const { data: session } = await api.auth.getSession();
   if (!session.session) throw Error("Sign in to check access.");
-  const [once, passwords] = await Promise.all([
+  const [once, passwords, options] = await Promise.all([
     file.kind === "folder" ? undefined : singleView(id, session.session.user.id),
     file.kind === "folder" ? [] : passwordStatus([id]),
+    shareTool<ShareOptions[]>("options",id),
   ]);
   return {
     once,
+    options: options[0] as ShareOptions | undefined,
     passwordRevision: passwords[0]?.revision,
     file,
     permission: row.permission,

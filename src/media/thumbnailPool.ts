@@ -1,7 +1,6 @@
 import { ThumbnailQueue, type MediaIdentity, type Variant } from "./derivatives";
 
-// Stay below Android's 15-minute temporary-file sweep and leave room for active previews.
-const lifetime = 10 * 60_000;
+// Bound idle previews by space. A missing native file is handled by GalleryThumbnail.onError.
 const maxBytes = 20 * 1024 * 1024;
 const maxIdle = 200;
 type Output = { uri: string; bytes: number };
@@ -10,8 +9,6 @@ type Work = {
   active: number;
   ready: Promise<string | undefined>;
   output?: Output;
-  expires: number;
-  timer?: ReturnType<typeof setTimeout>;
   dispose: (uri: string) => Promise<unknown>;
 };
 
@@ -29,7 +26,6 @@ export class ThumbnailPool {
 
   private wake(key: string, job: Work) {
     if (this.idle.get(key) !== job) return;
-    clearTimeout(job.timer);
     this.idle.delete(key);
     this.idleBytes -= job.output!.bytes;
   }
@@ -48,6 +44,10 @@ export class ThumbnailPool {
     for (const [key, job] of this.jobs) this.remove(key, job);
   }
 
+  trimIdle() {
+    for (const [key, job] of this.idle) this.remove(key, job);
+  }
+
   invalidate(owner: string, ids: string[]) {
     const files = new Set(ids);
     for (const [key, job] of this.jobs) {
@@ -56,8 +56,7 @@ export class ThumbnailPool {
   }
 
   peek(identity: MediaIdentity, edge: Variant) {
-    const job = this.jobs.get(cacheKey(identity, edge));
-    return job && job.expires > Date.now() ? job.output?.uri : undefined;
+    return this.jobs.get(cacheKey(identity, edge))?.output?.uri;
   }
 
   acquire(
@@ -69,19 +68,14 @@ export class ThumbnailPool {
   ) {
     const key = cacheKey(identity, edge);
     let job = this.jobs.get(key);
-    if (job?.output && job.expires <= Date.now()) {
-      this.remove(key, job);
-      job = undefined;
-    }
     if (!job) {
-      const entry: Work = { identity, active: 0, ready: Promise.resolve(undefined), expires: 0, dispose };
+      const entry: Work = { identity, active: 0, ready: Promise.resolve(undefined), dispose };
       // A replacement must not join a still-running render invalidated for the same file.
       entry.ready = (retain ? this.galleryQueue : this.queue)
         .schedule({ ...identity, version: String(++this.sequence) }, edge, async () => {
           if (!entry.active || this.jobs.get(key) !== entry) return;
           const result = await render();
           entry.output = typeof result === "string" ? { uri: result, bytes: 2 * 1024 * 1024 } : result;
-          entry.expires = Date.now() + lifetime;
         })
         .then(() => {
           if (this.jobs.get(key) === entry && entry.output) return entry.output.uri;
@@ -107,10 +101,8 @@ export class ThumbnailPool {
         if (--lease.active) return;
         void lease.ready.then(() => {
           if (lease.active || this.idle.get(key) === lease) return;
-          const remaining = lease.expires - Date.now();
-          if (!retain || !lease.output || remaining <= 0 || this.jobs.get(key) !== lease)
+          if (!retain || !lease.output || this.jobs.get(key) !== lease)
             return this.remove(key, lease);
-          lease.timer = setTimeout(() => this.remove(key, lease), remaining);
           this.idle.set(key, lease);
           this.idleBytes += lease.output.bytes;
           while (this.idle.size > maxIdle || this.idleBytes > maxBytes) {

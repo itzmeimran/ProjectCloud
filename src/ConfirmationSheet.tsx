@@ -1,6 +1,6 @@
 import React from "react";
 import { View } from "react-native";
-import { Download,Check, CircleX, EyeOff, Hourglass, RotateCcw, Trash2, UserMinus, X, type LucideIcon } from "lucide-react-native";
+import { Ban, Download,Check, CircleX, EyeOff, Flag, Hourglass, LogOut, RotateCcw, Trash2, UserMinus, X, type LucideIcon } from "lucide-react-native";
 import { Action, Label, Sheet, useColors } from "./ui";
 
 type Props = {
@@ -55,6 +55,9 @@ const actions = {
   purge: { icon: Trash2, confirmLabel: "Remove" },
   empty: { icon: Trash2, confirmLabel: "Empty Trash" },
   hide: { icon: EyeOff, confirmLabel: "Hide item" },
+  block: { icon: Ban, confirmLabel: "Block sender" },
+  report: { icon: Flag, confirmLabel: "Report file" },
+  leave: { icon: LogOut, confirmLabel: "Leave" },
   revoke: { icon: UserMinus, confirmLabel: "Remove access" },
   cancelUploads: { icon: CircleX, confirmLabel: "Cancel uploads", cancelLabel: "Keep uploads", cancelIcon: Check },
   cancelTransfer: { icon: CircleX, confirmLabel: "Cancel transfer", cancelLabel: "Keep transfer", cancelIcon: Check },

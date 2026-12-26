@@ -1,6 +1,7 @@
 import React from "react";
 import { Animated, Clipboard, Easing, Share, useWindowDimensions, View } from "react-native";
-import { Copy, Share2 } from "lucide-react-native";
+import { Copy, QrCode, Share2 } from "lucide-react-native";
+import { MyCode } from "./RecipientQR";
 import { recipientCode } from "../services/recipientCode";
 import { useMotionPreference } from "../useMotionPreference";
 import { Action, Label, layout, report, themePalettes, useColors } from "../ui";
@@ -11,6 +12,7 @@ export function RecipientCard({ account, notify }: { account: string; notify: (m
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 380;
   const code = recipientCode(account);
+  const [qr, showQR] = React.useState(false);
   const reduceMotion = useMotionPreference();
   const [flight] = React.useState(() => new Animated.Value(0));
   const lift = flight.interpolate({
@@ -58,7 +60,9 @@ export function RecipientCard({ account, notify }: { account: string; notify: (m
           Clipboard.setString(code);
           notify("Recipient code copied");
         }} />
-        <Action small plain icon={Share2} title="Share code" iconOnly={width < 352 * Math.max(1, fontScale)}
+        <Action plain iconOnly icon={QrCode} title="Show my QR code" onPress={() => showQR(true)} />
+        {qr && <MyCode code={code} close={() => showQR(false)} />}
+        <Action small plain icon={Share2} title="Share code" iconOnly={width < 416 * Math.max(1, fontScale)}
           style={compact && { paddingHorizontal: 4 }}
           onPress={shareCode} />
       </View>

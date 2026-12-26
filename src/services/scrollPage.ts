@@ -36,7 +36,7 @@ export function watchScroll<T extends { id: string }>(
     operation = watchPage(async signal => {
       const items = new Map((append ? previous?.entries ?? [] : []).map(item => [item.id, item]));
       // Shared grants can expire anywhere in the loaded range. Replace it
-      // atomically on a poll, including removals, without resetting to page one.
+      // atomically on an event, including removals, without resetting to page one.
       const target = revalidate ? previous?.offset ?? 0 : 0;
       let offset = start;
       let more: boolean;
@@ -57,7 +57,7 @@ export function watchScroll<T extends { id: string }>(
       publish({ ...state, page: revalidate && state.loading ? previous : state.page, appending: append && state.loading,
         error: retryAppend && state.error ? "Couldn’t load more files." : state.error });
       if (!state.loading) {
-        // A shared-access poll can land while another page is loading.
+        // A shared-access event can land while another page is loading.
         // Recheck the whole loaded range before accepting further appends.
         if (pendingRevalidation) {
           pendingRevalidation = pendingChange = false;
@@ -72,8 +72,8 @@ export function watchScroll<T extends { id: string }>(
     }, { cached: previous, keepPrevious: options.keepPrevious || append,
       delay: append ? 0 : options.delay, retryDelay: options.retryDelay });
   }
-  if (current && options.keepPrevious && (options.fresh || (current.extended && !options.revalidateOnOpen))) {
-    // An owned list restored from the short-lived cache already has its first page.
+  if (current && (options.fresh || (options.keepPrevious && current.extended && !options.revalidateOnOpen))) {
+    // An unchanged owned list already has its first page.
     publish({ page: current, loading: false, error: "" });
   } else load(false);
   return {

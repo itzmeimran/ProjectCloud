@@ -3,6 +3,7 @@ import type * as Expo from "expo-modules-core";
 import { newId, type Entry } from "../library/model";
 import type { Transfer } from "./workspace";
 import { sharedDetail } from "./sharing";
+import { restrictExport } from "./shareTools";
 import { api } from "./supabase";
 import { sourceGroups } from "../library/uploadMatches";
 import { fairIntake } from "../library/backupPlan";
@@ -197,7 +198,8 @@ export async function enqueueCopies(
 ) {
   queue(); // Require native support before the server creates any folders.
   if (sharedSource && ids.length === 1) {
-    const { file, once, passwordRevision } = await sharedDetail(ids[0]);
+    const { file, once, passwordRevision, options } = await sharedDetail(ids[0]);
+    if (restrictExport(options)) throw Error("The owner disabled copying.");
     if (passwordRevision) throw Error("Password-protected files can’t be copied.");
     if (once) throw Error("View-once files can’t be copied.");
     if (file.kind === "folder") throw Error("Select an individual shared file to copy.");

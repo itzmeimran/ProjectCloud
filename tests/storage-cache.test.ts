@@ -3,14 +3,13 @@ import Module, { createRequire } from "node:module";
 import { mock, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 
-// Storage schedules a refresh, then the page loader schedules its read.
-// Let both timers run even when the machine is busy compiling.
+// Let the page loader's scheduled read run before mounting again.
 async function flushStorageRead() {
   await wait(0);
   await wait(0);
 }
 
-test("Storage, Duplicates and Home reuse the same account inventory until stale or invalidated", async () => {
+test("Storage, Duplicates and Home reuse the same account inventory until a change", async () => {
   // Simulate a fresh screen mount each time, with no retained component state.
   let cleanup: (() => void) | undefined;
   const hooks = {
@@ -76,7 +75,7 @@ test("Storage, Duplicates and Home reuse the same account inventory until stale 
     mock.method(Date, "now", () => time);
     assert.equal(mount()?.files[0].id, "alice");
     await flushStorageRead();
-    assert.deepEqual(reads, ["alice", "alice"]);
+    assert.deepEqual(reads, ["alice"], "time alone never expires the inventory");
     library.invalidateLibrary();
     assert.equal(mount(), undefined);
     await flushStorageRead();
@@ -94,7 +93,7 @@ test("Storage, Duplicates and Home reuse the same account inventory until stale 
     cleanup?.();
     assert.equal(library.useHomeStorage(true).totals?.image, 42);
     assert.equal(totalsReads, 1, "Home gets one summary without downloading the inventory");
-    assert.deepEqual(reads, ["alice", "alice", "alice", "bob"]);
+    assert.deepEqual(reads, ["alice", "alice", "bob"]);
   } finally {
     cleanup?.();
     mock.restoreAll();

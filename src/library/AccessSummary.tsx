@@ -1,7 +1,9 @@
+import { useScreenEvent } from "../services/screenEvents";
 import { formatDate } from "../dates";
+import { durationText, restrictExport } from "../services/shareTools";
 import React, { useEffect, useState } from "react";
 import { View } from "react-native";
-import { Clock, Download, Eye, FolderPlus, Pencil, Repeat, Upload, Users, type LucideIcon } from "lucide-react-native";
+import { Clock, Download, Eye, FolderPlus, Pencil, Repeat, Stamp, Upload, Users, type LucideIcon } from "lucide-react-native";
 import { api } from "../services/supabase";
 import type { sharedDetail } from "../services/sharing";
 import { Label, layout, useColors } from "../ui";
@@ -20,13 +22,14 @@ export function timeRemaining(end: number, now: number) {
 
 export function AccessSummary({ detail, actions }: { detail: Detail; actions: string[] }) {
   const c = useColors();
-  const { file, expiresAt, inherited, once, passwordRevision } = detail;
+  const { file, expiresAt, inherited, once, passwordRevision, options } = detail;
   const folder = file.kind === "folder";
-  const [download, setDownload] = useState<boolean | null>();
+  const [permission, setDownload] = useState<{ id: string; revision: number; allowed: boolean | null }>();
   const [now, setNow] = useState(Date.now);
   const end = expiresAt ? Date.parse(expiresAt) : Infinity;
   const expired = now >= end;
 
+  const shareVersion = useScreenEvent("shares");
   useEffect(() => {
     if (!expiresAt || expired) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -37,21 +40,25 @@ export function AccessSummary({ detail, actions }: { detail: Detail; actions: st
     if (folder || expired) return;
     let active = true;
     void api.rpc("cloud_shared_download_allowed", { resource: file.id }).then(({ data, error }) => {
-      if (active) setDownload(!error && typeof data === "boolean" ? data : null);
+      if (active) setDownload({ id: file.id, revision: shareVersion, allowed: !error && typeof data === "boolean" ? data : null });
     });
     return () => { active = false; };
-  }, [file.id, folder, expired]);
+  }, [file.id, folder, expired, shareVersion]);
 
   const allowed = (action: string) => actions.includes(action) ? "Allowed" : "Not allowed";
+  const download = permission?.id === file.id && permission.revision === shareVersion ? permission.allowed : undefined;
   const original = download === undefined ? "Checking…" : download === null ? "Unverified"
     : download ? "Allowed" : "Blocked";
+  const exhausted = !!options?.view_limit && options.views >= options.view_limit;
   const rows: [LucideIcon, string, string][] = [
-    [Eye, folder ? "Browse folder" : "Open original", folder ? "Allowed" : once === "used" ? "Already viewed"
-      : passwordRevision ? "Password required" : once ? "One preview" : original],
+    [Eye, folder ? "Browse folder" : "Open file", folder ? "Allowed" : exhausted ? "No views left" : once === "used" ? "Already viewed"
+      : passwordRevision ? "Password required" : once ? "One preview" : restrictExport(options) ? "Preview only" : original],
     [Download, "Download", folder ? "Varies by file" : original],
-    [Repeat, "View limit", once ? "View once" : "No count limit"],
+    [Repeat, "View limit", once ? "View once" : options?.view_limit ? Math.max(0,options.view_limit-options.views)+" remaining" : "No count limit"],
     [Pencil, "Rename", allowed("rename")],
   ];
+  if(options?.duration_seconds) rows.push([Clock,"Per preview",durationText(options.duration_seconds)]);
+  if(options?.watermark) rows.push([Stamp,"Watermark","Your recipient code"]);
   if (folder) rows.push([Upload, "Upload files", allowed("upload")],
     [FolderPlus, "Create subfolders", allowed("create_folder")]);
   rows.push([Users, "Manage access", "Owner only"]);
@@ -63,7 +70,7 @@ export function AccessSummary({ detail, actions }: { detail: Detail; actions: st
       <Label muted size={13}>{inherited ? "Access via parent folder" : "Shared directly with you"}</Label>
       {!expired && once && <Label size={13}>{once === "used" ? "You can’t open this file again." : "Closing the preview ends your access."}</Label>}
       {!expired && passwordRevision && <Label size={13}>Enter the file password every time you open it.</Label>}
-      {!expired && !passwordRevision && !once && download === false && <Label size={13}>Only file details and available thumbnails are visible.</Label>}
+      {!expired && !passwordRevision && !once && !restrictExport(options) && download === false && <Label size={13}>Only file details and available thumbnails are visible.</Label>}
       <View style={[layout.row, { gap: 6 }]}>
         <Clock size={15} color={c.accent} />
         <Label strong size={14}>{expiresAt ? timeRemaining(end, now) : "No expiry"}</Label>

@@ -2,6 +2,7 @@ import { isPdf } from "../library/model";
 import { useEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 import { api } from "../services/supabase";
+import { invalidateLibrary } from "../services/library";
 import type { Entry } from "../library/model";
 import { useWorkspace } from "../services/workspace";
 import { nativeMedia } from "./native";
@@ -50,7 +51,9 @@ export function useRemoteOriginal(file?: Entry, attempt = 0) {
     });
     const sourceId = received && uri.includes(".privateMedia/") ? uri.split("/").pop() : undefined;
     function presence(state: "active" | "idle" | "closed") {
-      if (sourceId) void api.rpc("cloud_view_presence", { resource: id, source_id: sourceId, state }).then(() => {});
+      if (sourceId) void api.rpc("cloud_view_presence", { resource: id, source_id: sourceId, state }).then(({error}) => {
+        if (!error && state === "closed" && useMediaAccount.getState() === account) invalidateLibrary();
+      });
     }
     const subscription = sourceId ? AppState.addEventListener("change", state =>
       presence(state === "active" ? "active" : "idle")) : undefined;
@@ -70,12 +73,30 @@ export function useRemoteOriginal(file?: Entry, attempt = 0) {
   }, [account, id, kind, key, wifi, reusable, received]);
   const uri = source?.key === key ? source.uri : undefined;
   const locked = !!revision && (!uri || unlocked !== uri);
+  const seconds = file?.shareOptions?.duration_seconds;
+  const [ended, end] = useState<string>();
+  const [deadline, setDeadline] = useState<{uri:string; at:number}>();
+  useEffect(() => {
+    if (!uri || !seconds || locked) return;
+    const cutoff = deadline?.uri === uri ? deadline.at : Date.now() + seconds * 1000;
+    let active = true;
+    if (deadline?.uri !== uri) queueMicrotask(() => {
+      if (active) setDeadline({uri, at:cutoff});
+    });
+    const finish = () => { if (Date.now() >= cutoff) end(uri); };
+    const timer = setTimeout(() => end(uri), Math.max(0, cutoff - Date.now()));
+    const listener = AppState.addEventListener("change", finish);
+    return () => {active=false;clearTimeout(timer);listener.remove();};
+  }, [uri, seconds, locked, deadline]);
+  const timedOut = !!uri && ended === uri;
   const sourceId = uri?.includes(".privateMedia/") ? uri.split("/").pop() : undefined;
   return {
     unlock: locked && sourceId && id && file && uri ? {
       sourceId, id, name: file.name, accept: () => allow(uri),
     } : undefined,
-    file: locked ? undefined : file && uri ? { ...file, uri } : file,
+    timedOut,
+    expiresAt: seconds && !locked && deadline?.uri === uri ? deadline?.at : undefined,
+    file: locked || timedOut ? undefined : file && uri ? { ...file, uri } : file,
     pending: !!id && !!account && supportsCloudPreview && source?.key !== key,
     failed: source?.key === key && (!source.uri || (!!revision && !sourceId)),
     discard: () => {

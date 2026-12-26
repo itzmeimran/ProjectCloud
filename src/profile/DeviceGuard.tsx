@@ -1,3 +1,4 @@
+import { useScreenEvent } from "../services/screenEvents";
 import { formatDate } from "../dates";
 import React, { useEffect, useState } from "react";
 import { View } from "react-native";
@@ -12,6 +13,7 @@ export function DeviceGuard() {
   const [value, set] = useState<State>();
   const [target, ask] = useState<string>();
   const [busy, wait] = useState(false);
+  const revision = useScreenEvent("devices");
   useEffect(() => {
     let active = true;
     void api
@@ -22,7 +24,7 @@ export function DeviceGuard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [revision]);
   if (!value) return null;
   const enabled = !!value.expires;
   const title = enabled

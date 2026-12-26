@@ -11,8 +11,7 @@ import { nativeMedia } from "../media/native";
 import { useLocalOriginal } from "../media/useLocalOriginal";
 import type { Entry } from "./model";
 import { useFavoriteState } from "./favoriteSelection";
-import { api } from "../services/supabase";
-import { passwordStatus } from "../services/sharing";
+import { shareFlags } from "../services/shareTools";
 import { useWorkspace } from "../services/workspace";
 
 type Shortcut = {
@@ -66,11 +65,8 @@ export function FileActions({ files, done, busy, navigate, download, favorite, r
     if (owned || !account) return;
     let active = true;
     const resources = JSON.parse(ids) as string[];
-    void Promise.all([
-      api.from("cloud_single_views").select("item_id").eq("recipient_id", account).in("item_id", resources).limit(1),
-      passwordStatus(resources),
-    ]).then(([{ data, error }, passwords]) => {
-      if (active && !error && !data.length && !passwords.length) setAllowed(ids);
+    void shareFlags(resources).then(flags => {
+      if (active && !flags.some(f => f.restricted)) setAllowed(ids);
     }).catch(() => { /* Keep export actions hidden until verified. */ });
     return () => { active = false; };
   }, [ids, account, owned]);
@@ -82,7 +78,7 @@ export function FileActions({ files, done, busy, navigate, download, favorite, r
   const uri = local?.uri;
   const external = nativeMedia && uri && /^(file|content):/.test(uri) && !uri.includes(".privateMedia/");
   const shortcuts: Shortcut[] = [];
-  if (single) shortcuts.push({
+  if (single || owned) shortcuts.push({
     title: owned ? "Share" : "Access", label: owned ? "Share and manage access" : "View your permissions",
     icon: owned ? Share2 : Info, press: () => navigate(owned ? "share" : "access"),
   });

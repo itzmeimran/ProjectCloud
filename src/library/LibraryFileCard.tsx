@@ -36,7 +36,8 @@ function SharingStatus({ file }: { file: Entry }) {
   );
 }
 
-export function LibraryFileCard({ file, choosing = false, selected = false, open, select, actions, notify, sharing, quickAction, viewers }: {
+export function LibraryFileCard({ file, choosing = false, selected = false, open, select, actions, notify, sharing, quickAction, viewers, shareBadge }: {
+  shareBadge?: string;
   viewers?: ViewStatus;
   file: Entry;
   choosing?: boolean;
@@ -76,6 +77,7 @@ export function LibraryFileCard({ file, choosing = false, selected = false, open
           onPress={open} onLongPress={select}
           style={[layout.row, { flex: 1, paddingVertical: 14, paddingLeft: 12, paddingRight: 6, gap: 10 }]}>
           <FilePreview file={file}>
+            {!!shareBadge && <Label muted size={11} lines={2}>{shareBadge}</Label>}
             {sharing ? (choosing || quickAction) && <SharingStatus file={file} /> : !!file.sharingSummary && <Label muted size={11} lines={1}>{file.sharingSummary}</Label>}
           </FilePreview>
           {viewers && !choosing && <FileViewers status={viewers} />}

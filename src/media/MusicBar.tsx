@@ -118,6 +118,7 @@ function ResolveTrack({ track }: { track: Track }) {
     }
   }, [local, track]);
   const remote = useRemoteOriginal(local, track.attempt);
+  useEffect(()=>{if(remote.timedOut)stopMusic();},[remote.timedOut]);
   const source = remote.file && playback(remote.file);
   const failed = remote.failed || (!shared.pending && !source && (!shared.file || !supportsCloudPreview || !shared.file.owner));
   useEffect(() => {

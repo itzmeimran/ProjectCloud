@@ -42,6 +42,11 @@ function ResolveVideo({ request }: { request: VideoRequest }) {
   const shared = useSharedPreview(file, attempt);
   const local = useLocalOriginal(shared.file);
   const remote = useRemoteOriginal(local, attempt);
+  const watermark = remote.file?.shareOptions?.watermark ? request.account : undefined;
+  useLayoutEffect(()=>{
+    useVideoSession.setState({watermark,timedOut:remote.timedOut,expiresAt:remote.expiresAt});
+    return ()=>{useVideoSession.setState({watermark:undefined,timedOut:false,expiresAt:undefined});};
+  },[watermark,remote.timedOut,remote.expiresAt]);
   const source = remote.file && playback(remote.file);
   const [stalled, setStalled] = useState(false);
   if (remote.unlock && !stalled) return <FilePassword key={remote.unlock.sourceId} {...remote.unlock} close={() => setStalled(true)} />;

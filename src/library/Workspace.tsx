@@ -2,7 +2,9 @@ import { formatDate } from "../dates";
 import { PhotoReview } from "./PhotoReview";
 import { ScreenHeader } from "../WorkspaceHeader";
 import { useFileViewers } from "./FileViewers";
+import { ShareFilters, useShareBadges } from "./ShareFilters";
 import { singleView } from "../services/sharing";
+import { shareTool, viewPrompt, type ShareOptions } from "../services/shareTools";
 import { ConfirmationSheet } from "../ConfirmationSheet";
 import {extensionQuery} from "./organizationRules";
 import {SearchTerm,SearchTools} from "./SearchTools";
@@ -175,6 +177,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
     );
   const [collection, setCollection] = useState<Collection>("All photos"),
     [shareTab, setShareTab] = useState("With me"),
+    [shareFilter, setShareFilter] = useState("All"),
     [selectedAlbum, setAlbum] = useState<Album>(),
     [selecting, setSelecting] = useState(false);
   const album = selectedAlbum?.id ?? null;
@@ -239,6 +242,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   },[sources,collection]);
   const page = useLibraryPage(
     {
+      ...(sharedRoot && shareFilter!=="All"?{filter_name:shareFilter}:{}),
       scope:
         photo && collection === "Screenshots"
           ? "screenshots"
@@ -313,6 +317,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         : extension ? entries.filter(f=>f.kind!=="folder" && f.name.toLowerCase().endsWith(extension))
         : folderView && pins?.length ? [...entries].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))) : entries, [tab, photo, collection, album,pins,folderView,smart,smartIds,extension,guards,unlockedAlbum]);
   const listing = useMemo(() => visibleItems(page.entries), [visibleItems, page.entries]);
+  const shareBadges = useShareBadges(sharedRoot && browsing, listing);
   const utility = (page: Props<"Utility">["route"]["params"]["page"]) =>
     page === "Profile"
       ? navigation.push("Workspace", { tab: "Profile", account: true })
@@ -328,10 +333,14 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
   }
   function open(f: Entry, localOnly = false, carousel?:Entry[], checked = false) {
     if (!checked && !ids.length && !selecting && f.shared === "with" && f.kind !== "folder" && mediaAccount) {
-      void singleView(f.id, mediaAccount).then(limit => {
+      void Promise.all([singleView(f.id, mediaAccount), shareTool<ShareOptions[]>("options", f.id)]).then(([limit, [options]]) => {
         if (!navigation.isFocused() || useWorkspace.getState().mediaAccount !== mediaAccount) return;
-        if (limit === "used") notify("Already viewed. This file can only be opened once.");
-        else if (limit) setPendingView(f);
+        if (limit === "used" || (options?.view_limit && options.views >= options.view_limit)) {
+          setBulk([f]);
+          setIds([f.id]);
+          setSheet("share");
+        }
+        else if (limit || options?.view_limit) setPendingView({ ...f, shareOptions: options });
         else open(f, localOnly, carousel, true);
       }).catch(report);
       return;
@@ -594,11 +603,13 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
                   title={t}
                   icon={t === "With me" ? Inbox : Send}
                   style={{ flex: 1 }}
-                  onPress={() => setShareTab(t)}
+                  onPress={() => {setShareTab(t);setShareFilter("All");}}
                 />
               ))}
             </View>
           )}
+          {sharedRoot && !choosing && <ShareFilters sent={shareTab==="By me"} value={shareFilter} choose={setShareFilter}
+            manage={file=>{setBulk([file]);setIds([file.id]);setSheet("share");}}/>}
           {!choosing && !!memoriesList.length && <Memories files={memoriesList} open={() => {
             const first = memoriesList[0];
             useWorkspace.setState({ preview: first, mediaNeighbors: memoriesList });
@@ -676,7 +687,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
           {!!ids.length && (
             <View style={[layout.row, { width: "100%", gap: 0, flexWrap: "wrap", borderTopWidth: 1, borderColor: c.line }]}>
               {pair.length===2 && <Action plain small title="Compare" icon={Columns2} onPress={()=>setCompare(true)}/>}
-              {ids.length === 1 && (
+              {(!receivedSelection || ids.length === 1) && (
                 <Action
                   plain
                   small
@@ -797,14 +808,18 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
                 clear={() => { setQuery(""); update(empty); }}
                 add={() => setSheet("add")} />
             ) : tab === "Shared" ? (
-              query.trim() ? (
+              sharedRoot && shareFilter==="Viewed" && !query.trim() && !count ?
+                <AnimatedEmptyState icon={Eye} title="Nothing in Viewed yet" detail="Files appear here after your last available view. You can ask the owner for another." />
+              : sharedRoot && shareFilter!=="All" ? <AnimatedEmptyState icon={Search} title="No matching shares" detail="Try another sharing filter.">
+                <Action plain small icon={X} title="Clear filter" onPress={()=>setShareFilter("All")}/>
+              </AnimatedEmptyState> : query.trim() ? (
                 <AnimatedEmptyState icon={Search} title="No shared files found" detail="Try another file or folder name.">
                   <Action small plain icon={X} title="Clear search" onPress={() => setQuery("")} />
                 </AnimatedEmptyState>
               ) : folder ? (
                 <AnimatedEmptyState icon={Folder} title="This folder is empty" detail="Files added to this shared folder will appear here." />
               ) : shareTab === "With me" ? (
-                <AnimatedEmptyState icon={Inbox} title="Nothing shared with you yet" detail="Send your recipient code to someone so they can share files with you." />
+                <AnimatedEmptyState icon={Inbox} title="No active shares" detail="Check Viewed for files you’ve finished or share your recipient code to receive files." />
               ) : (
                 <AnimatedEmptyState icon={Send} title="No files shared yet" detail="Choose a file or folder and tap Share to give someone access.">
                   <Action small outline icon={Folder} title="Browse files" onPress={() => navigation.push("Workspace", { tab: "Files" })} />
@@ -842,6 +857,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
             if (showCards || (filesList && !row.media)) {
               const file = row.items[0];
               const card=(<LibraryFileCard
+                    shareBadge={sharedRoot && shareFilter==="Viewed" ? "No views left" : sharedRoot?shareBadges.get(file.id):undefined}
                     viewers={viewers.get(file.id)}
                     sharing={sharedRoot || file.shared === "with" ? () => { setIds([file.id]); setSheet("share"); } : undefined}
                     file={file} choosing={choosing} selected={picked.has(file.id)}
@@ -910,11 +926,11 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         </View>
       )}
       {compare && <Compare files={pair} close={()=>setCompare(false)}/>}
-      {pendingView && <ConfirmationSheet title="View once" icon={Eye} danger={false}
-        message={"Opening " + pendingView.name + " uses your only view. You can’t reopen it after closing."}
-        confirmLabel="Open once" onCancel={() => setPendingView(undefined)}
+      {pendingView && <ConfirmationSheet title={pendingView.shareOptions?.view_limit ? "Limited views" : "View once"} icon={Eye} danger={false}
+        message={viewPrompt(pendingView.name, pendingView.shareOptions)}
+        confirmLabel={pendingView.shareOptions?.view_limit ? "Use one view" : "Open once"} onCancel={() => setPendingView(undefined)}
         onConfirm={() => {
-          const confirmed = { ...pendingView, singleViewConfirmed: true };
+          const confirmed = { ...pendingView, singleViewConfirmed: !pendingView.shareOptions?.view_limit };
           setPendingView(undefined);
           open(confirmed, false, [confirmed], true);
         }} />}

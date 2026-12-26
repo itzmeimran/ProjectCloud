@@ -49,7 +49,7 @@ test("a deleted photo cannot return from a pending render or displace its replac
   pool.clear();
 });
 
-test("owned thumbnails stay warm across navigation and expire on cache invalidation", async () => {
+test("owned thumbnails ignore elapsed time and release idle files on memory pressure", async t => {
   const pool = new ThumbnailPool();
   const released: string[] = [];
   let calls = 0;
@@ -58,11 +58,15 @@ test("owned thumbnails stay warm across navigation and expire on cache invalidat
   assert.equal(await first.ready, "1");
   first.release();
   await Promise.resolve();
+  const tomorrow = Date.now() + 86400000;
+  t.mock.method(Date, "now", () => tomorrow);
   const second = open();
+  pool.trimIdle();
+  assert.deepEqual(released, [], "memory pressure must preserve active previews");
   assert.equal(await second.ready, "1");
   second.release();
   await Promise.resolve();
-  pool.clear();
+  pool.trimIdle();
   assert.deepEqual(released, ["1"]);
   const third = open();
   assert.equal(await third.ready, "2");

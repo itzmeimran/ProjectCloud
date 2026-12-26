@@ -1,16 +1,20 @@
-import { useEffect } from "react";
+import { useScreenEvent } from "../services/screenEvents";
+import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import { api } from "../services/supabase";
 import { useWorkspace } from "../services/workspace";
 import { notify } from "../feedback";
 
 export function useSessionAlerts(account?: string) {
+  const devices = useScreenEvent("devices");
   const enabled = useWorkspace((s) => s.prefs["Sign-in alerts"] !== false);
+  const history = useRef({ account, seen: new Set<string>() });
   useEffect(() => {
+    if (history.current.account !== account) history.current = { account, seen: new Set() };
     if (!account || !enabled) return;
     let stopped = false,
       busy = false;
-    const seen = new Set<string>();
+    const seen = history.current.seen;
     async function refresh() {
       if (stopped || busy || AppState.currentState !== "active") return;
       busy = true;
@@ -41,14 +45,12 @@ export function useSessionAlerts(account?: string) {
     }
     const check = () => void refresh().catch(() => {});
     check();
-    const timer = setInterval(check, 120000);
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") check();
     });
     return () => {
       stopped = true;
-      clearInterval(timer);
       subscription.remove();
     };
-  }, [account, enabled]);
+  }, [account, enabled, devices]);
 }

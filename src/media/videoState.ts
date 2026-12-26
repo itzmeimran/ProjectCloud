@@ -4,6 +4,9 @@ import type { Entry } from "../library/model";
 
 export type VideoRequest = { file: Entry; account?: string; attempt: number };
 type Session = {
+  watermark?: string;
+  timedOut?: boolean;
+  expiresAt?: number;
   request?: VideoRequest;
   floating: boolean;
   hdrSurface?:boolean;surfaceTag?:number;systemPip?:boolean;

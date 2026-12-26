@@ -1,3 +1,4 @@
+import { screens } from "./screenEvents";
 import { formatDate } from "../dates";
 import { startOfWeekWindow, type Notice } from "./activity";
 import { withPlaybackPosition } from "../media/playbackPosition";
@@ -15,7 +16,7 @@ import { AppState, Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import * as LocalAuthentication from "expo-local-authentication";
 import { api, checked } from "./supabase";
-import { passwordStatus } from "./sharing";
+import { shareFlags } from "./shareTools";
 import { useOffline, watchConnection } from "./connection";
 import type { BackgroundTransfers } from "./libraryQueue";
 import type { RecoveryMatch } from "../library/uploadRecovery";
@@ -125,7 +126,12 @@ let owner = "";
 let generation = 0;
 let validation = 0;
 const accountFreshMs = 60_000;
-const modesFreshMs = 5 * 60_000;
+screens.subscribe((next, previous) => {
+  if (next.settings === previous.settings || !owner) return;
+  modesReadAt = 0;
+  void syncModes(owner).catch(() => { modesReadAt = 0; });
+  void validate();
+});
 let verifiedAt = 0;
 let modesReadAt = 0;
 let modesVersion = 0;
@@ -478,10 +484,9 @@ export async function recoverTransfers(account: string) {
   if (ticket === generation && owner === account) {
     const jobs = useWorkspace.getState().jobs;
     scheduleThumbnails(account, jobs);
-    if (jobs.some(job =>
-      job.direction === "Upload" && job.status === "Complete" && previous.get(job.id)?.status !== "Complete")) {
-      library.refreshAfterUpload();
-    }
+    const uploaded = jobs.filter(job =>
+      job.direction === "Upload" && job.status === "Complete" && previous.get(job.id)?.status !== "Complete");
+    if (uploaded.length) library.refreshAfterUpload(uploaded.map(job => job.file));
   }
 }
 
@@ -635,12 +640,8 @@ export const workspace: WorkspaceService = {
         const plan = await downloadPlan(files, library.downloadChildren);
         const shared = plan.files.filter(({ file }) => file.shared === "with").map(({ file }) => file.id);
         for (let start = 0; start < shared.length; start += 100) {
-          const { data, error } = await api.from("cloud_single_views").select("item_id")
-            .eq("recipient_id", account).in("item_id", shared.slice(start, start + 100)).limit(1);
-          if (error) throw Error(error.message);
-          if (data.length) throw Error("View-once files can’t be downloaded.");
-          if ((await passwordStatus(shared.slice(start, start + 100))).length)
-            throw Error("Password-protected files can’t be downloaded.");
+          if ((await shareFlags(shared.slice(start,start+100))).some(f=>f.restricted))
+            throw Error("This selection includes files with downloads disabled.");
         }
         if (owner !== account || generation !== ticket) throw Error("Account changed.");
         if(sync){
@@ -688,9 +689,8 @@ export const workspace: WorkspaceService = {
     if (account === owner) {
       scheduleThumbnails(account, updates.values());
     }
-    if (account === owner && [...updates.values()].some(j =>
-      j.direction === "Upload" && j.status === "Complete"))
-      library.refreshAfterUpload();
+    const uploaded = [...updates.values()].filter(j => j.direction === "Upload" && j.status === "Complete");
+    if (account === owner && uploaded.length) library.refreshAfterUpload(uploaded.map(j => j.file));
   },
   async controlUploads(jobs, action) {
     const account = owner;
@@ -758,8 +758,7 @@ function validate(force = true): Promise<void> {
 }
 
 async function syncModes(account: string) {
-  const age = Date.now() - modesReadAt;
-  if (modesReadAt && age >= 0 && age < modesFreshMs) return;
+  if (modesReadAt && screens.getState().connected) return;
   modesReadAt = Date.now();
   await themeWrites;
   if(owner!==account)return;

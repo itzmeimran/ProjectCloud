@@ -6,10 +6,12 @@ import { useGalleryBackup } from "./src/services/galleryBackup";
 import { LockKeyholeOpen, LogOut, RotateCcw } from "lucide-react-native";
 import { bindMediaSession } from "./src/media/session";
 import { nativeMedia } from "./src/media/native";
+import { galleryPool } from "./src/media/thumbnailPool";
 import { observeVault } from "./src/media/vault";
 import React, { useCallback, useEffect, useState } from "react";
 import { requestInitialPermissions } from "./src/services/devicePermissions";
 import { contactPattern,sharedDetail, sharedResourceFromLink } from "./src/services/sharing";
+import { viewPrompt } from "./src/services/shareTools";
 import { Alert, AppState, Linking, StatusBar, StyleSheet, View } from "react-native";
 import { useFonts } from "expo-font";
 import { fontAssets, fonts as typography } from "./src/fonts";
@@ -19,6 +21,7 @@ import { AppUpdates, checkForUpdates } from "./src/updates/AppUpdates";
 import { WorkspaceHeader } from "./src/WorkspaceHeader";
 import { BrandHeader, BrandTitle } from "./src/BrandTitle";
 import { useOffline } from "./src/services/connection";
+import { watchLibrary } from "./src/services/library";
 import { backgroundTransfers } from "./src/services/libraryQueue";
 import { useNavigationContainerRef, NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
@@ -61,6 +64,10 @@ function Shell() {
   useEffect(() => {
     nativeMedia?.clearTemporary().catch(report);
     return observeSession(Network, backgroundTransfers());
+  }, []);
+  useEffect(() => {
+    const warning = AppState.addEventListener("memoryWarning", () => galleryPool.trimIdle());
+    return () => warning.remove();
   }, []);
   useEffect(() => {
     if (!ready || !running || !signed || !mediaAccount) return;
@@ -140,6 +147,14 @@ function Shell() {
   useEffect(() => {
     if (ready && signed && !locked && mediaAccount) return observeSentUploads(mediaAccount);
   }, [ready, signed, locked, mediaAccount]);
+  useEffect(() => {
+    if (!ready || !signed || locked || offline || !mediaAccount) return;
+    const library = watchLibrary(mediaAccount);
+    const resume = AppState.addEventListener("change", state => {
+      if (state === "active") void library.reconcile();
+    });
+    return () => { resume.remove(); library.stop(); };
+  }, [ready, signed, locked, offline, mediaAccount]);
   // Playback ends on lock. The encrypted thumbnail cache belongs to the
   // signed-in account and survives until logout or an account change.
   useEffect(() => {
@@ -181,16 +196,17 @@ function Shell() {
   useEffect(() => {
     if (offline || !pendingLink || !signed || locked || showingSplash || !mediaAccount || !nav.isReady()) return;
     let active = true;
-    sharedDetail(pendingLink).then(({file, once}) => {
+    sharedDetail(pendingLink).then(({file, once, options}) => {
       if (!active || useWorkspace.getState().mediaAccount !== mediaAccount) return;
-      if (once === "used") throw Error("This file has already been viewed.");
-      if (once) {
-        Alert.alert("View once", "Opening this file uses your only view. You can’t reopen it after closing.", [
+      if (once === "used" || (options?.view_limit && options.views >= options.view_limit))
+        throw Error("No views left. Open the file in Shared to request another view.");
+      if (once || options?.view_limit) {
+        Alert.alert(once ? "View once" : "Limited views", viewPrompt(file.name, options), [
           { text: "Cancel", style: "cancel" },
-          { text: "Open once", onPress: () => {
+          { text: once ? "Open once" : "Use one view", onPress: () => {
             const current = useWorkspace.getState();
             if (current.locked || current.mediaAccount !== mediaAccount || !current.signedIn) return;
-            const confirmed = { ...file, singleViewConfirmed: true };
+            const confirmed = { ...file, singleViewConfirmed: !!once, shareOptions: options };
             openMusic(confirmed);
             if (file.kind === "audio") return;
             useWorkspace.setState({preview:confirmed,mediaNeighbors:[confirmed]});

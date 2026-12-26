@@ -320,6 +320,7 @@ export function Field({
   placeholder = "",
   autoComplete,
   trailing,
+  hideLabel = false,
 }: {
   value: string;
   onChangeText: (s: string) => void;
@@ -331,6 +332,7 @@ export function Field({
   placeholder?: string;
   autoComplete?: React.ComponentProps<typeof TextInput>["autoComplete"];
   trailing?: ReactNode;
+  hideLabel?: boolean;
 }) {
   const c = useColors();
   const [focused, setFocused] = React.useState(false);
@@ -338,9 +340,9 @@ export function Field({
   const password = secret || autoComplete === "new-password" || autoComplete === "current-password";
   return (
     <View style={{ gap: 6 }}>
-      <Label size={12} strong>
+      {!hideLabel && <Label size={12} strong>
         {hint}
-      </Label>
+      </Label>}
       <View style={{ justifyContent: "center" }}>
         <TextInput
           accessibilityLabel={hint}

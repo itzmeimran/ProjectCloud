@@ -1,4 +1,6 @@
 import { formatDate } from "../dates";
+import { recipientCode } from "../services/recipientCode";
+import { restrictExport } from "../services/shareTools";
 import { FilePassword } from "./FilePassword";
 import {VideoEvents,VideoExtras} from "../media/VideoExtras";
 import type {Cue} from "../media/cues";
@@ -23,7 +25,7 @@ import { MediaHeader, VideoMessage } from "../media/VideoControls";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FileIcon } from "./FileIcon";
 import { LibraryTabs } from "./LibraryTabs";
-import { ScrollView, StatusBar, StyleSheet, View } from "react-native";
+import { ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
 import { LocalPlayer } from "../media/LocalPlayer";
 import { nativeMedia } from "../media/native";
 import {
@@ -42,6 +44,27 @@ import { activeFiles, formatSize, isPdf } from "./model";
 import { Controls } from "./Controls";
 import { PdfPreview } from "./PdfPreview";
 import { useWorkspace, workspace } from "../services/workspace";
+function Countdown({until}:{until?:number}) {
+  const [now, tick] = useState(Date.now);
+  React.useEffect(() => {
+    if (!until) return;
+    const timer = setInterval(() => tick(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [until]);
+  if (!until) return null;
+  const left = Math.max(0, Math.ceil((until - now) / 1000));
+  return <View pointerEvents="none" style={{position:"absolute",right:16,top:"16%",backgroundColor:"#101318df",borderRadius:16,paddingVertical:6,paddingHorizontal:12}}>
+    <Text style={{color:"white",fontVariant:["tabular-nums"],fontWeight:"600"}}>{Math.floor(left/60)}:{String(left%60).padStart(2,"0")} left</Text>
+  </View>;
+}
+
+function Watermark({account}:{account?:string}) {
+  if(!account)return null;
+  return <View pointerEvents="none" style={[StyleSheet.absoluteFill,{alignItems:"center",justifyContent:"space-evenly",zIndex:5}]}>
+    {[0,1,2].map(i=><Text key={i} style={{transform:[{rotate:"-24deg"}],fontSize:17,fontWeight:"600",color:"#ffffff99",
+      textShadowColor:"#000000aa",textShadowRadius:3,textShadowOffset:{width:1,height:1}}}>{recipientCode(account)}</Text>)}
+  </View>;
+}
 export function Preview({ route, navigation }: Props<"Preview">) {
   const { confirm, confirmation } = useConfirmation();
   const c = useColors(),
@@ -62,7 +85,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
   const attempt = reload.id === route.params.id ? reload.attempt : 0;
   const video = useFullscreenVideo(selected);
   const shared = useSharedPreview(selected?.kind === "video" ? undefined : selected, attempt);
-  const { file: resolved, pending: sourcePending, failed: sourceFailed, discard, unlock } = useRemoteOriginal(
+  const { file: resolved, pending: sourcePending, failed: sourceFailed, discard, unlock, timedOut, expiresAt } = useRemoteOriginal(
     useLocalOriginal(shared.file),
     attempt,
   );
@@ -70,6 +93,11 @@ export function Preview({ route, navigation }: Props<"Preview">) {
   // supply pixels or actions, including while a password source is starting.
   const waitingForPhoto = selected?.kind === "image" && !resolved && (shared.pending || sourcePending);
   const f = selected?.kind === "video" || waitingForPhoto ? selected : resolved;
+  const account = useWorkspace(s=>s.mediaAccount);
+  const mark = video.watermark ?? (resolved?.shareOptions?.watermark ? account : undefined);
+  React.useEffect(()=>{
+    if(timedOut || video.timedOut)navigation.goBack();
+  },[timedOut,video.timedOut,navigation]);
   const retrySource = () => {
     discard();
     setReload({ id: route.params.id, attempt: attempt + 1 });
@@ -183,7 +211,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
                         ? <Slideshow files={items} index={index} go={pager.go} playing={slideshow}
                             play={setSlideshow} blocked={!!menu || sourceFailed} />
                         : video.player && !video.failed ? <PlaybackOptions key={f.id} player={video.player} extras={close=><VideoExtras player={video.player!} files={items} index={index} queue={pending} setQueue={setQueue} captions={cues} setCaptions={value=>setSubs({id:f.id,cues:value})} close={close}/>} lockTouches={()=>setTouchLock(f.id)} /> : undefined}
-                      minimize={video.player && !video.failed && selected
+                      minimize={video.player && !video.failed && selected && !mark && !selected.shared
                         ? () => minimizeVideo(selected, items, navigation.goBack) : undefined}
                       more={waitingForPhoto || f.previewOnly || (f.kind === "video" && f.shared === "with" && !video.player) ? undefined : () => setMenu("actions")} />
                   </SafeAreaView>
@@ -196,6 +224,8 @@ export function Preview({ route, navigation }: Props<"Preview">) {
           style={{position:"absolute",left:0,right:0,top:0,bottom:0,alignItems:"center",justifyContent:"flex-end",paddingBottom:50}}>
           <Action overlay icon={LockOpen} title="Unlock controls" onPress={()=>setTouchLock(undefined)}/>
         </View>}
+        <Watermark account={mark}/>
+        <Countdown key={video.expiresAt ?? expiresAt} until={video.expiresAt ?? expiresAt}/>
       </MediaChrome>
     );
   }
@@ -204,7 +234,7 @@ export function Preview({ route, navigation }: Props<"Preview">) {
     return (
       <SafeAreaView edges={["bottom", "left", "right"]} style={[styles.reader, { backgroundColor: c.card }]}>
         {inAppPdf ? (
-          <PdfPreview key={f.id} uri={f.uri} onDownload={f.singleViewConfirmed || f.passwordRevision ? undefined : download} retrySource={retrySource}
+          <PdfPreview key={f.id} uri={f.uri} onDownload={f.singleViewConfirmed || f.passwordRevision || restrictExport(f.shareOptions) ? undefined : download} retrySource={retrySource}
             pending={sourcePending} />
         ) : (
           <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={styles.documentContent}>
@@ -228,6 +258,8 @@ export function Preview({ route, navigation }: Props<"Preview">) {
           </ScrollView>
         )}
         {actions}
+        <Watermark account={mark}/>
+        <Countdown key={expiresAt} until={expiresAt}/>
       </SafeAreaView>
     );
   }

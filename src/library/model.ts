@@ -3,6 +3,7 @@ export type Kind =
 export interface Entry {
   singleViewConfirmed?: boolean;
   passwordRevision?: string;
+  shareOptions?: import("../services/shareTools").ShareOptions;
   previewOnly?: boolean;
   backupVersion?: string;
   deletionPending?: boolean;

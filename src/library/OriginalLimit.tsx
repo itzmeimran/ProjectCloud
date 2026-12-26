@@ -1,3 +1,4 @@
+import { useScreenEvent } from "../services/screenEvents";
 import React, { useEffect, useState } from "react";
 import { ShieldCheck } from "lucide-react-native";
 import { api } from "../services/supabase";
@@ -5,6 +6,7 @@ import { Action, Label, report } from "../ui";
 export function OriginalLimit({ id }: { id: string }) {
   const [limited, set] = useState<boolean>();
   const [busy, wait] = useState(false);
+  const revision = useScreenEvent("shares");
   useEffect(() => {
     let active = true;
     void api
@@ -18,7 +20,7 @@ export function OriginalLimit({ id }: { id: string }) {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, revision]);
   if (limited === undefined) return null;
   return (
     <>

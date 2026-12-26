@@ -6,7 +6,7 @@ import {Fingerprint,Pin,PinOff,Image,Copy,Check,PenLine} from "lucide-react-nati
 import {Action,Label,MenuItem,useColors,report,notify} from "../ui";
 import {auth,useWorkspace,personalize} from "../services/workspace";
 import {api} from "../services/supabase";
-import {invalidateLibrary,visitedEntries} from "../services/library";
+import {invalidateEntries,visitedEntries} from "../services/library";
 import {GalleryThumbnail} from "../media/GalleryThumbnail";
 import {numbered,stem} from "./organizationRules";
 import type {Entry} from "./model";
@@ -29,7 +29,7 @@ export function Organize({files,done,extras=false}:{files:Entry[];done:()=>void;
     const result=many?await api.rpc("cloud_rename_batch",{ids:files.map(v=>v.id),labels}):
       await api.rpc("cloud_manage",{op:"rename",ids:[f.id],label:labels[0]});
     if(result.error)throw Error(result.error.message);
-    invalidateLibrary();done();notify(many?"Items renamed":"Renamed");
+    invalidateEntries(files);done();notify(many?"Items renamed":"Renamed");
    }catch(e){report(e)}finally{wait(false)}
  }
  if(extras)return <View>

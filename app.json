@@ -18,6 +18,7 @@
       "allowBackup": false
     },
     "plugins": [
+      ["expo-camera", { "cameraPermission": "Scan ProjectCloud recipient codes", "recordAudioAndroid": false }],
       "./plugins/with-launcher-icons",
       "./plugins/with-secure-android",
       "./plugins/with-windows-cmake-path-limit",
