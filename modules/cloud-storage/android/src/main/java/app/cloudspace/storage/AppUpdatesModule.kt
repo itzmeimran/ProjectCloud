@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
@@ -76,8 +78,7 @@ class AppUpdatesModule : Module() {
             }
             withContext(Dispatchers.Main) {
                 val activity = requireNotNull(appContext.currentActivity)
-                val react = context as com.facebook.react.bridge.ReactContext
-                check(react.lifecycleState == com.facebook.react.common.LifecycleState.RESUMED)
+                check(activity is LifecycleOwner && activity.lifecycle.currentState == Lifecycle.State.RESUMED)
                 activity.startActivity(Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
