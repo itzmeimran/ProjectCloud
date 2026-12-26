@@ -2,6 +2,11 @@ name: Project Cloud Android stable update
 on:
   workflow_dispatch:
     inputs:
+      channel:
+        type: choice
+        options: [stable, beta]
+        default: stable
+        description: Release channel
       notes:
         description: What's new for users (up to 1000 characters)
         type: string
@@ -25,6 +30,7 @@ jobs:
     timeout-minutes: 60
     environment: android-stable
     env:
+      APK_CHANNEL: ${{ inputs.channel }}
       EXPO_NO_TELEMETRY: '1'
       NODE_OPTIONS: --max-old-space-size=3072
     steps:
@@ -52,6 +58,14 @@ jobs:
       - run: npm ci
       - run: npm run type-check
       - run: npx tsx --test tests/app-updates.test.ts tests/publish-update.test.mjs
+      - name: Configure optional Firebase notifications
+        env:
+          GOOGLE_CONFIG: ${{ secrets.ANDROID_GOOGLE_SERVICES_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_CONFIG" ]; then
+            printf %s "$GOOGLE_CONFIG" | base64 -d > "$RUNNER_TEMP/google-services.json"
+            echo "PROJECT_CLOUD_FIREBASE=$RUNNER_TEMP/google-services.json" >> "$GITHUB_ENV"
+          fi
       - run: npx expo prebuild --platform android --no-install
       - name: Build standalone ARM64 app
         working-directory: android

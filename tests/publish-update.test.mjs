@@ -68,3 +68,24 @@ test("a corrupt private download or registry error cannot publish", async () => 
   await assert.rejects(publish(release, data, failed));
   assert.equal(failed.files.size, 0);
 });
+
+test("beta staging reconstructs changed bytes from a verified previous APK",async()=>{
+  const base=Buffer.alloc(512*1024,21);
+  const next=Buffer.from(base);
+  next[15000]=50;
+  const build=manifest(config,badging,cert,next,"beta");
+  const storage={...bucket(),previous:async()=>({versionCode:4,data:base})};
+  const staged=await publish({...build,channel:"beta"},next,storage,true);
+  assert.ok(staged.delta.bytes<next.length);
+  const [name,patch]=[...storage.files.entries()][0];
+  assert.ok(name.startsWith("project-cloud/beta/"));
+  assert.equal(patch.toString("ascii",0,4),"PCD1");
+  const pieces=[];
+  for(let pos=4;pos<patch.length;){
+    const n=patch.readInt32BE(pos);pos+=4;
+    if(n>0){const offset=patch.readInt32BE(pos);pos+=4;pieces.push(base.subarray(offset,offset+n))}
+    else {pieces.push(patch.subarray(pos,pos-n));pos-=n}
+  }
+  assert.deepEqual(Buffer.concat(pieces),next);
+  assert.ok(!storage.calls.includes("publish"));
+});

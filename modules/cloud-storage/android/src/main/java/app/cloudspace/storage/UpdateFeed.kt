@@ -21,7 +21,7 @@ private val flags get() = if (Build.VERSION.SDK_INT >= 28)
     PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
 
 @Suppress("DEPRECATION")
-private fun PackageInfo.code() = if (Build.VERSION.SDK_INT >= 28) longVersionCode else versionCode.toLong()
+internal fun PackageInfo.code() = if (Build.VERSION.SDK_INT >= 28) longVersionCode else versionCode.toLong()
 
 @Suppress("DEPRECATION")
 private fun PackageInfo.signer() = requireNotNull(
@@ -35,7 +35,7 @@ private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 private fun <T> get(path: String, read: (InputStream) -> T): T {
     val connection = URL(path).openConnection() as HttpsURLConnection
     try {
-        if (path == FEED) connection.setRequestProperty("apikey", PUBLIC_KEY)
+        if (path == FEED || path == FEED.replace("latest","beta")) connection.setRequestProperty("apikey", PUBLIC_KEY)
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         connection.connectTimeout = 12_000
@@ -48,47 +48,90 @@ private fun <T> get(path: String, read: (InputStream) -> T): T {
 }
 
 internal data class Release(val version: String, val code: Int, val bytes: Int,
-                            val digest: String, val notes: String, val compatible: Boolean) {
+                            val digest: String, val notes: String, val compatible: Boolean,
+                            val channel: String, val patchHash: String?, val patchBytes: Int) {
     // Neither the feed nor a deep link may supply a URL or an arbitrary file path.
     private val filename = "ProjectCloud_v$version.apk"
     fun file(context: Context) = File(context.cacheDir, "app-updates/$code-$digest.apk")
 
-    fun download(context: Context, url: String, cancelled: () -> Boolean, progress: (Int) -> Unit) {
-        val expected = "https://s3.eu-central-003.backblazeb2.com/project-cloud-apk/project-cloud/stable/$code/$digest/$filename"
-        check(url.substringBefore('?') == expected && url.length <= 8192 && '#' !in url)
+    fun download(context: Context, url: String, patch: String?, active: () -> Boolean, progress: (Int) -> Unit) {
+        val expected = "https://s3.eu-central-003.backblazeb2.com/project-cloud-apk/project-cloud/$channel/$code/$digest/$filename"
         val apk = file(context)
         if (apk.exists() && runCatching { verify(context) }.isSuccess) return
         apk.parentFile!!.mkdirs()
-        val temp = File.createTempFile("pending", ".part", apk.parentFile)
-        try {
-            get(url) { stream ->
-                temp.outputStream().use { output ->
-                    val buffer = ByteArray(65536)
-                    var total = 0
-                    var reported = 0
-                    while (!cancelled()) {
-                        val count = stream.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        check(total <= bytes)
-                        output.write(buffer, 0, count)
-                        val percent = (100L * total / bytes).toInt()
-                        if (percent > reported) {
-                            reported = percent
-                            progress(percent)
-                        }
-                    }
-                    check(!cancelled() && total == bytes)
+        val full = File(apk.path + ".part")
+        fun transfer(link: String, path: String, dest: File, limit: Int) {
+            check(link.substringBefore('?') == path && link.length <= 8192 && '#' !in link)
+            check(active())
+            var total = dest.length()
+            if (total == limit.toLong()) return
+            if (total > limit) total = 0
+            val address = URL(link)
+            val conn = if (context.prefs().getBoolean("wifi",true)) {
+                val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+                val network = manager.activeNetwork ?: throw java.io.IOException("Waiting for Wi-Fi")
+                val caps = manager.getNetworkCapabilities(network)
+                if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) != true ||
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR))
+                    throw java.io.IOException("Waiting for Wi-Fi")
+                network.openConnection(address) as HttpsURLConnection
+            } else address.openConnection() as HttpsURLConnection
+            try {
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 12000
+                conn.readTimeout = 20000
+                conn.setRequestProperty("Accept-Encoding","identity")
+                if (total > 0) conn.setRequestProperty("Range","bytes=$total-")
+                when (conn.responseCode) {
+                    200 -> total = 0
+                    206 -> check(conn.getHeaderField("Content-Range") == "bytes $total-${limit-1}/$limit")
+                    else -> throw java.io.IOException("Refresh update link")
                 }
-            }
-            check(temp.renameTo(apk))
-            try { verify(context) } catch (error: Exception) {
-                apk.delete()
-                throw error
-            }
-        } finally {
-            temp.delete()
+                conn.inputStream.use { stream ->
+                    java.io.FileOutputStream(dest,total > 0).use { out ->
+                        val buf = ByteArray(65536)
+                        var last = -1
+                        while (active()) {
+                            val n = stream.read(buf)
+                            if (n < 0) break
+                            total += n
+                            check(total <= limit)
+                            out.write(buf,0,n)
+                            val percent = (total * 100 / limit).toInt()
+                            if (percent != last) progress(percent)
+                            last = percent
+                        }
+                        if (!active() || total != limit.toLong()) throw java.io.IOException("Paused")
+                    }
+                }
+            } finally { conn.disconnect() }
         }
+        fun finish(temp: File) {
+            check(active() && temp.renameTo(apk))
+            try { verify(context) } catch (e: Exception) { apk.delete(); throw e }
+        }
+        if (patch != null && patchHash != null && !full.exists()) {
+            val diff = File(apk.path + ".$patchHash.delta")
+            val rebuilt = File(apk.path + ".rebuilt")
+            try {
+                transfer(patch,"$expected.$patchHash.delta",diff,patchBytes)
+                val hash = MessageDigest.getInstance("SHA-256")
+                java.security.DigestInputStream(diff.inputStream(),hash).use { input ->
+                    val buffer = ByteArray(65536)
+                    while (input.read(buffer) >= 0) { }
+                }
+                check(hash.digest().hex() == patchHash)
+                reconstruct(File(context.applicationInfo.sourceDir),diff,rebuilt,bytes)
+                finish(rebuilt)
+                diff.delete()
+                return
+            } catch (e: Exception) {
+                if (!active() || e is java.io.IOException && diff.length() in 1L until patchBytes.toLong()) throw e
+                diff.delete()
+            } finally { rebuilt.delete() }
+        }
+        transfer(url,expected,full,bytes)
+        finish(full)
     }
 
     fun verify(context: Context) {
@@ -116,7 +159,8 @@ internal data class Release(val version: String, val code: Int, val bytes: Int,
             context.packageManager.getPackageInfo(context.packageName, flags)
 
         fun latest(context: Context): Release? {
-            val json = get(FEED) { input ->
+            val feed = if (context.prefs().getBoolean("beta",false)) FEED.replace("latest","beta") else FEED
+            val json = get(feed) { input ->
                 val data = ByteArrayOutputStream()
                 val buffer = ByteArray(4096)
                 while (true) {
@@ -142,7 +186,14 @@ internal data class Release(val version: String, val code: Int, val bytes: Int,
             check(listOf(digest, cert).all { it.matches(Regex("[a-f0-9]{64}")) })
             val compatible = cert == current.signer().toByteArray().sha256() &&
                 Build.SUPPORTED_ABIS.contains("arm64-v8a") && Build.VERSION.SDK_INT >= json.getInt("minSdk")
-            return Release(version, code.toInt(), bytes.toInt(), digest, notes, compatible)
+            val channel = json.optString("channel","stable")
+            check(channel == "stable" || (channel == "beta" && feed != FEED))
+            val delta = json.optJSONObject("delta")?.takeIf {
+                it.optLong("base") == current.code() && it.optInt("bytes").toLong() in 1L until bytes &&
+                    it.optString("sha256").matches(Regex("[a-f0-9]{64}"))
+            }
+            return Release(version, code.toInt(), bytes.toInt(), digest, notes, compatible,
+                channel, delta?.getString("sha256"), delta?.getInt("bytes") ?: 0)
         }
     }
 }

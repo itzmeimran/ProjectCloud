@@ -90,3 +90,39 @@ test("network failures and incompatible releases are silent unless requested", a
   await client.check(true);
   assert.equal(phase(), "incompatible");
 });
+
+test("reminding skips automatic prompts but allows a manual check", async () => {
+  const {native,client,release,phase}=device();
+  native.remind=code=>{assert.equal(code,6);release.dismissed=true};
+  await client.check();
+  client.later();
+  assert.equal(phase(),"hidden");
+  assert.equal(release.dismissed,true);
+  await client.check(true);
+  assert.equal(phase(),"available");
+});
+
+test("background transfer finishes without opening installer or cancelling", async () => {
+  const {client,native,calls,phase}=device();
+  let finish!:()=>void;
+  native.download=()=>new Promise<void>(resolve=>{finish=resolve});
+  await client.check();
+  const transfer=client.download();
+  await Promise.resolve();
+  client.minimize();
+  assert.equal(phase(),"downloading");
+  finish();
+  await transfer;
+  assert.equal(phase(),"permission");
+  assert.deepEqual(calls,["seen 6"]);
+});
+
+test("only installed native update triggers the one-time notes",async()=>{
+  const {native,client,phase}=device();
+  native.installedUpdate=()=>"New previews";
+  await client.check();
+  assert.equal(phase(),"updated");
+  client.close();
+  await client.check();
+  assert.equal(phase(),"available");
+});

@@ -1,3 +1,4 @@
+import { delta } from "./android-delta.mjs";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
@@ -19,6 +20,7 @@ const json = file => JSON.parse(readFileSync(file, "utf8"));
 
 // Only fixed messages may cross the admin API. Never return tool output or request details.
 const adminErrors = new Map([
+  ["Install the beta registry before staging beta builds", "The beta channel is unavailable. Check the registry migration before uploading."],
   ["Wrong application ID", "Select a Project Cloud APK (app.projectcloud.mobile)."],
   ["Expected ARM64 only", "Choose a compact ARM64-only APK."],
   ["APK predates the updater", "This APK predates in-app updates. Choose a stable release starting with 1.3.0 (build 5)."],
@@ -53,7 +55,7 @@ export function manifest(config, badging, verification, data, notes) {
 
 
 export function objectKey(release) {
-  return prefix + "/" + release.versionCode + "/" + release.sha256 + "/ProjectCloud_v" + release.version + ".apk";
+  return (release.channel === "beta" ? "project-cloud/beta" : prefix) + "/" + release.versionCode + "/" + release.sha256 + "/ProjectCloud_v" + release.version + ".apk";
 }
 
 export async function publish(release, data, storage, stageOnly = false) {
@@ -61,6 +63,21 @@ export async function publish(release, data, storage, stageOnly = false) {
   const payload = { ...release, origin: storage.origin };
   await storage.registry("check", payload);
   const key = objectKey(release);
+  if (storage.previous) {
+    try {
+      const base = await storage.previous(release.channel);
+      if (base && base.versionCode < release.versionCode) {
+        const patch = delta(base.data, data);
+        if (patch.length < data.length * 0.9) {
+          const digest = sha256(patch);
+          const path = key + "." + digest + ".delta";
+          await storage.put(path, patch);
+          assert.equal(await storage.downloadHash(path, patch.length), digest);
+          payload.delta = { base: base.versionCode, bytes: patch.length, sha256: digest };
+        }
+      }
+    } catch { console.warn("Delta unavailable. Publishing the full APK only."); }
+  }
   await storage.put(key, data);
   assert.equal(await storage.downloadHash(key, data.length), release.sha256, "Stored APK does not match the signed file");
   if (!stageOnly) await storage.registry("publish", payload);
@@ -95,6 +112,12 @@ function b2() {
   return {
     origin,
     async registry(op, payload) {
+      if (payload.channel === "beta" && op === "check") {
+        const result = await fetch(api.replace(/release$/, "beta"), {
+          headers:{apikey},redirect:"error",signal:AbortSignal.timeout(15000)
+        });
+        assert(result.ok && (await result.json()).schema === 1, "Install the beta registry before staging beta builds");
+      }
       const headers = { apikey, "Content-Type": "application/json" };
       if (process.env.APK_ADMIN_JWT) headers.Authorization = "Bearer " + process.env.APK_ADMIN_JWT;
       const response = await fetch(api, {
@@ -104,6 +127,17 @@ function b2() {
       assert(response.ok, "Release registry denied " + op + ". Check the publisher, certificate and version code.");
       const saved = await response.json();
       assert(saved?.sha256 === payload.sha256 && saved.versionCode === payload.versionCode);
+    },
+    async previous(channel) {
+      const response = await fetch(api.replace(/release$/, channel === "beta" ? "beta" : "latest"),
+        {headers:{apikey},redirect:"error",signal:AbortSignal.timeout(15000)});
+      assert(response.ok);
+      const base = await response.json();
+      if (!base.versionCode) return null;
+      assert(Number.isInteger(base.bytes) && base.bytes > 0 && base.bytes <= 209715200);
+      const data = transfer(["s3://" + bucket + "/" + objectKey(base), "-"], {maxBuffer:base.bytes+65536});
+      assert.equal(sha256(data),base.sha256);
+      return {data,versionCode:base.versionCode};
     },
     put(key, data) {
       transfer(["-", "s3://" + bucket + "/" + key, "--content-type", "application/vnd.android.package-archive",
@@ -132,6 +166,9 @@ async function main() {
   const cert = execFileSync("java", ["-jar", join(tools, "lib/apksigner.jar"), "verify", "--print-certs", file], {encoding:"utf8"});
   const data = readFileSync(file);
   const release = manifest(config, badging, cert, data, (process.env.RELEASE_NOTES || "").trim());
+  const channel = process.env.APK_CHANNEL || "stable";
+  assert(["stable","beta"].includes(channel));
+  if (channel === "beta") release.channel = channel;
   if (check) {
     console.log(JSON.stringify({ release }));
     return;

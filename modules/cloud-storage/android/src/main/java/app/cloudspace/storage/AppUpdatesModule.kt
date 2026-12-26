@@ -15,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.work.*
+import kotlinx.coroutines.delay
 
 class UpdateProvider : FileProvider()
 
@@ -33,15 +35,34 @@ class AppUpdatesModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("AppUpdates")
         Constant("version") { Release.installed(context).versionName.orEmpty() }
+        Constant("installedCode") { Release.installed(context).code().toInt() }
         Events("progress")
         val dispatcher = Dispatchers.IO.limitedParallelism(1)
         val io = appContext.backgroundCoroutineScope + dispatcher
-        OnCreate { runCatching { UpdateWorker.schedule(context) } }
+        OnCreate { runCatching { UpdateWorker.schedule(context); UpdateWorker.subscribe(context) } }
+        Function("preferences") {
+            val prefs = context.prefs()
+            mapOf("wifi" to prefs.getBoolean("wifi",true),"beta" to prefs.getBoolean("beta",false))
+        }
+        Function("configure") { wifi: Boolean, beta: Boolean ->
+            context.prefs().edit().putBoolean("wifi",wifi).putBoolean("beta",beta).apply()
+            UpdateWorker.subscribe(context)
+            UpdateWorker.wake(context)
+        }
+        Function("remind") { code: Int -> UpdateWorker.remind(context,code) }
+        Function("installedUpdate") {
+            val prefs = context.prefs()
+            val current = Release.installed(context).code().toInt()
+            val previous = prefs.getInt("previous",current)
+            val target = prefs.getInt("target",0)
+            prefs.edit().putInt("previous",current).apply()
+            if (current > previous && target == current) prefs.getString("notes","") else null
+        }
         AsyncFunction("check") {
             val next = Release.latest(context)
             release = next
             val file = next?.file(context)
-            File(context.cacheDir, "app-updates").listFiles()?.forEach { if (it != file) it.delete() }
+            File(context.cacheDir, "app-updates").listFiles()?.forEach { if (file == null || !it.name.startsWith(file.name)) it.delete() }
             if (next == null) {
                 UpdateWorker.seen(context, 0)
                 null
@@ -49,19 +70,45 @@ class AppUpdatesModule : Module() {
                 val ready = file!!.exists() && runCatching { next.verify(context) }.isSuccess
                 mapOf("version" to next.version, "code" to next.code, "bytes" to next.bytes,
                     "notes" to next.notes, "compatible" to next.compatible, "ready" to ready,
+                    "partial" to (file.parentFile?.listFiles()?.any { it.name.startsWith(file.name+".") } == true),
+                    "channel" to next.channel, "patchBytes" to next.patchBytes,
                     "dismissed" to UpdateWorker.dismissed(context, next.code))
             }
         }.runOnQueue(io)
         Function("seen") { code: Int -> UpdateWorker.seen(context, code) }
         Function("dismiss") { code: Int -> UpdateWorker.dismiss(context, code) }
-        Function("cancel") { id: Int -> cancelled = id }
-        AsyncFunction("download") { code: Int, id: Int, url: String ->
+        Function("cancel") { id: Int ->
+            cancelled = id
+            WorkManager.getInstance(context).cancelUniqueWork("apk-transfer")
+            context.prefs().getString("job",null)?.let { context.prefs().edit().remove("links-$it").apply() }
+        }
+        AsyncFunction("download") Coroutine { code: Int, id: Int, links: String ->
             val next = selected(code)
-            check(Release.latest(context) == next && cancelled != id)
-            next.download(context, url, { cancelled == id }) {
-                sendEvent("progress", mapOf("id" to id, "percent" to it))
+            withContext(dispatcher) {
+                check(Release.latest(context) == next && cancelled != id)
+                val manager = WorkManager.getInstance(context)
+                val prefs = context.prefs()
+                val request = OneTimeWorkRequest.Builder(ApkWorker::class.java)
+                    .setInputData(workDataOf("code" to code,"digest" to next.digest))
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .build()
+                val job = request.id
+                prefs.getString("job",null)?.let { prefs.edit().remove("links-$it").apply() }
+                prefs.edit().putString("job",job.toString()).putString("links-$job",links).commit()
+                manager.enqueueUniqueWork("apk-transfer",ExistingWorkPolicy.REPLACE,request).result.get()
+                while (true) {
+                    if (cancelled == id) { manager.cancelWorkById(job); error("Cancelled") }
+                    val info = requireNotNull(manager.getWorkInfoById(job).get())
+                    if (info.state.isFinished) {
+                        check(info.state == WorkInfo.State.SUCCEEDED)
+                        break
+                    }
+                    sendEvent("progress",mapOf("id" to id,"percent" to info.progress.getInt("percent",0),
+                        "waiting" to !context.wifiAllowed()))
+                    delay(700)
+                }
             }
-        }.runOnQueue(io)
+        }
         Function("canInstall") { canInstall() }
         AsyncFunction("openSettings") {
             val activity = requireNotNull(appContext.currentActivity)
@@ -79,6 +126,8 @@ class AppUpdatesModule : Module() {
             withContext(Dispatchers.Main) {
                 val activity = requireNotNull(appContext.currentActivity)
                 check(activity is LifecycleOwner && activity.lifecycle.currentState == Lifecycle.State.RESUMED)
+                context.prefs().edit().putInt("target",code).putString("notes",selected(code).notes).commit()
+                androidx.core.app.NotificationManagerCompat.from(context).cancel(7493)
                 activity.startActivity(Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))

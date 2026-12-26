@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
 
 private const val CHANNEL = "app_updates"
 private const val NOTICE = 7492
-private fun Context.prefs() = getSharedPreferences(CHANNEL, Context.MODE_PRIVATE)
+internal fun Context.prefs() = getSharedPreferences(CHANNEL, Context.MODE_PRIVATE)
 
 class DismissUpdate : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -31,6 +31,34 @@ class DismissUpdate : BroadcastReceiver() {
 
 class UpdateWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
     companion object {
+        fun wake(context: Context, delay: Long = 0) {
+            val request = androidx.work.OneTimeWorkRequest.Builder(UpdateWorker::class.java)
+                .setInitialDelay(delay,TimeUnit.MILLISECONDS)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(context).enqueue(request)
+        }
+
+        fun subscribe(context: Context) {
+            // Push support is optional on builds without Firebase configuration.
+            runCatching {
+                val cls = Class.forName("com.google.firebase.messaging.FirebaseMessaging")
+                val messaging = cls.getMethod("getInstance").invoke(null)
+                cls.getMethod("subscribeToTopic",String::class.java).invoke(messaging,"pc-stable")
+                val method = if (context.prefs().getBoolean("beta",false)) "subscribeToTopic" else "unsubscribeFromTopic"
+                cls.getMethod(method,String::class.java).invoke(messaging,"pc-beta")
+            }
+        }
+
+        @Synchronized
+        fun remind(context: Context, code: Int) {
+            val day = TimeUnit.HOURS.toMillis(24)
+            context.prefs().edit().putInt("later",code).putLong("until",System.currentTimeMillis()+day)
+                .remove("dismissed").remove("seen").apply()
+            NotificationManagerCompat.from(context).cancel(NOTICE)
+            wake(context,day)
+        }
+
         fun schedule(context: Context) {
             val request = PeriodicWorkRequest.Builder(UpdateWorker::class.java, 6, TimeUnit.HOURS)
                 .setInitialDelay(6, TimeUnit.HOURS)
@@ -39,7 +67,8 @@ class UpdateWorker(context: Context, parameters: WorkerParameters) : Worker(cont
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(CHANNEL, ExistingPeriodicWorkPolicy.KEEP, request)
         }
 
-        fun dismissed(context: Context, code: Int) = context.prefs().getInt("dismissed", 0) == code
+        fun dismissed(context: Context, code: Int) = context.prefs().getInt("dismissed", 0) == code ||
+            (context.prefs().getInt("later",0) == code && context.prefs().getLong("until",0) > System.currentTimeMillis())
 
         @Synchronized
         fun dismiss(context: Context, code: Int) {

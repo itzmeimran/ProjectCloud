@@ -21,15 +21,20 @@ Deno.serve(async request => {
     await storageActor(base, apikey, bearer[1]);
   } catch { return reply(403, {}); }
   try {
-    const response = await fetch(base + "/rest/v1/rpc/cloud_android_latest", {
+    const options = await request.json().catch(() => ({}));
+    const feed = options?.beta === true ? "cloud_android_beta" : "cloud_android_latest";
+    const response = await fetch(base + "/rest/v1/rpc/" + feed, {
       headers: { apikey, Authorization: bearer[0] }, redirect: "error", signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) throw Error("Registry unavailable");
-    const { versionCode, sha256, version } = await response.json();
+    const { versionCode, sha256, version, channel, delta } = await response.json();
     if (!Number.isSafeInteger(versionCode) || versionCode < 1 || !/^[a-f0-9]{64}$/.test(sha256) ||
         !/^\d+\.\d+\.\d+$/.test(version)) return reply(404, {});
-    const Key = `project-cloud/stable/${versionCode}/${sha256}/ProjectCloud_v${version}.apk`;
+    const Key = `project-cloud/${channel === "beta" ? "beta" : "stable"}/${versionCode}/${sha256}/ProjectCloud_v${version}.apk`;
     const url = await getSignedUrl(client, new GetObjectCommand({ Bucket: "project-cloud-apk", Key }), { expiresIn: 300 });
-    return reply(200, { versionCode, url });
+    const patch = delta && options?.installedCode === delta.base && /^[a-f0-9]{64}$/.test(delta.sha256)
+      ? await getSignedUrl(client, new GetObjectCommand({Bucket:"project-cloud-apk", Key:Key+"."+delta.sha256+".delta"}),{expiresIn:300})
+      : undefined;
+    return reply(200, { versionCode, url, patch });
   } catch { return reply(503, {}); }
 });

@@ -11,7 +11,7 @@ The local 1.2.0 APK used an Android debug certificate. Android requires signing 
 1. Install the signed APK from the extracted ProjectCloud-stable workflow artifact or the local stable build. Android may ask for permission to install files from the browser or file manager.
 2. Open Project Cloud and sign in. Allow notifications if you want Android alerts. In-app checks work even with notifications disabled.
 3. Future releases appear when the app opens or resumes, with a 30-minute interval between successful automatic checks. Android also schedules a network-connected check roughly every six hours. Battery restrictions and force stops can delay it.
-4. Tap a notification or use **Profile → Support → Check for updates**. Review the release notes and size. Dismissing the sheet or swiping away the notification skips that version. A manual check can reopen it.
+4. Tap a notification or use **Profile → Support → App updates → Check for updates**. Review the release notes and size. Dismissing the sheet or swiping away the notification skips that version. A manual check can reopen it.
 5. Choose **Download update**. The download uses the active network, including mobile data. It can be cancelled. Once verified, Android 8+ may require **Open Android settings → Allow from this source** for Project Cloud. Return, finish active transfers, tap **Install update** and confirm the Android prompt. Reopen the app if Android closes it. The installed package supplies the current version.
 
 ## Configure once
@@ -56,6 +56,27 @@ Open **Admin menu → App updates**. Select the signed APK and choose **Check AP
 To release, enter release notes and choose **Upload to B2**. Supabase checks the registered publisher, certificate and increasing version code before upload. Review the version, size and digest. Confirm using the existing admin authentication method and press **Publish update** within 15 minutes. Closing before confirmation leaves the object private and unannounced. Staging is local to one admin server process. Release history shows both sources. Withdrawing a version stops offering it and makes the previous non-withdrawn version eligible. Existing installations never downgrade. Publish a corrected APK at a higher code.
 
 Both paths verify package metadata and signature, upload to a path containing the build number and SHA-256, read the private object back and compare its digest. The database serializes publication and rejects signer changes and reused or lower codes, even after withdrawal. An upload alone never updates the feed. The app polls the public version and notes. Keep release notes free of private information. An authenticated download receives a five-minute signed URL for the current APK only. Android checks the expected B2 host, object path, size, digest, package, version and signer before opening the installer.
+
+## Release channels, reminders and downloads
+
+Install [the channels migration](../supabase/migrations/20261226021000_android_channels.sql) after the original registry and deploy the updated JWT-protected android-download function before using beta or deltas. Never edit the previous migration in place. The GitHub channel input defaults to stable. In Admin, select **Publish to beta testers only** to stage a beta and check the channel on the confirmation screen. Both channels share one increasing build number sequence and signing certificate. Beta is an opt-in distribution preference, not private tester access. Anyone with an active account can opt in. Beta devices get the newest eligible beta or stable release. Leaving beta does not downgrade an installed build.
+
+**Remind me in 24 hours** stores the build and earliest reminder time on the device. Android scheduling may delay it. Manual checks bypass the reminder and skip settings. Dismissing an alert or skipping suppresses automatic prompts for that build. A successful Android handoff records the intended build. On reopening, the app shows release notes once only if the installed code increased to that target.
+
+**Wi-Fi only** starts enabled for APK data. Release checks can still use mobile data. WorkManager handles requested transfers in the background. The app retries transient interruptions three times. If the five-minute link expires or Android stops the job, check again and select **Resume download** to get a new link. Cache eviction may require restarting. A server ignoring Range causes a safe restart. Cancelling keeps partial bytes for later.
+
+When the publisher can retrieve and verify the previous live APK it tries a binary patch. It uploads the patch only if it saves more than 10% and verifies the stored bytes. The complete APK remains available. A matching client tries to reconstruct from the installed base. It checks the result against the full release hash, package, version and signing identity before installing. A bad patch falls back to the full APK. Budget for the full download and temporary disk space.
+
+## Optional Firebase delivery
+
+1. Register Android package `app.projectcloud.mobile` in Firebase and enable Cloud Messaging. Keep the Android google-services.json outside Git. Set `PROJECT_CLOUD_FIREBASE` to its absolute path before local prebuild, or set the base64 file as the `android-stable` GitHub environment secret `ANDROID_GOOGLE_SERVICES_BASE64`. This is the client configuration. Never use a service account here.
+2. Put the Firebase sender service account JSON in Supabase Edge Function secret `APK_FIREBASE_ACCOUNT`. Use a dedicated account with messaging send permission. Set a random secret of at least 32 characters as `APK_WEBHOOK_SECRET` in both Supabase Vault and Edge Function secrets. Keep both credentials out of chat, logs and the APK.
+3. Enable [pg_net](https://supabase.com/docs/guides/database/extensions/pg_net) and Vault. Deploy `android-push` with `--no-verify-jwt` only for this function. It requires the matching private webhook header. Keep JWT verification enabled on `android-download`. The migration creates the insert trigger. Do not add a second dashboard webhook.
+4. The database queues a release signal after an actual publication. The [Firebase receiver](https://firebase.google.com/docs/cloud-messaging/android/receive) schedules a fresh registry check. It never trusts a push for download locations. Delivery can be delayed. Automatic checks still operate without Firebase. Test on an enrolled device with notifications allowed before relying on push.
+
+## Isolated validation
+
+Run `node supabase/tests/android-releases.cjs` and `npx tsx --test tests/app-updates.test.ts tests/publish-update.test.mjs`. The first uses disposable PostgreSQL with simulated storage, push transport and device installation. The Kotlin patch test takes a folder containing base.bin, target.bin and patch.bin generated by scripts/android-delta.mjs. A real two-build test must still verify signing continuity, preserved data, notification timing, Wi-Fi loss and range resumption, patch fallback and the one-time notes screen. Do not use a live release for this test.
 
 ## Acceptance on a dedicated device
 
