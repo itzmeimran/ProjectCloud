@@ -17,12 +17,25 @@ const env = key => {
 };
 const json = file => JSON.parse(readFileSync(file, "utf8"));
 
+// Only fixed messages may cross the admin API. Never return tool output or request details.
+const adminErrors = new Map([
+  ["Wrong application ID", "Select a Project Cloud APK (app.projectcloud.mobile)."],
+  ["Expected ARM64 only", "Choose a compact ARM64-only APK."],
+  ["APK predates the updater", "This APK predates in-app updates. Choose a stable release starting with 1.3.0 (build 5)."],
+  ["Expected updater-enabled release build", "This APK lacks the release updater. Build it with npm run apk -- -Stable."],
+  ["Expected one non-debug signing certificate", "Use the stable signing key. Debug or multiple signatures cannot be published."],
+  ["Release registry denied check. Check the publisher, certificate and version code.", "Supabase declined staging. Check admin publisher registration, the signing key and the version code. Nothing was uploaded."],
+  ["B2 transfer failed. Check bucket, region and application key permissions.", "Backblaze transfer failed. Check AWS CLI, network and bucket access."],
+  ["Stored APK does not match the signed file", "Backblaze verification failed. The stored APK differs from the signed file."],
+]);
+
 export function manifest(config, badging, verification, data, notes) {
   const apk = badging.match(/^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'/m);
   assert(apk && apk[1] === "app.projectcloud.mobile" && (!config || apk[1] === config.android.package), "Wrong application ID");
   assert((!config || Number(apk[2]) === config.android.versionCode) && Number(apk[2]) > 0 && Number(apk[2]) <= 2100000000, "Invalid version code");
   assert((!config || apk[3] === config.version) && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(apk[3]), "Invalid version");
   assert(/^native-code: 'arm64-v8a'\s*$/m.test(badging), "Expected ARM64 only");
+  if (!config) assert(Number(apk[2]) >= 5, "APK predates the updater");
   assert(!badging.includes("application-debuggable") && badging.includes("android.permission.REQUEST_INSTALL_PACKAGES"), "Expected updater-enabled release build");
   const minSdk = Number(badging.match(/^sdkVersion:'(\d+)'/m)?.[1]);
   assert(minSdk > 0, "Missing minimum SDK");
@@ -104,13 +117,14 @@ function b2() {
 
 async function main() {
   const stage = process.argv[3] === "--admin-stage";
+  const check = process.argv[3] === "--admin-check";
   const file = resolve(process.argv[2]);
-  const config = stage ? null : json("app.json").expo;
-  if (!stage) {
+  const config = stage || check ? null : json("app.json").expo;
+  if (config) {
     const lock = json("package-lock.json");
     for (const pkg of [json("package.json"), lock, lock.packages[""]]) assert.equal(pkg.version, config.version);
     assert.equal(basename(file), "ProjectCloud_v" + config.version + ".apk");
-  } else {
+  } else if (stage) {
     env("APK_ADMIN_JWT");
   }
   const tools = env("ANDROID_BUILD_TOOLS");
@@ -118,8 +132,11 @@ async function main() {
   const cert = execFileSync("java", ["-jar", join(tools, "lib/apksigner.jar"), "verify", "--print-certs", file], {encoding:"utf8"});
   const data = readFileSync(file);
   const release = manifest(config, badging, cert, data, (process.env.RELEASE_NOTES || "").trim());
+  if (check) {
+    console.log(JSON.stringify({ release }));
+    return;
+  }
   if (stage) {
-    assert(release.versionCode >= 5, "APK predates the updater");
     const upload = await publish(release, data, b2(), true);
     console.log(JSON.stringify({ release: upload }));
     return;
@@ -135,4 +152,14 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try { await main(); }
+  catch (error) {
+    if (!["--admin-check", "--admin-stage"].includes(process.argv[3])) throw error;
+    const message = adminErrors.get(error.message) || (error.code === "ENOENT"
+      ? "Check that Java and the Android SDK build tools are installed."
+      : "Unable to verify the APK. Check the file, its signature and the server tools.");
+    console.log(JSON.stringify({ error: message }));
+    process.exitCode = 1;
+  }
+}

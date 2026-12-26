@@ -35,6 +35,13 @@ test("publisher rejects wrong package, missing updater, incorrect version or deb
 });
 
 
+test("local admin checks use the signed APK metadata and enforce the first updater build", () => {
+  assert.equal(manifest(null, badging, cert, data, "").versionCode, 5);
+  const old = badging.replace("versionCode='5'", "versionCode='4'").replace("REQUEST_INSTALL_PACKAGES", "other");
+  assert.throws(() => manifest(null, old, cert, data, ""), /predates the updater/);
+  assert.throws(() => manifest(null, badging, "CN=Android Debug\n" + cert, data, ""), /non-debug/);
+});
+
 test("validates the B2 origin before using credentials", () => {
   assert.equal(b2Origin("project-cloud-apk","s3.eu-central-003.backblazeb2.com").origin, origin);
   assert.throws(() => b2Origin("apk","s3.eu-central-003.backblazeb2.com"));
