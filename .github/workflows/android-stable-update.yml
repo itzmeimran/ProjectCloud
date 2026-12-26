@@ -61,7 +61,9 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleRelease --no-daemon --max-workers=2 \
             -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx4g \
-            -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true
+            -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true \
+            -Pandroid.enableMinifyInReleaseBuilds=true \
+            -Pandroid.enableShrinkResourcesInReleaseBuilds=true
       - name: Sign with the stable release key
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
