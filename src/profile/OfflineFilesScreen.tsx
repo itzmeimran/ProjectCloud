@@ -1,3 +1,4 @@
+import { PullReveal } from "../PullReveal";
 import { formatDate } from "../dates";
 import React, { useEffect, useState } from "react";
 import { AppState, FlatList, View } from "react-native";
@@ -51,7 +52,7 @@ export function OfflineFilesScreen({ navigation, open }: Pick<Props<"Utility">, 
 
   return (
     <ProfilePageFrame navigation={navigation}>
-      <FlatList
+      <PullReveal><FlatList
         style={{ flex: 1 }}
         contentContainerStyle={{ width: "100%", maxWidth: 800, alignSelf: "center", paddingHorizontal: 18, paddingVertical: 12 }}
         keyboardShouldPersistTaps="handled"
@@ -91,7 +92,7 @@ export function OfflineFilesScreen({ navigation, open }: Pick<Props<"Utility">, 
             <Action small outline icon={Folder} title="Browse files" onPress={() => navigation.push("Workspace", { tab: "Files" })} />
           </AnimatedEmptyState>
         )}
-      />
+      /></PullReveal>
       {detail && (
         <Sheet dense title={detail.file.name} close={() => select(undefined)}>
           <Label muted size={13}>{formatSize(detail.file.size)}{detail.savedAt ? " · Downloaded " + formatDate(detail.savedAt) : ""}</Label>

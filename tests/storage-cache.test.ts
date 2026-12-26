@@ -23,6 +23,7 @@ test("Storage, Duplicates and Home reuse the same account inventory until a chan
   let totalsReads = 0;
   const api = {
     rpc(name: string) {
+      if (name === "cloud_vault_bytes") return { async abortSignal() { return { data: 7, error: null }; } };
       if (name === "cloud_storage_totals") return {
         async abortSignal() {
           totalsReads++;
@@ -70,6 +71,7 @@ test("Storage, Duplicates and Home reuse the same account inventory until a chan
     await wait(10);
     cleanup?.();
     assert.equal(library.useHomeStorage(true).totals?.image, 23);
+    assert.equal(library.useHomeStorage(true).totals?.vaultBytes, 7);
     assert.deepEqual(reads, ["alice"]);
     const time = Date.now() + 61000;
     mock.method(Date, "now", () => time);

@@ -15,7 +15,11 @@ test("the handle stays above the add button and reaches both ends of the loaded 
 
 test("the timeline follows capture dates and recent access without inventing dates", () => {
   const file = makeEntry("photo", "image", null);
-  assert.equal(timelineDate(file, false), "Date unavailable");
+  file.created = new Date(2024, 6, 1).getTime();
+  assert.match(timelineDate(file, false), /2024/);
+  file.capturedAt = NaN;
+  assert.match(timelineDate(file, false), /2024/);
+  assert.equal(memories([file], new Date(2026, 6, 1)).length, 0);
   file.capturedAt = new Date(2019, 4, 9).getTime();
   file.accessed = new Date(2026, 9, 12).getTime();
   assert.match(timelineDate(file, false), /2019/);

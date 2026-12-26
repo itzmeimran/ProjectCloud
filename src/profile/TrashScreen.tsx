@@ -1,3 +1,5 @@
+import { PullReveal } from "../PullReveal";
+import { workspace } from "../services/workspace";
 import { formatDate } from "../dates";
 import { useConfirmation } from "../ConfirmationSheet";
 import React, { useState } from "react";
@@ -47,12 +49,12 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
 
   const change = (type: "restore" | "purge", items: Entry[]) => {
     manage({ type, ids: items.map(({ id }) => id) }, items)
-      .then(() => setSelected([]))
+      .then(() => { setSelected([]); if (type === "purge") void workspace.load(); })
       .catch(report);
   };
 
   const purge = (items: Entry[]) => {
-    confirm("purge", "Remove from Trash?", "Only an administrator can recover these items after removal. The original 30-day deadline stays the same.", () => {
+    confirm("purge", "Remove from Trash?", "This frees your storage now. Only an administrator can recover these items from central Trash before the original deadline.", () => {
       setActionItem(null);
       change("purge", items);
     });
@@ -61,7 +63,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
   return (
     <ProfilePageFrame navigation={navigation}>
       {!selecting&&<TextInput placeholder="Search Trash" accessibilityLabel="Search Trash" placeholderTextColor={c.muted} style={{color:c.ink,padding:12,marginHorizontal:20,backgroundColor:c.card,borderRadius:14}} value={query} onChangeText={search}/>}
-      <FlatList
+      <PullReveal><FlatList
         style={styles.list}
         contentContainerStyle={styles.content}
         data={library.entries}
@@ -76,12 +78,12 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
               {!selecting && !query && library.entries.length > 0 && (
                 <Action small plain danger icon={Trash2} title="Empty trash" onPress={() => confirm("empty",
                   "Empty trash?",
-                  "All items will disappear from Trash. Only an administrator can recover them before their original deletion dates.",
-                  () => emptyTrash().catch(report),
+                  "This frees your storage now. Only an administrator can recover these items from central Trash before their original deletion dates.",
+                  () => emptyTrash().then(() => workspace.load()).catch(report),
                 )} />
               )}
             </View>
-            <Label size={14} muted>Items count toward your storage until they are permanently deleted after 30 days.</Label>
+            <Label size={14} muted>Items use storage while in Trash. Clear them to free space now, or wait 30 days for automatic removal.</Label>
             {selecting && (
               <View style={[styles.selection, { backgroundColor: c.tint }]}>
                 <View style={styles.heading}>
@@ -101,7 +103,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
           </View>
         }
         ListHeaderComponentStyle={{ marginBottom: 18 }}
-        ListEmptyComponent={!library.busy && !library.error ? (
+        ListEmptyComponent={library.offline ? <Label muted>Connect to view Trash.</Label> : !library.busy && !library.error ? (
           <AnimatedEmptyState icon={Trash2} title={query?"No matches":"Trash is empty"} detail="Files and folders you delete will appear here." />
         ) : undefined}
         ListFooterComponent={library.loadingMore ? <ActivityIndicator color={c.accent} /> : <PageNavigation page={library} />}
@@ -117,7 +119,7 @@ export function TrashScreen({ navigation }: Pick<Props<"Utility">, "navigation">
             remove={() => purge([item])}
           />
         )}
-      />
+      /></PullReveal>
       {actionItem && (
         <Sheet dense title={actionItem.name} close={() => setActionItem(null)}>
           <Label muted size={13}>{trashDetail(actionItem)}</Label>

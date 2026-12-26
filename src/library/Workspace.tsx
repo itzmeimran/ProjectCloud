@@ -1,3 +1,4 @@
+import { PullReveal } from "../PullReveal";
 import { formatDate } from "../dates";
 import { PhotoReview } from "./PhotoReview";
 import { ScreenHeader } from "../WorkspaceHeader";
@@ -9,10 +10,10 @@ import { ConfirmationSheet } from "../ConfirmationSheet";
 import {extensionQuery} from "./organizationRules";
 import {SearchTerm,SearchTools} from "./SearchTools";
 import {useFileDrop} from "./FileTools";
-import { Visits, RefreshMark, recordVisit } from "./Dashboard";
+import { Visits, recordVisit } from "./Dashboard";
 import { Compare, GalleryHint } from "./GalleryExtras";
 import { useReducedMotion } from "../useMotionPreference";
-import { memories, relativeGroup } from "./galleryTimeline";
+import { galleryTimestamp, memories, relativeGroup } from "./galleryTimeline";
 import { Memories, useGallerySelection } from "./GallerySelection";
 import { GalleryList } from "./GalleryList";
 import { useLibraryPage, usePath } from "../services/library";
@@ -384,8 +385,8 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         : { month: "long", day: "numeric", year: "numeric" }) : undefined;
     return browseRows(listing, mediaBlock, fileBlockSize(fileMode),
       formatter ? file => {
-        const date = photoOrdering === "Accessed" ? file.accessed : file.capturedAt;
-        return date ? relativeGroup(date, group, group === "Day" ? formatDate(date) : formatter.format(date), now) : "Date unavailable";
+        const date = galleryTimestamp(file, photoOrdering === "Accessed");
+        return date !== undefined ? relativeGroup(date, group, group === "Day" ? formatDate(date) : formatter.format(date), now) : "Date unavailable";
       } : undefined);
   }, [listing, groupByDate, photoOrdering, group, mediaMode, columns, fileMode, groupMedia, tab, folderView, showCards]);
   const picked=useMemo(()=>new Set(ids),[ids]);
@@ -764,7 +765,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
         <View style={{ flex: 1, overflow: "hidden" }} {...zoom.handlers}>
         <View style={{ flex: 1 }} {...(photo ? selection.handlers : {})}>
         <SearchTerm.Provider value={query}>
-        <GalleryList columns={columns} anchor={zoom.anchor} preview={photo && browsing && !choosing && !reduceMotion?setAutoVideo:undefined} gallery={photo} recent={photoOrdering === "Accessed"} pinching={zoom.pinching}
+        <PullReveal><GalleryList columns={columns} anchor={zoom.anchor} preview={photo && browsing && !choosing && !reduceMotion?setAutoVideo:undefined} gallery={photo} recent={photoOrdering === "Accessed"} pinching={zoom.pinching}
           scrollEnabled={!drop.dragging && !zoom.pinching && !selection.dragging}
           key={fileMode + mediaMode + group + tab + collection + album + shareTab + groupMedia}
           data={rows}
@@ -782,7 +783,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
                 ? <Action plain icon={ChevronDown} title="Check more files" onPress={page.more} /> : undefined
           }
           keyExtractor={(r) => r.items[0].id}
-          ListHeaderComponent={<>{page.refreshing && <RefreshMark/>}{header}</>}
+          ListHeaderComponent={header}
           contentContainerStyle={{
             paddingHorizontal: homeScreen ? 20 : 22,
             paddingTop: homeScreen ? 10 : 12,
@@ -895,7 +896,7 @@ function WorkspaceContent({ route, navigation }: Props<"Workspace">) {
               </>
             );
           }}
-        />
+        /></PullReveal>
         </SearchTerm.Provider>
         </View>
         </View>

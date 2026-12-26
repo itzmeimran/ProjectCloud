@@ -122,7 +122,7 @@ const pageSize = 50;
 // Shared list metadata stays in memory only while connected. Grants are always checked server-side.
 const ownedScopes = new Set([
   "folder", "photos", "album", "screenshots", "favorite_photos", "recent_photos",
-  "all", "favorites", "uploads", "recent", "trash",
+  "all", "favorites", "uploads", "recent", // Trash must always read current server visibility.
 ]);
 const shareBrowse = sharedReads<Row[]>();
 let browseSession = 0;
@@ -139,7 +139,7 @@ const ownedPaths = new Map<string, Breadcrumbs>();
 export function useLibraryRevision() {
   return version(s=>s.value + s.refresh);
 }
-type Totals = ReturnType<typeof storageTotals>;
+type Totals = ReturnType<typeof storageTotals> & { vaultBytes?: number };
 type StorageStamp = { owner: string; revision: number; refresh: number };
 let summary: StorageResult | undefined;
 let inventory: StorageResult | undefined;
@@ -499,7 +499,7 @@ export function useLibraryPage(query: Query, enabled = true, infinite = false, l
   const state = visible && result?.request === request ? result : undefined;
   const current = offline
     ? visible && cacheable && !sensitive ? state?.page ?? pages.get(pageKey)?.page : undefined
-    : state ? state.page : visible ? cachedPage(pageKey) : undefined;
+    : state ? state.page : visible && cacheable ? cachedPage(pageKey) : undefined;
   async function selectAll(): Promise<Entry[]> {
     const items = new Map<string, Entry>();
     const offsets = new Map<number,number>();
@@ -600,7 +600,12 @@ function useStorageCache(enabled: boolean, details: boolean) {
     const cached = details ? inventory : summary;
     async function read(signal: AbortSignal): Promise<StorageResult> {
       const refresh = version.getState().refresh;
-      const { files, totals } = await scanStorage(owner, signal, details);
+      const [{ files, totals: visible }, vaultResult] = await Promise.all([
+        scanStorage(owner, signal, details),
+        api.rpc("cloud_vault_bytes").abortSignal(signal),
+      ]);
+      const vaultBytes = !vaultResult.error && typeof vaultResult.data === "number" ? vaultResult.data : undefined;
+      const totals = { ...visible, vaultBytes };
       return { owner, revision, refresh, totals, files: details ? files : undefined };
     }
     const fresh = cached?.revision === revision && cached.refresh === version.getState().refresh;
@@ -642,7 +647,7 @@ export function useStorageFiles(enabled: boolean) {
   const offline = useOffline();
   if (offline && !result) return { files: [], error: "Connect to load storage details." };
   if (result?.failed) return { files: [], error: "Could not load storage details." };
-  return result?.files ? { files: result.files } : undefined;
+  return result?.files ? { files: result.files, vaultBytes: result.totals.vaultBytes } : undefined;
 }
 export function usePath(id?: string, enabled = true, reuseOwned = false) {
   const owner = version(s => s.owner);
@@ -706,6 +711,6 @@ async function expireMedia(ids:string[],all:boolean){
 export async function emptyTrash() {
   const { error } = await api.rpc("cloud_empty_trash");
   if (error) throw Error(error.message);
-  await expireMedia([],true);
   invalidateLibrary();
+  await expireMedia([],true);
 }

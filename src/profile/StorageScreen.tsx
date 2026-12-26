@@ -21,7 +21,7 @@ export function StorageScreen({
   open,
 }: {
   navigation: Props<"Utility">["navigation"];
-  inventory?: { files: Entry[]; error?: string };
+  inventory?: { files: Entry[]; vaultBytes?: number; error?: string };
   open: (file: Entry) => void;
 }) {
   const [selected, setSelected] = useState<Entry>();
@@ -34,7 +34,7 @@ export function StorageScreen({
   return (
     <ProfilePage title="Storage" navigation={navigation}>
       <View style={{ gap: 22, paddingBottom: 28 }}>
-        <StorageCard inventory={files} loading={!inventory} label="Plans" storage={() => go("Storage plans")} />
+        <StorageCard vaultBytes={inventory?.vaultBytes} inventory={files} loading={!inventory} label="Plans" storage={() => go("Storage plans")} />
         {insights?.groups.length ? (
           <StorageBreakdown insights={insights} />
         ) : (

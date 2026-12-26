@@ -1,3 +1,4 @@
+import { PullReveal } from "../PullReveal";
 import { AccountSettings } from "./AccountDialog";
 import { ProfilePage, ProfilePageFrame } from "./ProfilePage";
 import { RequestAccountDeletion } from "./RequestAccountDeletion";
@@ -151,7 +152,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
       <View style={{ paddingHorizontal: 22, paddingTop: 12 }}>
         <Label strong size={28}>{page === "Recent" ? "Recently opened" : page}</Label>
       </View>
-      <FlatList
+      <PullReveal><FlatList
         style={{ backgroundColor: c.bg }}
         contentContainerStyle={[layout.body, { gap: 6, width: "100%", maxWidth: 800, alignSelf: "center" }]}
         data={browseRows(data, columns)}
@@ -194,7 +195,7 @@ export function Utility({ route, navigation }: Props<"Utility">) {
           const file = row.items[0];
           return <Row title={file.name} detail={formatSize(file.size)} icon={<FileIcon file={file} size={38} />} onPress={() => open(file)} />;
         }}
-      />
+      /></PullReveal>
       </ProfilePageFrame>
     );
   }

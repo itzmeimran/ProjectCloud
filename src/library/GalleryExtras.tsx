@@ -84,7 +84,7 @@ export function Compare({ files, close }: { files: Entry[]; close: () => void })
               {f.name}
             </Label>
             <Label muted size={12}>
-              {formatSize(f.size)} · {formatDate(f.capturedAt ?? f.modified)}
+              {formatSize(f.size)} · {formatDate(f.capturedAt ?? f.created ?? f.modified)}
             </Label>
           </View>
         ))}

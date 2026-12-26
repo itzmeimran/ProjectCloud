@@ -39,8 +39,8 @@ export function MediaDetails({ file, path }: { file: Entry; path: { id: string; 
           file.offline ? "Available offline" : file.shared === "with" ? "Shared with you" : "ProjectCloud")}
       </View>
       {!file.previewOnly && <View style={{ paddingHorizontal: 6 }}>
-        {row(CalendarDays, video ? "Recorded" : "Taken", date(file.capturedAt))}
-        {row(CalendarDays, "Created", date(file.created))}
+        {file.capturedAt !== undefined && Number.isFinite(file.capturedAt) && row(CalendarDays, video ? "Recorded" : "Taken", date(file.capturedAt))}
+        {row(CalendarDays, "Uploaded", date(file.created))}
         {file.modified !== file.created && row(Clock3, "Modified", date(file.modified))}
         {row(Folder, "Folder", folder)}
         {row(UserRound, "Owner", file.shared === "with" ? file.owner : file.owner ? "You" : undefined)}

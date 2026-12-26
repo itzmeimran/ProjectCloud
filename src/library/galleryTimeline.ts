@@ -11,10 +11,16 @@ export function fraction(position: number, range: number) {
 }
 
 
+export function galleryTimestamp(file: Entry, recent: boolean) {
+  const preferred = recent ? file.accessed : file.capturedAt;
+  return [preferred, file.created, file.modified].find(time =>
+    time !== undefined && Number.isFinite(new Date(time).getTime()));
+}
+
 export function timelineDate(file: Entry | undefined, recent: boolean) {
   if (!file) return "";
-  const timestamp = recent ? file.accessed : file.capturedAt;
-  if (!timestamp || !Number.isFinite(new Date(timestamp).getTime())) return "Date unavailable";
+  const timestamp = galleryTimestamp(file, recent);
+  if (timestamp === undefined) return "Date unavailable";
   return formatDate(timestamp);
 }
 

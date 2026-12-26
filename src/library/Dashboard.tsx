@@ -1,11 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { View, ScrollView, Animated, Platform } from "react-native";
+import { View, ScrollView } from "react-native";
 import { CloudUpload, ChevronRight } from "lucide-react-native";
 import { Label, layout, ButtonSurface, report, useColors } from "../ui";
 import { useWorkspace, personalize } from "../services/workspace";
 import { useLibraryRevision, visitedEntries } from "../services/library";
-import { BrandMark } from "../BrandMark";
-import { useReducedMotion } from "../useMotionPreference";
 import type { Entry } from "./model";
 import { FileIcon } from "./FileIcon";
 
@@ -103,30 +101,5 @@ export function BackupPrompt({ open }: { open: () => void }) {
       </View>
       <ChevronRight size={18} color={c.muted} />
     </ButtonSurface>
-  );
-}
-export function RefreshMark() {
-  const [value] = useState(() => new Animated.Value(0));
-  const reduced = useReducedMotion();
-  useEffect(() => {
-    if (reduced) return;
-    const step = (toValue: number) =>
-      Animated.timing(value, { toValue, duration: 500, useNativeDriver: Platform.OS !== "web" });
-    const loop = Animated.loop(Animated.sequence([step(1), step(0)]));
-    loop.start();
-    return () => loop.stop();
-  }, [value, reduced]);
-  return (
-    <Animated.View
-      style={[
-        layout.row,
-        { justifyContent: "center", opacity: value.interpolate({ inputRange: [0, 1], outputRange: [1, 0.5] }) },
-      ]}
-    >
-      <BrandMark size={26} />
-      <Label muted size={12}>
-        Refreshing ProjectCloud
-      </Label>
-    </Animated.View>
   );
 }

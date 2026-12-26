@@ -1,3 +1,4 @@
+import { PullReveal } from "../PullReveal";
 import { useScreenEvent } from "../services/screenEvents";
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, AppState, SectionList, View } from "react-native";
@@ -94,7 +95,7 @@ function Inbox({ account }: { account?: string }) {
   }
 
   return (
-    <SectionList
+    <PullReveal><SectionList
       style={{ flex: 1 }}
       contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 800, alignSelf: "center", paddingHorizontal: 22, paddingTop: 12, paddingBottom: 40 }}
       sections={unreadOnly ? unread : sections}
@@ -139,6 +140,6 @@ function Inbox({ account }: { account?: string }) {
           markRead={!item.read && !blocked && !(offline && cloudIds.has(item.id))
             ? () => void markRead([item]) : undefined} />
       )}
-    />
+    /></PullReveal>
   );
 }

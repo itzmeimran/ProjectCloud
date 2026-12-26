@@ -53,8 +53,8 @@ const topics: Topic[] = [
         "Open Storage to compare file categories and review cleanup suggestions. Check large files and possible duplicates before removing anything.", "Storage"],
       ["Can I restore a deleted file?",
         "Open Trash, find the file and tap Restore. The countdown shows how long you have left. Items are scheduled for permanent deletion 30 days after they enter Trash.", "Trash"],
-      ["Why didn’t emptying Trash free up space?",
-        "Items still count toward storage until their original deletion deadline. Emptying Trash ends your ability to restore them yourself. Only an administrator may be able to recover them before that deadline.", "Storage"],
+      ["When does Trash free up space?",
+        "Items count toward storage until you clear them or the 30-day deadline passes. Cleared items move to central Trash and stop using your quota immediately. Only an administrator may be able to recover them before that deadline.", "Storage"],
     ],
   },
   {

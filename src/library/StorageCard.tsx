@@ -58,11 +58,13 @@ export function StorageCard({
   label = "Manage",
   inventory,
   totals,
+  vaultBytes = totals?.vaultBytes,
   loading = false,
 }: {
   storage?: () => void;
   inventory?: Entry[];
-  totals?: ReturnType<typeof storageTotals>;
+  totals?: ReturnType<typeof storageTotals> & { vaultBytes?: number };
+  vaultBytes?: number;
   loading?: boolean;
   label?: string;
 }) {
@@ -98,11 +100,13 @@ export function StorageCard({
     const segments = Object.values(groups);
     const known = segments.reduce((sum, group) => sum + group.bytes, 0);
     const reserved = Math.max(0, Math.round(plan * 1e9) - committed - available);
-    if (usage && committed > known) segments.push({ label: "Uncategorized", color: "#596680", bytes: committed - known, icon: File });
+    if (usage && vaultBytes) segments.push({ label: "Private vault", color: "#596680", bytes: vaultBytes, icon: File });
+    const difference = committed - known - (vaultBytes ?? 0);
+    if (usage && difference > 0) segments.push({ label: "Pending sync", color: "#937960", bytes: difference, icon: Clock3 });
     if (reserved) segments.push({ label: "Reserved", color: "#ae7735", bytes: reserved, icon: Clock3 });
     segments.push({ label: "Free", color: c.line, bytes: available, icon: HardDrive });
     return segments;
-  }, [usage, committed, available, plan, c.line]);
+  }, [usage, vaultBytes, committed, available, plan, c.line]);
   const total = Math.max(Math.round(plan * 1e9), breakdown.reduce((sum, segment) => sum + segment.bytes, 0));
   const arcs = [];
   let angle = -Math.PI / 2;
