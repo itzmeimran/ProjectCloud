@@ -68,6 +68,23 @@ function UpdatePrompt({ client }: { client: ReturnType<typeof updateController> 
   const c = useColors();
   const offline = useOffline();
   useEffect(() => {
+    if (offline) return;
+    let live = true;
+    const changed = () => { if (live) client.releaseChanged(); };
+    const channel = api.channel("android-release-changes")
+      .on("postgres_changes", {
+        event: "UPDATE", schema: "public", table: "android_update_signal",
+      }, changed)
+      .subscribe(status => {
+        // Catch publications missed while disconnected, including during startup.
+        if (status === "SUBSCRIBED") changed();
+      });
+    return () => {
+      live = false;
+      void api.removeChannel(channel);
+    };
+  }, [client, offline]);
+  useEffect(() => {
     function refresh() {
       if (AppState.currentState === "active") client.resume();
     }

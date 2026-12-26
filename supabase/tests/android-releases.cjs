@@ -48,20 +48,20 @@ async function test(){
     await act("withdraw","local",next);
     assert.equal(await latest(),5);
     await assert.rejects(act("publish","local",next));
-    await pg.exec(`reset role;
-      create schema net; create schema vault;
-      create table vault.decrypted_secrets(name text,decrypted_secret text);
-      insert into vault.decrypted_secrets values ('APK_WEBHOOK_SECRET',repeat('x',32));
-      create table net.sent(body jsonb);
-      create function net.http_post(url text,body jsonb default '{}',params jsonb default '{}',
-        headers jsonb default '{}',timeout_milliseconds integer default 1000) returns bigint language plpgsql as $$
-        begin insert into net.sent values ($2); return 1; end $$;
-      set role authenticated;`);
+    await pg.exec("reset role; create publication supabase_realtime;");
+    await pg.exec(readFileSync(join(__dirname,"../migrations/20261226050000_android_realtime.sql"),"utf8"));
+    const revision=async()=>Number((await pg.query("select revision from public.android_update_signal")).rows[0].revision);
+    await pg.exec("set role anon");
+    assert.equal(await revision(),0);
+    await assert.rejects(pg.query("update public.android_update_signal set revision=10"));
+    await pg.exec("set role authenticated");
+    await assert.rejects(pg.query("delete from public.android_update_signal"));
     const beta=async ()=>(await pg.query("select public.cloud_android_beta() as value")).rows[0].value.versionCode;
     await assert.rejects(act("publish","local",{...release,versionCode:7,channel:"invalid"}));
     await act("publish","local",{...release,versionCode:7,channel:"beta"});
     assert.equal(await latest(),5);
     assert.equal(await beta(),7);
+    assert.equal(await revision(),1);
     await act("publish","local",{...release,versionCode:8});
     assert.equal(await latest(),8);
     assert.equal(await beta(),8);
@@ -119,8 +119,7 @@ async function test(){
     await reopened.check(true);
     assert.equal(reopened.state.getState().phase,"current");
     await pg.exec("reset role");
-    const sent=(await pg.query("select body from net.sent order by (body#>>'{record,code}')::int")).rows;
-    assert.deepEqual(sent.map(r=>r.body.record.manifest.channel),["beta","stable","stable"]);
+    assert.equal(await revision(),4);
     console.log("Isolated staging, publish, update offer, download, install handoff and reopen passed");
     console.log("Android registry access, publication, monotonic versions and withdrawal passed");
   } finally {await pg.close()}

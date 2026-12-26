@@ -39,14 +39,13 @@ class AppUpdatesModule : Module() {
         Events("progress")
         val dispatcher = Dispatchers.IO.limitedParallelism(1)
         val io = appContext.backgroundCoroutineScope + dispatcher
-        OnCreate { runCatching { UpdateWorker.schedule(context); UpdateWorker.subscribe(context) } }
+        OnCreate { runCatching { UpdateWorker.schedule(context) } }
         Function("preferences") {
             val prefs = context.prefs()
             mapOf("wifi" to prefs.getBoolean("wifi",true),"beta" to prefs.getBoolean("beta",false))
         }
         Function("configure") { wifi: Boolean, beta: Boolean ->
             context.prefs().edit().putBoolean("wifi",wifi).putBoolean("beta",beta).apply()
-            UpdateWorker.subscribe(context)
             UpdateWorker.wake(context)
         }
         Function("remind") { code: Int -> UpdateWorker.remind(context,code) }
@@ -75,6 +74,10 @@ class AppUpdatesModule : Module() {
                     "dismissed" to UpdateWorker.dismissed(context, next.code))
             }
         }.runOnQueue(io)
+        Function("alert") { code: Int ->
+            release?.takeIf { it.code == code }?.let { runCatching { UpdateWorker.notify(context, it) } }
+            Unit
+        }
         Function("seen") { code: Int -> UpdateWorker.seen(context, code) }
         Function("dismiss") { code: Int -> UpdateWorker.dismiss(context, code) }
         Function("cancel") { id: Int ->

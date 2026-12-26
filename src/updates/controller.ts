@@ -21,6 +21,7 @@ export interface AndroidUpdates {
   installedUpdate?(): string | null;
   remind?(code:number): void;
   check(): Promise<Release | null>;
+  alert?(code: number): void;
   seen(code: number): void;
   dismiss(code: number): void;
   download(code: number, id: number, url: string): Promise<void>;
@@ -43,6 +44,17 @@ export function updateController(native: AndroidUpdates, authorize: (code: numbe
   let operation = 0;
   let lastCheck = 0;
   let pending = false;
+  let dirty = false;
+
+  function releaseChanged() {
+    dirty = true;
+    if (!pending && state.getState().phase === "hidden") void check();
+  }
+
+  function hide() {
+    show({ phase: "hidden" });
+    if (dirty) releaseChanged();
+  }
   const ready = (release: Release, error?: string) =>
     show({ phase: native.canInstall() ? "ready" : "permission", release, error });
 
@@ -60,26 +72,34 @@ export function updateController(native: AndroidUpdates, authorize: (code: numbe
       return;
     }
     if (state.getState().phase !== "hidden" && state.getState().phase !== "failed") return;
-    if (!manual && Date.now() - lastCheck < 30 * 60_000) return;
+    if (!manual && !dirty && Date.now() - lastCheck < 30 * 60_000) return;
     pending = true;
     const id = ++operation;
     if (manual) show({ phase: "checking" });
     try {
-      const release = await native.check();
-      if (operation !== id) return;
+      let release: Release | null;
+      do {
+        dirty = false;
+        release = await native.check();
+        if (operation !== id) return;
+      } while (dirty);
       lastCheck = Date.now();
       const requested = state.getState().phase === "checking";
       if (!release || !release.compatible) {
         if (requested) show({ phase: release ? "incompatible" : "current" });
       } else if (requested || !release.dismissed) {
-        native.seen(release.code);
+        if (requested || release.ready) native.seen(release.code);
+        else native.alert?.(release.code);
         if (release.ready) ready(release);
         else show({ phase: "available", release });
       }
     } catch {
       if (id === operation && state.getState().phase === "checking") show({ phase: "failed" });
     } finally {
-      if (id === operation) pending = false;
+      if (id === operation) {
+        pending = false;
+        if (dirty) releaseChanged();
+      }
     }
   }
 
@@ -90,13 +110,14 @@ export function updateController(native: AndroidUpdates, authorize: (code: numbe
     else if ("release" in current) native.dismiss(current.release.code);
     ++operation;
     pending = false;
-    show({ phase: "hidden" });
+    hide();
   }
 
   async function download() {
     const current = state.getState();
     if (current.phase !== "available") return;
     const { release } = current;
+    native.seen(release.code);
     const id = ++operation;
     show({ phase: "downloading", release, percent: 0 });
     const progress = native.addListener("progress", event => {
@@ -153,11 +174,11 @@ export function updateController(native: AndroidUpdates, authorize: (code: numbe
     const current=state.getState();
     if (!("release" in current) || current.phase==="downloading" || current.phase==="installing") return;
     native.remind?.(current.release.code);
-    show({phase:"hidden"});
+    hide();
   }
   function minimize() {
     const current=state.getState();
     if(current.phase==="downloading") show({...current,minimized:true});
   }
-  return { state, check, download, install, close, resume, retry, later, minimize };
+  return { state, releaseChanged, check, download, install, close, resume, retry, later, minimize };
 }

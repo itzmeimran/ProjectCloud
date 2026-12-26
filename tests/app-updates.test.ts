@@ -33,7 +33,7 @@ test("automatic checks respect version dismissal, manual checks can reopen it", 
   assert.equal(relaunched.state.getState().phase, "hidden");
   await relaunched.check(true);
   assert.equal(relaunched.state.getState().phase, "available");
-  assert.deepEqual(calls, ["seen 6", "seen 6"]);
+  assert.deepEqual(calls, ["seen 6"]);
 });
 
 test("download and return from Android permission settings both wait for user confirmation", async () => {
@@ -125,4 +125,33 @@ test("only installed native update triggers the one-time notes",async()=>{
   client.close();
   await client.check();
   assert.equal(phase(),"available");
+});
+
+test("a realtime hint bypasses throttling but only an eligible feed result alerts Android", async () => {
+  const {native,client,release,calls,phase} = device();
+  native.alert = code => calls.push("alert " + code);
+  native.check = async () => null;
+  await client.check();
+  native.check = async () => ({...release,dismissed:true});
+  client.releaseChanged();
+  await Promise.resolve();
+  assert.equal(phase(),"hidden");
+  native.check = async () => release;
+  client.releaseChanged();
+  await Promise.resolve();
+  assert.equal(phase(),"available");
+  assert.deepEqual(calls,["alert 6"]);
+  await client.download();
+  assert.deepEqual(calls,["alert 6","seen 6","download"]);
+});
+
+test("a racing publication rechecks the feed and ignores the stale result", async () => {
+  const {native,client,release,calls} = device();
+  native.alert = code => calls.push("alert " + code);
+  const first = client.check();
+  native.check = async () => ({...release,code:7});
+  client.releaseChanged();
+  await first;
+  await Promise.resolve();
+  assert.deepEqual(calls,["alert 7"]);
 });

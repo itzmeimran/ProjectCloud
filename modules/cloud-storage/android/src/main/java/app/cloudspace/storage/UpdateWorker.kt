@@ -39,17 +39,6 @@ class UpdateWorker(context: Context, parameters: WorkerParameters) : Worker(cont
             WorkManager.getInstance(context).enqueue(request)
         }
 
-        fun subscribe(context: Context) {
-            // Push support is optional on builds without Firebase configuration.
-            runCatching {
-                val cls = Class.forName("com.google.firebase.messaging.FirebaseMessaging")
-                val messaging = cls.getMethod("getInstance").invoke(null)
-                cls.getMethod("subscribeToTopic",String::class.java).invoke(messaging,"pc-stable")
-                val method = if (context.prefs().getBoolean("beta",false)) "subscribeToTopic" else "unsubscribeFromTopic"
-                cls.getMethod(method,String::class.java).invoke(messaging,"pc-beta")
-            }
-        }
-
         @Synchronized
         fun remind(context: Context, code: Int) {
             val day = TimeUnit.HOURS.toMillis(24)
@@ -83,7 +72,7 @@ class UpdateWorker(context: Context, parameters: WorkerParameters) : Worker(cont
         }
 
         @Synchronized
-        private fun notify(context: Context, release: Release) {
+        internal fun notify(context: Context, release: Release) {
             val code = release.code
             if (!release.compatible || dismissed(context, code) || context.prefs().getInt("seen", 0) == code) return
             val manager = NotificationManagerCompat.from(context)
@@ -93,10 +82,14 @@ class UpdateWorker(context: Context, parameters: WorkerParameters) : Worker(cont
             }
             val dismiss = PendingIntent.getBroadcast(context, code,
                 Intent(context, DismissUpdate::class.java).putExtra("code", code), PendingIntent.FLAG_IMMUTABLE)
+            val track = if (release.channel == "beta") "beta " else ""
+            val message = "Tap to review what’s new and update Project Cloud to the latest ${track}version, ${release.version}."
             val notification = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.cloud_entry)
-                .setContentTitle("Project Cloud ${release.version} is available")
-                .setContentText("Tap to review and download the update.")
+                .setContentTitle("Project Cloud ${track}${release.version} is available")
+                .setContentText("Tap to update to the latest ${track}version.")
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
                 .setAutoCancel(true)
                 .setDeleteIntent(dismiss)
                 .setContentIntent(CloudEntrances.pending(context, "updates"))
