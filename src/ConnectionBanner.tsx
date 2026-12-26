@@ -46,7 +46,8 @@ export function ConnectionBanner() {
 
 const styles = StyleSheet.create({
   position: { position: "absolute", left: 0, right: 0, alignItems: "center" },
-  pill: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 11,
+  pill: { alignSelf: "center", flexDirection: "row", alignItems: "center", justifyContent: "center",
+    gap: 6, paddingHorizontal: 12,
     paddingVertical: 4, borderRadius: 24, borderWidth: 1 },
-  label: { fontSize: 11, lineHeight: 14, fontFamily: fonts.bold, letterSpacing: -0.15, includeFontPadding: false },
+  label: { textAlign: "center", fontSize: 11, lineHeight: 14, fontFamily: fonts.bold, letterSpacing: -0.15, includeFontPadding: false },
 });

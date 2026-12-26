@@ -1,8 +1,24 @@
-# CloudSpace authentication and account security
+# ProjectCloud authentication and account security
 
 ## Release status
 
-ProjectCloud applied account_security at version `20261216035959` on 16 December 2026 with owner approval. Hosted checks confirmed invitation-only registration, seven restrictive policies, a 100 GB default, and an empty invitation list. Public Auth settings reported email enabled, email confirmation required, anonymous sign-in disabled, and signups enabled. The hosted dashboard shows TOTP enabled, with a maximum of ten factors per user. The built-in email service uses default links for signup and recovery. The dashboard requires custom SMTP to edit the templates. Configure SMTP and publish both code templates before using the OTP flow with family accounts.
+ProjectCloud applied account_security at version `20261216035959` on 16 December 2026 with owner approval. Hosted checks confirmed invitation-only registration, seven restrictive policies, a 100 GB default, and an empty invitation list. Public Auth settings reported email enabled, email confirmation required, anonymous sign-in disabled, and signups enabled. The hosted dashboard shows TOTP enabled, with a maximum of ten factors per user.
+
+ProjectCloud uses the built-in Supabase sender. The hosted project sends default links and uses a one-hour lifetime. The [Free plan template restriction](https://supabase.com/docs/guides/auth/auth-email-templates) applies to this project. The [built-in sender](https://supabase.com/docs/guides/auth/auth-smtp) limits delivery to team addresses and currently allows two emails per hour across the project. A registration invitation does not add a recipient to the Supabase team. Keep the OTP screens out of the hosted release until the code emails are active and verified.
+
+## Optional signup confirmation page
+
+For built-in signup links, publish the static file [verified.html](public/verified.html) on an HTTPS host you control. A stable Vercel project URL works without a purchased domain. Add the exact HTTPS URL ending in /verified.html to Supabase Auth redirect URLs, then set EXPO_PUBLIC_SIGNUP_REDIRECT_URL to the same URL when building the app. This activates link instructions for signup and resend. The signup client uses PKCE. Rebuild the native app with react-native-get-random-values before enabling this feature. The browser removes the callback parameters and forwards only the short-lived code to the app. The original phone exchanges it using the SecureStore verifier. Other devices, legacy links and expired codes use password login. The normal MFA and account checks still apply. Test a new invitation on Android before rollout. Leave the variable unset for OTP signup.
+
+Publish [reset.html](public/reset.html) alongside verified.html. Allowlist its exact HTTPS URL in Supabase too. The same environment setting activates both flows. The reset page forwards a one-time PKCE code to cloudspace://open/recover on the requesting phone. Recovery uses a separate verifier and memory-only session. After enrolled MFA and a successful password update, the app adopts that session and runs the usual account checks. If adoption fails, log in with the new password. Missing or expired links allow requesting another email. Login links remain separate. Replace the localhost Site URL with a real general-purpose app URL when ready. These hosted settings have not been changed.
+
+## Email codes pending activation
+
+Invited users register with a display name, email and password, then verify the signup code. Login requires email and password, followed by the authenticator challenge for enrolled accounts. Signup confirmation and password recovery keep their separate completion flows. Recovery verifies the email first, checks enrolled TOTP if needed, and updates the password through a separate in-memory client. Codes and recovery sessions stay out of navigation parameters and persistent storage.
+
+Run `node scripts/publish-auth-emails.mjs` to validate the local inputs. Once [template editing](https://supabase.com/dashboard/project/eoneamhdbajbgvetxdav/auth/templates) is available, supply a Supabase management token as `SUPABASE_ACCESS_TOKEN` in a trusted deployment environment only and run `node scripts/publish-auth-emails.mjs --apply`. This preserves the delivery provider and reads back the settings after applying the three subjects and bodies, six digits and a 600-second lifetime to ProjectCloud. Do not put the token in Expo configuration. The dashboard equivalents are Confirm sign up, Magic link or OTP, and Reset password. Use the matching HTML files under `supabase/templates`. Keep email confirmation enabled and the resend interval at one minute.
+
+Preview the [signup](docs/design-review/auth-emails/confirmation.png), [login](docs/design-review/auth-emails/magic_link.png) and [recovery](docs/design-review/auth-emails/recovery.png) emails. Each uses a sample code. Check delivery and code entry on an approved test account before distributing the app.
 
 ## Final requirement review - 16 December 2026
 
@@ -28,7 +44,7 @@ The table records the strongest evidence available for each requirement. Isolate
 ### Explicitly pending until an email provider is configured
 
 - **Custom SMTP configuration** - configure an approved sender and verify delivery limits.
-- **Hosted email OTP delivery** - publish both code templates and test signup, resend, expiration and password recovery on the hosted project.
+- **Hosted email OTP delivery** - publish all three code templates and test signup, login, resend, expiration and password recovery on the hosted project.
 - **Family email invitations** - test delivery to a family address outside the Supabase team after SMTP setup. The registration allowlist only authorizes signup.
 
 ## Android and account access
@@ -71,7 +87,7 @@ A deletion request requires recent password authentication and applicable MFA. I
 
 ## Auth configuration and verification
 
-The local project settings and email templates are under `supabase/config.toml` and `supabase/templates`. For a hosted rollout, review the Auth email provider, double-confirm email changes, secure password changes, SMTP, TOTP enrollment and verification, OTP expiry, allowed redirect targets, and Auth rate limits. Use the provided confirmation and recovery code templates. The native recovery screen expects the email to contain the code. Configure secure email change confirmation links with an owner-controlled HTTPS landing page. Deploying application code alone does not apply these settings.
+The local project settings and email templates are under `supabase/config.toml` and `supabase/templates`. For a hosted rollout, review the Auth email provider, double-confirm email changes, secure password changes, SMTP, TOTP enrollment and verification, OTP expiry, allowed redirect targets, and Auth rate limits. Use the provided confirmation, magic link and recovery code templates. The native recovery screen expects the email to contain the code. Configure secure email change confirmation links with an owner-controlled HTTPS landing page. Deploying application code alone does not apply these settings.
 
 The SQL harness uses an ephemeral PostgreSQL-compatible database and synthetic Auth identities, sessions and factors. Run `node supabase/tests/run.cjs` with `@electric-sql/pglite` available. It exercises the three registration modes, provisioning, quota and role protection, cross-user visibility, active-session policies, recent MFA for quota actions, audit logging and idempotent deletion requests. These SQL assertions exercise database authorization independently of the Auth HTTP service.
 

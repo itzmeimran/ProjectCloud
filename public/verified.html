@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Confirm your email · ProjectCloud</title>
+<script>
+  // Only the initiating app has the verifier. Never pass session tokens.
+  let code = "";
+  const status = (() => {
+    const hash = new URLSearchParams(location.hash.slice(1));
+    const query = new URLSearchParams(location.search);
+    if (location.protocol === "https:" || location.protocol === "http:")
+      history.replaceState(null, "", location.pathname);
+    if ([hash, query].some(p => p.has("error") || p.has("error_code"))) return "expired";
+    const candidate = query.get("code") || "";
+    if (/^[a-zA-Z0-9_-]{20,256}$/.test(candidate)) {
+      code = candidate;
+      return "confirmed";
+    }
+    return hash.get("type") === "signup" && hash.get("access_token") && hash.get("refresh_token")
+      ? "confirmed" : "unknown";
+  })();
+  document.documentElement.dataset.status = status;
+</script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:20px;background:radial-gradient(ellipse at top left,#dceefa,transparent 57%),radial-gradient(ellipse at bottom right,#e5e5ff,transparent 62%),#f8fafc;color:#0f172a;font:16px/1.55 system-ui,sans-serif;text-align:center}
+main{width:min(100%,432px);background:white;padding:36px clamp(22px,6vw,42px);border-radius:28px;box-shadow:0 18px 60px #1e327c10;border:1px solid #e5eaf6}
+header{display:flex;align-items:center;justify-content:center;gap:7px;font-size:21px;font-weight:800;letter-spacing:-1px}
+.mark{display:grid;place-items:center;margin:40px auto 24px;width:84px;height:84px;background:#eeedff;color:#4f46e5;border-radius:50%;box-shadow:0 0 0 9px #f8f8ff}
+h1{font-size:28px;line-height:1.2;letter-spacing:-1px;margin:0 0 12px}
+p,footer{font-size:15px;color:#47566c;margin:0}
+a{display:block;background:#4f46e5;color:white;text-decoration:none;padding:14px;border-radius:14px;font-weight:650;margin:28px 0 18px}
+a:hover{background:#4338ca}
+footer{font-size:13px}
+.confirmed,.expired,[data-status=confirmed] .unknown,[data-status=expired] .unknown{display:none}
+[data-status=confirmed] .confirmed,[data-status=expired] .expired{display:block}
+</style>
+</head>
+<body>
+<main>
+<header><svg width="36" height="32" viewBox="1.758 -0.946 40 35" aria-hidden="true">
+<path fill="#8586fa" d="M4 19a9 9 0 0 1 8-8A11 11 0 0 1 33 13a8 8 0 0 1-1 16H12a9 9 0 0 1-8-10Z"/>
+<path fill="#4f46e5" d="m3 22 12-2 9-12q7 2 8 8l-9 13H11q-6 0-8-7Z"/>
+<path fill="#b9d9ff" d="m20 29 12-16q7 1 7 8t-9 8Z"/>
+</svg>ProjectCloud</header>
+<div class="mark" aria-hidden="true">
+<svg width="46" height="46" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+<circle cx="24" cy="24" r="19"/><path class="confirmed" d="m15 24 6 6 12-13"/><path class="expired" d="M24 13v12l7 4"/><path class="unknown" d="M24 15v1m0 7v10"/>
+</svg></div>
+<section class="confirmed"><h1>Email verified</h1><p>Welcome to ProjectCloud. Open the app on the phone you used to register to continue.</p></section>
+<section class="expired"><h1>This link is no longer valid</h1><p>Try logging in if you already confirmed your email. Otherwise, request a fresh link in the app.</p></section>
+<section class="unknown"><h1>Check your email</h1><p>Open the latest confirmation link from ProjectCloud. If you already verified your email, log in to continue.</p></section>
+<a href="cloudspace://open/login">Open ProjectCloud &nbsp; →</a>
+<footer>On another device? Sign in with your password.</footer>
+</main>
+<script>
+  if (code) document.querySelector("a").href = "cloudspace://open/signup?code=" + code;
+</script>
+</body>
+</html>

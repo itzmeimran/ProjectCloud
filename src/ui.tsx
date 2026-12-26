@@ -2,6 +2,7 @@ import {requireOptionalNativeModule} from "expo-modules-core";
 import React, { ReactNode } from "react";
 import * as Haptics from "expo-haptics";
 import { fonts } from "./fonts";
+import { codeDigits } from "./access/codeDigits";
 import {
   Animated, PanResponder,
   Easing,
@@ -309,6 +310,56 @@ export function Row({
     </ButtonSurface>
   );
 }
+export function OtpInput({ hint, value, onChangeText, length = 6, disabled = false }: {
+  hint: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  length?: number;
+  disabled?: boolean;
+}) {
+  const c = useColors();
+  const [focused, setFocused] = React.useState(false);
+  // One native field keeps paste, autofill, accessibility and backspace intact.
+  return (
+    <View style={{ gap: 8, width: "100%", maxWidth: 410, alignSelf: "center" }}>
+      <Label size={12} strong>{hint}</Label>
+      <View>
+        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+          aria-hidden style={{ flexDirection: "row", gap: length > 6 ? 5 : 8 }}>
+          {Array.from({ length }, (_, index) => {
+            const active = focused && index === Math.min(value.length, length - 1);
+            return (
+              <View key={index} style={{ flex: 1, minWidth: 0, height: 52, alignItems: "center",
+                justifyContent: "center", borderRadius: 10, borderWidth: active ? 2 : 1,
+                backgroundColor: active ? c.tint : c.card, borderColor: active ? c.accent : c.line }}>
+                <Text adjustsFontSizeToFit numberOfLines={1}
+                  style={{ color: c.ink, fontFamily: fonts.bold, fontSize: typeSize(21),
+                    includeFontPadding: false, textAlign: "center" }}>{value[index]}</Text>
+              </View>
+            );
+          })}
+        </View>
+        <TextInput
+          accessibilityLabel={`${hint}, ${length} digits`}
+          editable={!disabled}
+          value={value}
+          keyboardType="number-pad"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          autoCorrect={false}
+          caretHidden
+          selection={{ start: value.length, end: value.length }}
+          onChangeText={text => onChangeText(codeDigits(value, text, length))}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          style={[StyleSheet.absoluteFill, { width: "100%", height: "100%", color: "transparent",
+            backgroundColor: "transparent", fontSize: 18 }]}
+        />
+      </View>
+    </View>
+  );
+}
+
 export function Field({
   value,
   onChangeText,
@@ -337,6 +388,7 @@ export function Field({
   const c = useColors();
   const [focused, setFocused] = React.useState(false);
   const authField = variant === "auth";
+  if (otp) return <OtpInput hint={hint} value={value} onChangeText={onChangeText} />;
   const password = secret || autoComplete === "new-password" || autoComplete === "current-password";
   return (
     <View style={{ gap: 6 }}>
@@ -350,9 +402,9 @@ export function Field({
           placeholderTextColor={c.muted}
           secureTextEntry={secret}
           autoCapitalize={email || password ? "none" : autoComplete === "name" ? "words" : "sentences"}
-          keyboardType={otp ? "number-pad" : email ? "email-address" : "default"}
-          autoComplete={autoComplete ?? (otp ? "one-time-code" : undefined)}
-          autoCorrect={otp || password || (authField && email) ? false : undefined}
+          keyboardType={email ? "email-address" : "default"}
+          autoComplete={autoComplete}
+          autoCorrect={password || (authField && email) ? false : undefined}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           value={value}
@@ -376,12 +428,14 @@ export function Field({
   );
 }
 export function Page({
+  centerContent = false,
   children,
   transparent = false,
   gap = 16,
   inset = 22,
   bottom = 14,
 }: {
+  centerContent?: boolean;
   children: ReactNode;
   transparent?: boolean;
   gap?: number;
@@ -398,6 +452,7 @@ export function Page({
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           layout.body,
+          centerContent && { flexGrow: 1, justifyContent: "center" },
           {
             gap,
             paddingHorizontal: inset,

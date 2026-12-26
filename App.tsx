@@ -1,4 +1,5 @@
 import {useSessionAlerts} from "./src/profile/useSessionAlerts";
+import { finishSignup, queueRecovery, recoveryRedirect } from "./src/services/emailCodes";
 import {Redeem} from "./src/library/Invite";
 import { FeedbackHost } from "./src/FeedbackHost";
 import { VideoHost } from "./src/media/FloatingVideo";
@@ -172,11 +173,22 @@ function Shell() {
   const nav = useNavigationContainerRef<Routes>();
   const [ticket,setTicket]=React.useState<string>();
   const [shortcut,setShortcut]=React.useState<string>();
+  const [returnToLogin, setReturnToLogin] = useState(false);
+  const [resetLink,setResetLink] = useState("");
+  const [signupCode, setSignupCode] = useState("");
   const [pendingLink, setPendingLink] = React.useState<string>();
   useEffect(() => {
     let active = true;
     const receive = (url: string) => {
       if (!active || !url.startsWith("cloudspace://")) return;
+      if (url === "cloudspace://open/login") { setReturnToLogin(true); return; }
+      if (url.startsWith("cloudspace://open/recover")) {
+        const match = /^cloudspace:\/\/open\/recover\?code=([a-zA-Z0-9_-]{20,256})$/.exec(url);
+        setResetLink(match?.[1] ?? "retry");
+        return;
+      }
+      const signup = /^cloudspace:\/\/open\/signup\?code=([a-zA-Z0-9_-]{20,256})$/.exec(url);
+      if (signup) { setSignupCode(signup[1]); return; }
       if (url === "cloudspace://open/updates") return checkForUpdates();
       const shortcut=url.match(/^cloudspace:\/\/open\/(files|transfers|backup|home)$/);
       if(shortcut){setShortcut(shortcut[1]);return}
@@ -232,6 +244,39 @@ function Shell() {
     setShortcut(undefined);
   },[shortcut,navReady,signed,locked,showingSplash,mediaAccount,nav]);
   const challenge = useWorkspace((s) => s.challenge);
+  useEffect(() => {
+    if (!resetLink || !navReady || showingSplash || !nav.isReady()) return;
+    setResetLink("");
+    if (signed || challenge || locked) return;
+    const params: Routes["Access"] = resetLink === "retry" || !recoveryRedirect
+      ? {mode:"Forgot password"}
+      : {mode:"Reset password",flow:"recover",recoveryId:queueRecovery(resetLink)};
+    nav.reset({index:1,routes:[
+      {name:"Access",params:{mode:"Sign in"}},
+      {name:"Access",params},
+    ]});
+  }, [resetLink,navReady,showingSplash,signed,challenge,locked,nav]);
+  useEffect(() => {
+    if (!signupCode || !ready) return;
+    setSignupCode("");
+    if (signed || challenge || locked) return;
+    void finishSignup(signupCode).then(ok => {
+      if (ok) return;
+      setReturnToLogin(true);
+      Alert.alert("Continue with your password", "The link expired or was opened on a different device.");
+    });
+  }, [signupCode, ready, signed, challenge, locked]);
+  useEffect(() => {
+    if (!returnToLogin || !navReady || showingSplash || !nav.isReady()) return;
+    setReturnToLogin(false);
+    if (signed || challenge || locked) return;
+    const route = nav.getCurrentRoute();
+    const email = route?.name === "Access" ? route.params?.email : undefined;
+    nav.reset({ index: 1, routes: [
+      { name: "Access", params: { mode: "Welcome" } },
+      { name: "Access", params: { mode: "Sign in", email } },
+    ] });
+  }, [returnToLogin, navReady, showingSplash, signed, challenge, locked, nav]);
 
   if (locked)
     return (

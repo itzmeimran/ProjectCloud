@@ -5,6 +5,9 @@ export type Routes = {
   Access: {
     email?: string;
     flow?: "register" | "recover" | "login";
+    sentAt?: number;
+    recoveryId?: number;
+    passwordChanged?: boolean;
     mode:
       | "Introduction"
       | "Welcome"

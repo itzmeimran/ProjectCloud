@@ -2,6 +2,9 @@ import "react-native-url-polyfill/auto";
 import { createClient, processLock } from "@supabase/supabase-js";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
+if (Platform.OS !== "web" && process.env.EXPO_PUBLIC_SIGNUP_REDIRECT_URL) {
+  require("react-native-get-random-values");
+}
 
 const url =
   process.env.EXPO_PUBLIC_SUPABASE_URL ??
@@ -18,7 +21,7 @@ const native = Platform.OS !== "web";
 // Leave storage transfers and unrelated requests on their own time budgets.
 export const sessionFetch: typeof fetch = async (input, init) => {
   const target = typeof input === "string" ? input : "url" in input ? input.url : input.href;
-  if (!/\/(?:auth\/v1\/(?:token|user|factors|logout)|rest\/v1\/rpc\/(?:cloud_account|cloud_device_control))(?:[/?]|$)/.test(target))
+  if (!/\/(?:auth\/v1\/(?:token|user|factors|logout|otp|verify|signup|resend|recover)|rest\/v1\/rpc\/(?:cloud_account|cloud_device_control))(?:[/?]|$)/.test(target))
     return fetch(input, init);
   const signal = init?.signal ?? (typeof input !== "string" && "signal" in input ? input.signal : undefined);
   const controller = new AbortController();
@@ -58,6 +61,29 @@ export function temporaryClient() {
       persistSession: false,
       detectSessionInUrl: false,
       autoRefreshToken: false,
+    },
+  });
+}
+
+// Isolate signup from password recovery and changes to the active session.
+// Only the SDK's device verifier survives an app restart.
+export function createLinkClient(purpose: "signup" | "recovery") {
+  const storageKey = "cloudspace." + purpose;
+  const memory = new Map<string, string>();
+  const verifier = storageKey + "-code-verifier";
+  return createClient(url, key, {
+    global: { fetch: sessionFetch },
+    auth: {
+      storageKey,
+      flowType: "pkce",
+      detectSessionInUrl: false,
+      autoRefreshToken: false,
+      persistSession: native,
+      storage: native ? {
+        getItem: (k) => k === verifier ? SecureStore.getItemAsync(k) : memory.get(k) ?? null,
+        setItem: async (k, v) => { if (k === verifier) await SecureStore.setItemAsync(k, v); else memory.set(k, v); },
+        removeItem: async (k) => { if (k === verifier) await SecureStore.deleteItemAsync(k); else memory.delete(k); },
+      } : undefined,
     },
   });
 }

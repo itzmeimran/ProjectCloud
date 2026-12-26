@@ -31,7 +31,7 @@ export function PasswordHeader({ reset = false }: { reset?: boolean }) {
           {reset ? "Reset password" : "Change password"}
         </Text>
         <Label center muted size={14}>
-          {reset ? "Enter the code from your email and choose a new password."
+          {reset ? "Choose a new password for your ProjectCloud account."
             : "Enter your current password and choose a new one."}
         </Label>
       </View>
