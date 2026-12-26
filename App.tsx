@@ -27,6 +27,7 @@ import { backgroundTransfers } from "./src/services/libraryQueue";
 import { useNavigationContainerRef, NavigationContainer, DefaultTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Access } from "./src/access/Access";
 import { StartupSplash } from "./src/access/StartupSplash";
 import { SplashFinished } from "./src/access/LibraryIllustration";
@@ -50,6 +51,7 @@ import {
 } from "./src/services/workspace";
 import { Action, Label, layout, report, sheetRouteOptions, typeSize, useColors } from "./src/ui";
 const Stack = createNativeStackNavigator<Routes>();
+const introKey = "projectcloud.introductionSeen";
 function Shell() {
   useGalleryBackup();
   const offline = useOffline();
@@ -90,11 +92,26 @@ function Shell() {
   }, [ready, running, signed, mediaAccount]);
   const locked = useWorkspace((s) => s.locked);
   const fontsReady = fonts || !!fontError;
-  const canOpen = ready && fontsReady;
+  const challenge = useWorkspace((s) => s.challenge);
+  const [introSeen, setIntroSeen] = useState<boolean>();
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getItem(introKey)
+      .then(value => { if (active) setIntroSeen(value !== null); })
+      .catch(() => { if (active) setIntroSeen(true); });
+    return () => { active = false; };
+  }, []);
+  const canOpen = ready && fontsReady && introSeen !== undefined;
   const [navReady, setNavReady] = useState(false);
   const [splashFinished, setSplashFinished] = useState(false);
   const finishSplash = useCallback(() => setSplashFinished(true), []);
   const showingSplash = !canOpen || !splashFinished;
+  useEffect(() => {
+    if (introSeen !== false || (!signed && !challenge && showingSplash)) return;
+    // initialParams only affects the next mount, so the current tour stays open.
+    setIntroSeen(true);
+    void AsyncStorage.setItem(introKey, "1").catch(report);
+  }, [introSeen, signed, challenge, showingSplash]);
   const launchSteps = [fontsReady, ready, canOpen && navReady];
   // Clear stale navigation readiness before a locked or offline launch can render.
   if ((!canOpen || locked) && (navReady || splashFinished)) {
@@ -243,7 +260,6 @@ function Shell() {
     else nav.navigate("Workspace",{tab:shortcut==="files"?"Files":"Home",queue:shortcut==="transfers"});
     setShortcut(undefined);
   },[shortcut,navReady,signed,locked,showingSplash,mediaAccount,nav]);
-  const challenge = useWorkspace((s) => s.challenge);
   useEffect(() => {
     if (!resetLink || !navReady || showingSplash || !nav.isReady()) return;
     setResetLink("");
@@ -414,7 +430,7 @@ function Shell() {
             component={Access}
             navigationKey={challenge ? "challenge" : "access"}
             initialParams={{
-              mode: challenge ? "Verify" : "Introduction",
+              mode: challenge ? "Verify" : introSeen ? "Sign in" : "Introduction",
               flow: challenge ? "login" : undefined,
             }}
             options={{ headerShown: false }}

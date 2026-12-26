@@ -111,15 +111,12 @@ export function Access({ route, navigation }: Props<"Access">) {
       }
       if (mode === "Introduction" && step > 0) setStep(step - 1);
       else if (navigation.canGoBack()) navigation.goBack();
-      else
-        navigation.replace("Access", {
-          mode: welcome ? "Introduction" : "Welcome",
-        });
+      else if (!welcome) navigation.replace("Access", { mode: "Welcome" });
     }
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
         <Backdrop />
-        <BrandHeader back={mode === "Introduction" ? undefined : back}>
+        <BrandHeader back={mode === "Introduction" || welcome ? undefined : back}>
           {mode === "Introduction" && step < steps.length - 1 && (
             <Action
               small
